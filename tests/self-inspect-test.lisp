@@ -163,4 +163,24 @@
       (is (zerop (or (sql-value (kernel-db k) "SELECT count(*) FROM pai_events WHERE event_type LIKE 'affect.%' OR event_type LIKE 'drive.%' LIMIT 1") 0))
           "and reading them writes nothing"))))
 
+(deftest inspect-residue-reports-provenance-and-audits-bare-drive-ids
+  ;; Stage 1 (v3-whh.1): agents can mechanically audit their own affect_residue
+  ;; provenance and confirm zero legacy bare message-ID drive targets.
+  (with-temp-kernel (k)
+    (let ((run (pai-v3.mind::tool-run (gethash "inspect" pai-v3.mind::*tools*))))
+      (pai-v3.mind:note-affect-residue k :audience "operator" :sensitivity "operator-only"
+                                       :origin-kind "substrate-appraisal"
+                                       :direction "valence=+0.08, connection=relieved"
+                                       :intensity 0.7d0 :half-life-s 28800
+                                       :cause "Sam: \"good drive\"" :source-event-id 42)
+      (let ((out (funcall run k nil (obj "what" "residue"))))
+        (is (search "1 active row" out))
+        (is (search "source #42" out) "names backing source_event_id")
+        (is (search "substrate-appraisal" out) "names origin_kind")
+        (is (search "good drive" out) "names quoted cause")
+        (is (search "clean (0 bare message IDs)" out) "reports clean drive targets"))
+      (append! k "drive.triggered" (obj "drive" "curiosity" "amount" 0.4d0 "target" "message 8888"))
+      (let ((out (funcall run k nil (obj "what" "residue"))))
+        (is (search "1 legacy bare ID(s)" out) "flags legacy bare message ID in affect_now")))))
+
 (run-suite "self-inspect")

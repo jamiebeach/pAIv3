@@ -265,4 +265,59 @@
         (is (plusp (or (getf (pai-v3.mind::relation-tally k "operator") :messages) 0))
             "a semantic turn is still contact: the guard decides affect paths, not whether the turn happened")))))
 
+(deftest affect-residue-is-zero-history-bounded-audience-scoped-and-kills-bare-ids
+  ;; Stage 1 (v3-whh.1): affect_residue boots ready over existing affect history,
+  ;; rejects bare 'message <id>' causes, decays & evicts at 16 rows, stays out of
+  ;; peer audiences, and render-affect dereferences or omits legacy bare IDs.
+  (with-temp-kernel (k)
+    (is (equal "ready" (projection-status k "affect_residue")) "zero-history projection boots ready")
+    (at-time (0)
+      (is (null (note-affect-residue k :direction "curiosity=stirred" :cause "message 12345"))
+          "bare message ID causes are refused")
+      (is (null (note-affect-residue k :direction "curiosity=stirred" :cause "   "))
+          "empty causes are refused")
+      ;; Fill 20 operator rows and confirm cap at 16.
+      (dotimes (i 20)
+        (note-affect-residue k :audience "operator" :sensitivity "operator-only"
+                             :origin-kind "substrate-appraisal"
+                             :direction (format nil "valence=+0.08")
+                             :intensity (+ 0.25d0 (* i 0.03d0)) :half-life-s 28800
+                             :cause (format nil "Sam: \"moment ~d\"" i)))
+      (is (= 16 (sql-value (kernel-db k) "SELECT count(*) FROM affect_residue WHERE audience=?1 LIMIT 1" "operator"))
+          "bounded to 16 active rows per audience")
+      ;; Audience isolation: peer never sees operator residue.
+      (is (null (visible-affect-residue k "peer:beta" :at (now)))
+          "operator-only residue is withheld from peer audiences")
+      (let ((rendered (render-affect-residue k "operator" :at (now) :limit 3)))
+        (is (search "Lingering residue" rendered) "one structural provenance header")
+        (is (search "substrate-appraisal · #" rendered) "includes origin_kind and backing event_id")
+        (is (search "Sam: \"moment 19\"" rendered) "strongest row surfaces first")))
+    ;; Decay over 48 hours prunes old rows below 0.12 floor.
+    (at-time ((* 48 3600))
+      (is (null (visible-affect-residue k "operator" :at (now)))
+          "residue decays below visibility floor over days"))
+    ;; Legacy bare 'message <id>' target in affect_now: dereferenced when in
+    ;; affect_appraisals, omitted when undereferenceable (never 'about message <id>').
+    (at-time (100)
+      (append! k "drive.triggered" (obj "drive" "curiosity" "amount" 0.5d0 "target" "message 999999"))
+      (let ((rendered (render-affect k :include-targets t)))
+        (is (not (search "about message 999999" rendered)) "undereferenceable bare message ID is omitted"))
+      (append! k "affect.appraisal.requested"
+               (obj "source_key" "turn:777" "source_id" 777 "audience" "operator" "speaker" "Sam"
+                    "text" "Why do ocean tides lag the moon?" "truncated" :false "context" ""))
+      (append! k "drive.triggered" (obj "drive" "curiosity" "amount" 0.5d0 "target" "message 777"))
+      (let ((rendered (render-affect k :include-targets t)))
+        (is (not (search "about message 777" rendered)) "bare ID replaced at render time")
+        (is (search "Why do ocean tides lag the moon?" rendered) "dereferenced to quoted cause snippet")))
+    ;; feel tool writes agent-feel residue with source_event_id.
+    (at-time (200)
+      (let* ((tid (request-thought k "responding" "Check feeling"))
+             (run (pai-v3.mind::tool-run (gethash "feel" pai-v3.mind::*tools*))))
+        (funcall run k tid (obj "changes" (obj "valence" 0.25d0) "cause" "finished the proof cleanly"))
+        (let ((items (visible-affect-residue k "operator" :at (now) :limit 16)))
+          (is (find "agent-feel" items :key (lambda (x) (getf x :origin-kind)) :test #'equal)
+              "feel tool records agent-feel origin_kind")
+          (is (find "finished the proof cleanly" items :key (lambda (x) (getf x :cause)) :test #'equal)
+              "feel tool preserves agent-authored cause"))))))
+
 (run-suite "mind-affect")

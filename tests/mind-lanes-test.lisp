@@ -99,4 +99,26 @@
         (lane-tool k (obj "action" "visit" "lane_id" id "note" "real reading" "delta" 0.05d0))
         (is (search "moved your taste" (lane-tool k (obj "action" "withdraw" "lane_id" id "reason" "x"))) "a real visit stays")))))
 
+(deftest recent-formation-shifts-surface-in-operator-turn-only
+  ;; Stage 1 (v3-whh.2): last 2 formation_shifts within 14 days surface in
+  ;; operator-turn :myself for audience='operator', withheld from peers/guests,
+  ;; and shifts older than 14 days drop out.
+  (with-clock
+    (with-temp-kernel (k)
+      (lane-tool k (obj "action" "shift" "subject" "old-habit" "before" "treat old" "after" "new old" "why" "aged out"))
+      (advance (* 20 86400))
+      (lane-tool k (obj "action" "shift" "subject" "continuity" "before" "record is memory" "after" "record is a relay" "why" "observed"))
+      (advance 60)
+      (lane-tool k (obj "action" "shift" "subject" "seam" "before" "preamble cards" "after" "doorway residue" "why" "refined"))
+      (let ((lines (render-recent-formation-shifts k :days 14 :limit 2)))
+        (is (= 2 (length lines)) "at most 2 shifts within 14 days")
+        (is (search "seam" (first lines)) "newest first")
+        (is (search "continuity" (second lines)))
+        (is (notany (lambda (l) (search "old-habit" l)) lines) "shifts older than 14 days omitted"))
+      (let* ((op-ctx (json-encode (assemble-context k "operator-turn" '(:audience "operator" :task "Hello"))))
+             (peer-ctx (json-encode (assemble-context k "operator-turn" '(:audience "peer:beta" :task "Hello")))))
+        (is (search "Stance shift" op-ctx) "operator-turn surfaces recent shifts")
+        (is (search "record is a relay" op-ctx) "own recorded stance wording reaches operator-turn")
+        (is (not (search "Stance shift" peer-ctx)) "shifts are withheld from peer audiences")))))
+
 (run-suite "mind-lanes")

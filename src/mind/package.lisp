@@ -35,6 +35,8 @@
    ;; persona
    #:render-identity #:*identity-order* #:adopt-trait #:adopt-influence
    #:affect-now #:render-affect #:modulator-drift #:drive-drift #:body-feeling
+   #:note-affect-residue #:visible-affect-residue #:render-affect-residue
+   #:recent-formation-shifts #:render-recent-formation-shifts
    ;; percepts (percepts.lisp)
    #:define-receptor #:emit-percept #:recent-percepts #:habituated-salience #:percept-token-p
    ;; body state (body.lisp)

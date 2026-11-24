@@ -107,6 +107,66 @@ is the point.")
            ("thought_id" :integer :optional)))
 (define-event-type "drive.satisfied"
   :schema (("drive" :string) ("thought_id" :integer :optional)))
+(define-event-type "affect.residue.noted"
+  :schema (("audience" :string) ("sensitivity" :string) ("origin_kind" :string)
+           ("direction" :string) ("intensity" :number) ("half_life_s" :integer)
+           ("cause" :string) ("source_event_id" :integer :optional)))
+
+(defparameter *affect-residue-max-rows* 16 "Hard row ceiling per audience on affect_residue.")
+(defparameter *affect-residue-prune-below* 0.08d0 "Prune residue rows decayed below this on insert.")
+(defparameter +residue-origin-kinds+ '("agent-feel" "substrate-appraisal" "substrate-drive"))
+
+(defun %bare-message-id-p (target)
+  "True when TARGET is a legacy unresolvable 'message <digits>' placeholder."
+  (and (stringp target)
+       (> (length target) 8)
+       (string= "message " target :end2 8)
+       (every #'digit-char-p (subseq target 8))))
+
+(defun %clean-cause-line (text max-len &key escape-quotes)
+  "Collapse whitespace, optionally neutralize quotes, and clip TEXT to MAX-LEN chars."
+  (let* ((raw (or (and (stringp text) text) ""))
+         (clean (with-output-to-string (s)
+                  (loop with prev-sp = t
+                        for c across raw
+                        for ch = (cond ((member c '(#\Newline #\Return #\Tab)) #\Space)
+                                       ((and escape-quotes (char= c #\")) #\')
+                                       (t c))
+                        do (cond ((char= ch #\Space)
+                                  (unless prev-sp (write-char #\Space s) (setf prev-sp t)))
+                                 (t (write-char ch s) (setf prev-sp nil))))))
+         (trimmed (string-trim '(#\Space) clean)))
+    (if (> (length trimmed) max-len)
+        (concatenate 'string (subseq trimmed 0 (max 0 (- max-len 3))) "...")
+        trimmed)))
+
+(defun %format-cause-snippet (speaker text &optional source-key)
+  "Build a bounded (<=140 chars) quoted cause snippet from verified speaker + text."
+  (let* ((who (%clean-cause-line speaker 32 :escape-quotes t))
+         (excerpt (%clean-cause-line text 88 :escape-quotes t))
+         (forum-p (and (stringp source-key) (uiop:string-prefix-p "forum:" source-key)))
+         (built (cond ((zerop (length excerpt)) "")
+                      (forum-p (if (plusp (length who))
+                                   (format nil "forum (~a): \"~a\"" who excerpt)
+                                   (format nil "forum: \"~a\"" excerpt)))
+                      ((plusp (length who)) (format nil "~a: \"~a\"" who excerpt))
+                      (t (format nil "\"~a\"" excerpt)))))
+    (if (> (length built) 140)
+        (concatenate 'string (subseq built 0 137) "...")
+        built)))
+
+(defun %resolve-drive-target (db target)
+  "Never emit an undereferenceable legacy 'message <digits>' drive target:
+dereference via affect_appraisals when available, else omit."
+  (cond ((not (and (stringp target) (plusp (length target)))) nil)
+        ((not (%bare-message-id-p target)) target)
+        (t (let* ((sid (ignore-errors (parse-integer (subseq target 8))))
+                  (row (and sid
+                            (ignore-errors
+                              (sql-row db "SELECT speaker,text,source_key FROM affect_appraisals WHERE source_id=?1 LIMIT 1" sid)))))
+             (when row
+               (let ((cause (%format-cause-snippet (first row) (second row) (third row))))
+                 (and (plusp (length cause)) cause)))))))
 
 ;;; Dynamics: pure functions of a value, the elapsed seconds and the dials.
 
@@ -306,7 +366,10 @@ own contact relieves the drive's full satisfaction_drop.")
                       (when (and (drive name) (realp amount))
                         (%affect-write db "drive" name
                                        (%clamp (+ (%affect-current db "drive" name at) (%clamp amount 0 1)) 0 1)
-                                       at-iso :target (format nil "message ~d" (obj-get p "source_id")))))
+                                       at-iso :target (let ((c (obj-get p "cause")))
+                                                        (if (and (stringp c) (plusp (length c)))
+                                                            c
+                                                            (format nil "message ~d" (obj-get p "source_id")))))))
                     (obj-get p "triggers"))
            (maphash (lambda (name fraction)
                       (when (and (drive name) (realp fraction))
@@ -334,6 +397,110 @@ own contact relieves the drive's full satisfaction_drop.")
            "CREATE TABLE IF NOT EXISTS affect_appraisal_seen (source_key TEXT PRIMARY KEY, event_id INTEGER NOT NULL)")
   :entity (lambda (e) (declare (ignore e)) "affect")
   :reduce #'%reduce-affect)
+
+;;; Slow affective residue (Stage 1 / bead v3-whh.1): zero-history additive
+;;; projection consuming its own event type ("affect.residue.noted") so live
+;;; instances install it as ready with no affect :version bump or boot replay.
+;;; Every row stores its event_id, source_event_id, origin_kind, sensitivity,
+;;; and bounded quoted cause.
+
+(defun %residue-decayed (intensity half-life-s as-of pass-at)
+  (let* ((t-now (if (integerp pass-at) pass-at (parse-iso8601 pass-at)))
+         (t-was (if (integerp as-of) as-of (parse-iso8601 as-of)))
+         (dt (max 0 (- t-now t-was)))
+         (hl (max 1d0 (coerce half-life-s 'double-float))))
+    (* (coerce intensity 'double-float) (expt 2d0 (- (/ dt hl))))))
+
+(defun %reduce-affect-residue (db e)
+  (let* ((p (event-payload e))
+         (aud (obj-get p "audience"))
+         (at (event-at e)))
+    (sql-exec db "INSERT OR REPLACE INTO affect_residue(event_id,source_event_id,audience,sensitivity,origin_kind,direction,intensity,half_life_s,cause,at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)"
+              (event-id e) (obj-get p "source_event_id") aud (obj-get p "sensitivity")
+              (obj-get p "origin_kind") (obj-get p "direction")
+              (coerce (obj-get p "intensity") 'double-float) (obj-get p "half_life_s")
+              (obj-get p "cause") at)
+    (let ((rows (sql-rows db "SELECT event_id,intensity,half_life_s,at FROM affect_residue WHERE audience=?1 ORDER BY event_id DESC LIMIT 64" aud))
+          (live '()))
+      (dolist (r rows)
+        (destructuring-bind (eid val hl row-at) r
+          (let ((d (%residue-decayed val hl row-at at)))
+            (if (< d *affect-residue-prune-below*)
+                (sql-exec db "DELETE FROM affect_residue WHERE event_id=?1" eid)
+                (push (cons d eid) live)))))
+      (when (> (length live) *affect-residue-max-rows*)
+        (let ((sorted (sort live #'< :key #'car)))
+          (loop repeat (- (length sorted) *affect-residue-max-rows*)
+                for pair in sorted
+                do (sql-exec db "DELETE FROM affect_residue WHERE event_id=?1" (cdr pair))))))))
+
+(define-projection "affect_residue"
+  :kind :inline
+  :consumes ("affect.residue.noted")
+  :tables ("CREATE TABLE IF NOT EXISTS affect_residue (event_id INTEGER PRIMARY KEY, source_event_id INTEGER, audience TEXT NOT NULL, sensitivity TEXT NOT NULL, origin_kind TEXT NOT NULL, direction TEXT NOT NULL, intensity REAL NOT NULL, half_life_s INTEGER NOT NULL, cause TEXT NOT NULL, at TEXT NOT NULL)"
+           "CREATE INDEX IF NOT EXISTS affect_residue_aud_idx ON affect_residue(audience,event_id DESC)")
+  :entity (lambda (e) (obj-get (event-payload e) "audience"))
+  :reduce #'%reduce-affect-residue)
+
+(defun note-affect-residue (kernel &key (audience "operator") (sensitivity "operator-only")
+                                     (origin-kind "substrate-appraisal") direction
+                                     (intensity 0.5d0) (half-life-s 28800) cause source-event-id)
+  "Authoritative writer for affect_residue (v3-whh.1). Refuses empty or bare
+'message <id>' causes. Returns the appended event, or NIL if rejected."
+  (let* ((clean-cause (and (stringp cause) (%clean-cause-line cause 140)))
+         (clean-dir (and (stringp direction) (%clean-cause-line direction 120))))
+    (when (and clean-cause (plusp (length clean-cause))
+               (not (%bare-message-id-p clean-cause))
+               clean-dir (plusp (length clean-dir)))
+      (let* ((aud (if (and (stringp audience) (plusp (length audience))) audience "operator"))
+             (sens (if (and (stringp sensitivity) (valid-sensitivity-p sensitivity)) sensitivity
+                       (if (equal aud "operator") "operator-only" "peer")))
+             (okind (if (member origin-kind +residue-origin-kinds+ :test #'equal) origin-kind "substrate-appraisal"))
+             (val (max 0.10d0 (min 1.0d0 (coerce (if (realp intensity) intensity 0.5d0) 'double-float))))
+             (hl (max 3600 (min 86400 (if (integerp half-life-s) half-life-s 28800))))
+             (payload (obj "audience" aud "sensitivity" sens "origin_kind" okind
+                           "direction" clean-dir "intensity" val "half_life_s" hl
+                           "cause" clean-cause)))
+        (when (integerp source-event-id)
+          (setf (gethash "source_event_id" payload) source-event-id))
+        (append! kernel "affect.residue.noted" payload :caused-by source-event-id)))))
+
+(defun visible-affect-residue (kernel audience &key (at (now)) (limit 3) (min-intensity 0.12d0))
+  "Audience- and sensitivity-filtered active residue rows, strongest first."
+  (let* ((aud (if (and (stringp audience) (plusp (length audience))) audience "operator"))
+         (allowed (if (fboundp 'sensitivities-for)
+                      (funcall 'sensitivities-for kernel aud)
+                      (if (equal aud "operator") '("operator-only" "peer" "public") '("peer" "public"))))
+         (rows (sql-rows (kernel-db kernel)
+                         "SELECT event_id,source_event_id,audience,sensitivity,origin_kind,direction,intensity,half_life_s,cause,at FROM affect_residue WHERE audience=?1 ORDER BY event_id DESC LIMIT 16"
+                         aud))
+         (kept '()))
+    (dolist (r rows)
+      (destructuring-bind (eid sid row-aud sens okind dir val hl cause row-at) r
+        (declare (ignore row-aud))
+        (when (member sens allowed :test #'equal)
+          (let ((d (%residue-decayed val hl row-at at)))
+            (when (>= d min-intensity)
+              (push (list :event-id eid :source-event-id sid :origin-kind okind
+                          :direction dir :intensity d :raw-intensity val
+                          :half-life-s hl :cause cause :at row-at)
+                    kept))))))
+    (let ((sorted (sort kept #'> :key (lambda (x) (getf x :intensity)))))
+      (subseq sorted 0 (min limit (length sorted))))))
+
+(defun render-affect-residue (kernel audience &key (at (now)) (limit 3))
+  "Fixed mechanical record format for active lingering residue (one header,
+immutable wall-clock stamp, origin_kind, backing event_id, quoted cause)."
+  (let ((items (visible-affect-residue kernel audience :at at :limit limit)))
+    (when items
+      (with-output-to-string (out)
+        (format out "Lingering residue (stored records by origin & event_id; decays over hours):")
+        (dolist (item items)
+          (let* ((stamp (or (ignore-errors (funcall 'local-stamp kernel (getf item :at))) (getf item :at)))
+                 (ref (or (getf item :source-event-id) (getf item :event-id))))
+            (format out "~%- [~a · ~a · #~d] ~a | cause: ~a"
+                    stamp (getf item :origin-kind) ref
+                    (getf item :direction) (getf item :cause))))))))
 
 ;;; Reading
 
@@ -410,18 +577,26 @@ without NUMBERS, the meaning and direction alone (for prose written from it)."
                                   (%affect-trend (cdr p) future))))
                       (%sorted-pairs modulators))
               (mapcar (lambda (p)
-                        (let ((target (and include-targets (gethash (car p) targets))))
+                        (let ((target (and include-targets (%resolve-drive-target db (gethash (car p) targets)))))
                           (format nil "~a~:[~*~;=~,2f~]~@[ (about ~a)~] (~a unmet desire; ~a)"
-                                  (car p) numbers (cdr p) (and target (subseq target 0 (min 80 (length target))))
+                                  (car p) numbers (cdr p) (and target (if (> (length target) 110)
+                                                                          (concatenate 'string (subseq target 0 107) "...")
+                                                                          target))
                                   (%level-word (cdr p))
                                   (%affect-trend (cdr p) (drive-drift (cdr p) 60 (car p) dd)))))
                       (%sorted-pairs drives))))))
 
 (define-slot-source :state (kernel request max)
-  (let ((text (let ((affect (render-affect kernel :include-targets (equal "operator" (getf request :audience))))
-                    (pressure (ignore-errors (funcall 'render-commitment-pressure kernel
-                                                                     :names (equal "operator" (getf request :audience))))))
-                (if pressure (format nil "~a~%~a" affect pressure) affect))))
+  (let* ((aud (or (getf request :audience) "operator"))
+         (op-p (equal "operator" aud))
+         (affect (render-affect kernel :include-targets op-p))
+         (pressure (ignore-errors (funcall 'render-commitment-pressure kernel :names op-p)))
+         (base (if pressure (format nil "~a~%~a" affect pressure) affect))
+         (text (or (loop for lim in '(3 2 1)
+                         for res = (render-affect-residue kernel aud :limit lim)
+                         for cand = (if res (format nil "~a~%~a" base res) base)
+                         when (<= (estimate-tokens cand) max) return cand)
+                   base)))
     ;; Keep the ten meanings in hand even when several private targets are long.
     (when (> (estimate-tokens text) max)
       (setf text (render-affect kernel :include-targets nil)))
@@ -450,7 +625,10 @@ without NUMBERS, the meaning and direction alone (for prose written from it)."
                                      "cause" (obj "type" "string"))
                    "required" (list "cause"))
   :run (lambda (kernel id args)
-         (let ((changes (obj-get args "changes")) (said '()))
+         (let* ((changes (obj-get args "changes")) (said '())
+                (trow (and id (ignore-errors (thought-row kernel id))))
+                (aud (or (and trow (thought-reading-audience trow)) "operator"))
+                (sens (if (equal aud "operator") "operator-only" "peer")))
            (when (hash-table-p changes)
              (let ((kept (obj)))
                (maphash (lambda (k v)
@@ -458,23 +636,44 @@ without NUMBERS, the meaning and direction alone (for prose written from it)."
                             (setf (gethash k kept) (%clamp v -0.3 0.3))))
                         changes)
                (when (plusp (hash-table-count kept))
-                 (let ((ev (append! kernel "affect.moved" (obj "changes" kept "cause" (obj-get args "cause" "") "thought_id" id))))
+                 (let* ((cause (obj-get args "cause" ""))
+                        (ev (append! kernel "affect.moved" (obj "changes" kept "cause" cause "thought_id" id)))
+                        (parts (loop for k being the hash-keys of kept using (hash-value v)
+                                     collect (format nil "~a=~,2@f" k v)))
+                        (peak (loop for v being the hash-values of kept maximize (abs v))))
+                   (ignore-errors
+                     (when (plusp (length cause))
+                       (note-affect-residue kernel :audience aud :sensitivity sens
+                                            :origin-kind "agent-feel"
+                                            :direction (format nil "~{~a~^, ~}" parts)
+                                            :intensity (min 1d0 (max 0.35d0 (* 4d0 peak)))
+                                            :half-life-s 43200
+                                            :cause cause
+                                            :source-event-id (and ev (event-id ev)))))
                    (ignore-errors
                      (when (fboundp 'note-now-signal)
-                       (let ((cause (obj-get args "cause" ""))
-                             (parts (loop for k being the hash-keys of kept using (hash-value v)
-                                          collect (format nil "~a ~,2@f" k v))))
-                         (funcall 'note-now-signal kernel :kind "affect" :source-kind "feel"
-                                  :source-event-id (and ev (event-id ev))
-                                  :audience "operator" :sensitivity "operator-only"
-                                  :salience 0.65d0 :half-life-s 7200
-                                  :summary (format nil "Felt shift (~{~a~^, ~})~@[ — ~a~]"
-                                                   parts (and (plusp (length cause)) cause)))))))
+                       (funcall 'note-now-signal kernel :kind "affect" :source-kind "feel"
+                                :source-event-id (and ev (event-id ev))
+                                :audience aud :sensitivity sens
+                                :salience 0.65d0 :half-life-s 7200
+                                :summary (format nil "Felt shift (~{~a~^, ~})~@[ — ~a~]"
+                                                 parts (and (plusp (length cause)) cause))))))
                  (push "moved" said))))
            (let ((d (obj-get args "trigger")))
              (when (and d (nth-value 1 (gethash d +drive-defaults+)))
-               (append! kernel "drive.triggered" (obj "drive" d "amount" (%drive-option (%affect-dials (kernel-db kernel) "affect.drives") d "trigger_amount" 0.4) "target" (obj-get args "about")
-                                                      "thought_id" id))
+               (let* ((amount (%drive-option (%affect-dials (kernel-db kernel) "affect.drives") d "trigger_amount" 0.4))
+                      (about (obj-get args "about"))
+                      (ev (append! kernel "drive.triggered" (obj "drive" d "amount" amount "target" about "thought_id" id))))
+                 (ignore-errors
+                   (let ((cause (or (and (stringp about) (plusp (length about)) about) (obj-get args "cause" ""))))
+                     (when (and (stringp cause) (plusp (length cause)))
+                       (note-affect-residue kernel :audience aud :sensitivity sens
+                                            :origin-kind "agent-feel"
+                                            :direction (format nil "~a=stirred" d)
+                                            :intensity amount
+                                            :half-life-s 28800
+                                            :cause cause
+                                            :source-event-id (and ev (event-id ev)))))))
                (push (format nil "~a stirred" d) said)))
            (let ((d (obj-get args "satisfied")))
              (when (and d (nth-value 1 (gethash d +drive-defaults+)))
@@ -483,10 +682,10 @@ without NUMBERS, the meaning and direction alone (for prose written from it)."
                    (when (fboundp 'note-now-signal)
                      (funcall 'note-now-signal kernel :kind "affect" :source-kind "feel"
                               :source-event-id (and ev (event-id ev))
-                              :audience "operator" :sensitivity "operator-only"
+                              :audience aud :sensitivity sens
                               :salience 0.55d0 :half-life-s 7200
                               :summary (format nil "Drive met: ~a" d)))))
                (push (format nil "~a met" d) said)))
            (if said
-               (format nil "Noted (~{~a~^, ~}).~%~a" (reverse said) (render-affect kernel :include-targets (equal "operator" (thought-reading-audience (thought-row kernel id)))))
+               (format nil "Noted (~{~a~^, ~}).~%~a" (reverse said) (render-affect kernel :include-targets (equal "operator" aud)))
                "Nothing changed: name modulators (arousal, valence, certainty, competence, boredom, social_need) or drives (connection, curiosity, closure, appreciation)."))))

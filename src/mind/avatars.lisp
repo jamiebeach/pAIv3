@@ -64,9 +64,16 @@ operator's own thoughts, those the operator sent. Pictures others posted are not
                     0)))
       (when (plusp made)
         (push (format nil "I made ~d picture~:p in the last three days." made) lines)))
-    (loop for text in (nreverse lines)
+    ;; Stage 1 (v3-whh.2): recent formation shifts stay visible in operator
+    ;; conversation (strictly audience = "operator", never peers/guests).
+    (when (equal "operator" (getf request :audience))
+      (dolist (shift (ignore-errors (render-recent-formation-shifts kernel :days 14 :limit 2)))
+        (push shift lines)))
+    (loop with used = 0
+          for text in (nreverse lines)
           for tokens = (estimate-tokens text)
-          while (<= tokens max)
+          while (<= (+ used tokens) max)
+          do (incf used tokens)
           collect (list text tokens))))
 
 (define-tool "set_avatar"

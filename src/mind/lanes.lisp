@@ -85,6 +85,28 @@
            (sql-exec db "INSERT OR IGNORE INTO formation_shifts(id,subject,before_stance,after_stance,trigger_kind,why,lane_id,at) VALUES(?1,?2,?3,?4,?5,?6,?7,?8)"
                      (f "shift_id") (f "subject") (f "before") (f "after") (f "trigger_kind") (f "why") (f "lane_id") at)))))))
 
+(defun recent-formation-shifts (kernel &key (days 14) (limit 2) (at (now)))
+  "Recent formation_shifts within DAYS, newest first, as plists."
+  (let* ((since (iso8601 (- at (* days 86400))))
+         (rows (sql-rows (kernel-db kernel)
+                         "SELECT id,subject,before_stance,after_stance,why,at FROM formation_shifts WHERE at>=?1 ORDER BY at DESC LIMIT ?2"
+                         since limit)))
+    (mapcar (lambda (r)
+              (destructuring-bind (id subject before after why row-at) r
+                (list :id id :subject subject :before before :after after :why why :at row-at)))
+            rows)))
+
+(defun render-recent-formation-shifts (kernel &key (days 14) (limit 2) (at (now)))
+  "Compact operator-turn lines for recent formation_shifts (v3-whh.2), using
+immutable date stamps and the agent's own recorded before->after wording."
+  (loop for s in (recent-formation-shifts kernel :days days :limit limit :at at)
+        for day = (let ((a (getf s :at))) (if (and (stringp a) (>= (length a) 10)) (subseq a 0 10) a))
+        for subj = (%clean-cause-line (getf s :subject) 32)
+        for before = (%clean-cause-line (getf s :before) 44)
+        for after = (%clean-cause-line (getf s :after) 52)
+        collect (format nil "Stance shift (~a, ~a): ~a — \"~a\" -> \"~a\"."
+                        day (getf s :id) subj before after)))
+
 ;;; The ranker: a pure function (design 3.2, with its worked table as the test oracle).
 
 (defun lane-exploration (visits total)

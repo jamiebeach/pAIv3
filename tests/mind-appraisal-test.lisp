@@ -272,4 +272,40 @@
           (is (> (drive k "curiosity") 0) "curiosity can be raised from the forum (Sam: the full range)")
           (is (> (obj-get (affect-now k) "valence") 0.5) "and mood moved"))))))
 
+(deftest appraisal-carries-quoted-cause-feeds-residue-and-eliminates-id-leaks
+  ;; Stage 1 (v3-whh.1) acceptance checks:
+  ;; 1. affect.appraisal.finished carries bounded quoted cause built from verified row.
+  ;; 2. drive target uses cause, never 'message <id>'.
+  ;; 3. now_window summary uses cause, never 'Appraisal (turn:<id>)'.
+  ;; 4. affect_residue is populated with origin_kind='substrate-appraisal' and backing event_id.
+  ;; 5. assembled operator-turn context contains zero 'about message <id>' or 'Appraisal (turn:'.
+  (with-appraisal (k)
+    (let* ((pai-v3.mind::*decision-profile*
+             (mock-decision (typed-answer :appreciation 3 :connection 2 :curiosity 3 :valence 4)))
+           (event (turn k "Thank you — how do coral reefs build atolls over millennia?"))
+           (tid (request-thought k "responding" "The operator spoke" :source-event-id (event-id event))))
+      (run-scheduler-step k)
+      ;; Drive target is grounded quoted cause, never bare 'message <id>'.
+      (let ((target (gethash "curiosity" (nth-value 2 (affect-now k)))))
+        (is (stringp target) "curiosity target recorded")
+        (is (not (search "message " target)) "no bare message <id> target")
+        (is (search "coral reefs build atolls" target) "target carries quoted cause snippet"))
+      ;; now_window signal uses grounded cause, never 'Appraisal (turn:<id>)'.
+      (let ((sig (sql-value (kernel-db k) "SELECT summary FROM now_window WHERE source_kind=?1 ORDER BY as_of DESC LIMIT 1" "appraisal")))
+        (is (stringp sig) "now_window recorded appraisal signal")
+        (is (not (search "Appraisal (turn:" sig)) "no raw turn:<id> in now_window summary")
+        (is (search "coral reefs build atolls" sig) "now_window summary carries quoted cause"))
+      ;; affect_residue populated with stored provenance.
+      (let ((res (visible-affect-residue k "operator" :at (now) :limit 3)))
+        (is (= 1 (length res)) "one residue row recorded for strong appraisal")
+        (is (equal "substrate-appraisal" (getf (first res) :origin-kind)))
+        (is (integerp (getf (first res) :source-event-id)))
+        (is (search "coral reefs build atolls" (getf (first res) :cause))))
+      ;; Assembled operator-turn context satisfies Stage 1 acceptance checks.
+      (let ((rendered (json-encode (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k tid) nil))))
+        (is (not (search "about message " rendered)) "zero bare 'about message <id>' in rendered turn")
+        (is (not (search "Appraisal (turn:" rendered)) "zero 'Appraisal (turn:<id>)' in rendered turn")
+        (is (search "Lingering residue" rendered) "lingering residue renders inside :state")
+        (is (search "coral reefs build atolls" rendered) "quoted cause reaches waking thought")))))
+
 (run-suite "mind-appraisal")

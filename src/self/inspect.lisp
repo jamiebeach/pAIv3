@@ -262,10 +262,32 @@ than FROM, so the cost follows the window, not my whole history (Gemini)."
 (defun %clip-value (v)
   (let ((text (princ-to-string v))) (if (> (length text) 60) (concatenate 'string (subseq text 0 57) "...") text)))
 
+(defun %inspect-residue (kernel audience)
+  "Mechanical provenance check for Stage 1 (v3-whh.1): lists active affect_residue
+rows with event_id, source_event_id, origin_kind, decayed intensity and quoted
+cause, and audits live affect_now drive targets for bare 'message <id>' leaks."
+  (let* ((aud (if (and (stringp audience) (plusp (length audience))) audience "operator"))
+         (items (pai-v3.mind:visible-affect-residue kernel aud :limit 16 :min-intensity 0.08d0))
+         (drive-rows (sql-rows (kernel-db kernel) "SELECT name,value,target FROM affect_now WHERE kind=?1 ORDER BY name LIMIT 20" "drive"))
+         (bare-ids (loop for (name val target) in drive-rows
+                         when (pai-v3.mind::%bare-message-id-p target)
+                           collect (list name val target))))
+    (with-output-to-string (out)
+      (format out "Affect residue for ~a (~d active row~:p):~%" aud (length items))
+      (if (null items)
+          (format out "  none~%")
+          (dolist (it items)
+            (format out "  #~d (source #~a · ~a · ~a · intensity ~,2f): ~a | cause: ~a~%"
+                    (getf it :event-id) (or (getf it :source-event-id) "none")
+                    (getf it :origin-kind) (getf it :at) (getf it :intensity)
+                    (getf it :direction) (getf it :cause))))
+      (format out "Live drive targets audit: ~:[clean (0 bare message IDs)~;~:*~d legacy bare ID(s) in affect_now (dereferenced or omitted at render): ~{~{~a=~,2f (~a)~}~^; ~}~]."
+              (and bare-ids (length bare-ids)) bare-ids))))
+
 (define-tool "inspect"
-  :description "Look at my own derived state, read-only. what: overview (every projection's status, cursor and problems), failures (recent failed model calls and what the provider sent back, opening with a tally by profile and kind against calls that worked; since, a day like 2026-11-13, fixes the tally's span so a before and an after compare fairly), flags (how often the provenance check flagged a claim of what I read, checked or saw without naming the record, by site; since as for failures), rows (a projection's rows; give name, and optionally table, column and value), quarantine (events a projection could not apply; optionally name), live_changes (code I defined or repaired in myself with lisp_eval: skills and repairs, and which were lost on restart; not recent ledger events), digest (row counts and a digest of a projection, for verification; give name), events (how many of my own events of one type, name, since a time (default the last day), counted by one payload field, by: counts only, never their content), reliefs (where my drives were relieved since a time (default the last week), counted per drive by path: appraisal, feel, operator turn, thanks-words, forum; and each drive value now), continuity (my latest restart receipts: what I booted with, what changed, whether my record checks out against its hashes), handoff (what became of what I carried since a time (default two weeks): acted, dropped, lapsed, recited or waiting, by who asked)."
+  :description "Look at my own derived state, read-only. what: overview (every projection's status, cursor and problems), failures (recent failed model calls and what the provider sent back, opening with a tally by profile and kind against calls that worked; since, a day like 2026-11-13, fixes the tally's span so a before and an after compare fairly), flags (how often the provenance check flagged a claim of what I read, checked or saw without naming the record, by site; since as for failures), rows (a projection's rows; give name, and optionally table, column and value), quarantine (events a projection could not apply; optionally name), live_changes (code I defined or repaired in myself with lisp_eval: skills and repairs, and which were lost on restart; not recent ledger events), digest (row counts and a digest of a projection, for verification; give name), events (how many of my own events of one type, name, since a time (default the last day), counted by one payload field, by: counts only, never their content), reliefs (where my drives were relieved since a time (default the last week), counted per drive by path: appraisal, feel, operator turn, thanks-words, forum; and each drive value now), residue (active slow affective residue rows with event_id, source_event_id, origin_kind, decayed intensity and quoted cause, plus bare message-ID audit on drive targets), continuity (my latest restart receipts: what I booted with, what changed, whether my record checks out against its hashes), handoff (what became of what I carried since a time (default two weeks): acted, dropped, lapsed, recited or waiting, by who asked)."
   :parameters (obj "type" "object"
-                   "properties" (obj "what" (obj "type" "string" "enum" (list "overview" "failures" "flags" "rows" "quarantine" "live_changes" "digest" "events" "reliefs" "continuity" "handoff"))
+                   "properties" (obj "what" (obj "type" "string" "enum" (list "overview" "failures" "flags" "rows" "quarantine" "live_changes" "digest" "events" "reliefs" "residue" "continuity" "handoff"))
                                      "name" (obj "type" "string" "description" "A projection name, from the overview.")
                                      "table" (obj "type" "string")
                                      "column" (obj "type" "string")
@@ -277,7 +299,6 @@ than FROM, so the cost follows the window, not my whole history (Gemini)."
   :available :operator-trust
   :core '("introspection")
   :run (lambda (kernel id args)
-         (declare (ignore id))
          (let ((name (obj-get args "name")))
            (when (equal name "") (setf name nil))
            (handler-case
@@ -295,6 +316,8 @@ than FROM, so the cost follows the window, not my whole history (Gemini)."
                           (format nil "Provenance flags~@[ since ~a~], by site (reply, forum, note; unlabelled: flagged before sites were recorded, by 2026-11-14 02:44 EST; noted, not acted on): ~:[none~;~:*~{~{~a ~d~}~^; ~}~]."
                                   from (mapcar (lambda (c) (list (car c) (cdr c))) counts))))
                        ((string= what "reliefs") (%inspect-reliefs kernel (obj-get args "since")))
+                       ((string= what "residue")
+                        (%inspect-residue kernel (or (and id (ignore-errors (pai-v3.mind::thought-reading-audience (pai-v3.mind:thought-row kernel id)))) "operator")))
                        ((string= what "continuity") (funcall (find-symbol "CONTINUITY-REPORT" "PAI-V3.API") kernel))
                        ((string= what "handoff") (%inspect-handoff kernel (obj-get args "since")
                                                                   :names (equal "operator" (getf (and id (pai-v3.mind::thought-row kernel id)) :audience))))

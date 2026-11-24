@@ -23,6 +23,7 @@
   :schema (("source_key" :string) ("source_id" :integer) ("status" :string)
            ("judgment" :object :optional) ("changes" :object :optional)
            ("triggers" :object :optional) ("satisfactions" :object :optional)
+           ("cause" :string :optional)
            ("reason" :string) ("model" :string :optional)))
 
 (define-projection "affect_appraisals"
@@ -228,28 +229,76 @@
             ;; re-evaluated later against whether busy threads make moods choppy.
             ;; Reactions stay unappraised: one bit, not something said.
             (when (uiop:string-prefix-p "forum:" key) (remhash "connection" satisfactions))
-            (let ((ev (append! kernel "affect.appraisal.finished"
-                               (obj "source_key" key "source_id" source "status" status "reason" reason
-                                    "judgment" judgment "changes" changes "triggers" triggers "satisfactions" satisfactions
-                                    "model" (obj-get response "model")) :caused-by source)))
-              (ignore-errors
-                (when (and (fboundp 'note-now-signal)
-                           (or (and (hash-table-p changes) (plusp (hash-table-count changes)))
-                               (and (hash-table-p satisfactions) (plusp (hash-table-count satisfactions)))))
-                  (let ((parts (append (when (hash-table-p changes)
-                                         (loop for k being the hash-keys of changes using (hash-value v)
-                                               when (and (realp v) (>= (abs v) 0.05d0))
-                                                 collect (format nil "~a ~,2@f" k v)))
-                                       (when (hash-table-p satisfactions)
-                                         (loop for k being the hash-keys of satisfactions using (hash-value v)
-                                               when (and (realp v) (>= v 0.2d0))
-                                                 collect (format nil "~a relieved" k))))))
-                    (when parts
-                      (funcall 'note-now-signal kernel :kind "affect" :source-kind "appraisal"
-                               :source-event-id (and ev (event-id ev))
-                               :audience "operator" :sensitivity "operator-only"
-                               :salience 0.60d0 :half-life-s 7200
-                               :summary (format nil "Appraisal (~a): ~{~a~^, ~}" key parts)))))))))
+            (let* ((cause (%format-cause-snippet (getf row :speaker) (getf row :text) key))
+                   (aud (or (getf row :audience) "operator"))
+                   (sens (if (equal aud "operator") "operator-only" "peer"))
+                   (payload (obj "source_key" key "source_id" source "status" status "reason" reason
+                                 "judgment" judgment "changes" changes "triggers" triggers "satisfactions" satisfactions
+                                 "model" (obj-get response "model"))))
+              (when (plusp (length cause)) (setf (gethash "cause" payload) cause))
+              (let ((ev (append! kernel "affect.appraisal.finished" payload :caused-by source)))
+                (ignore-errors
+                  (when (equal "applied" status)
+                    (let* ((res-parts
+                             (append
+                              (when (hash-table-p changes)
+                                (loop for k being the hash-keys of changes using (hash-value v)
+                                      when (and (realp v)
+                                                (or (and (equal k "valence") (>= (abs v) 0.06d0))
+                                                    (and (equal k "arousal") (>= (abs v) 0.05d0))))
+                                        collect (format nil "~a=~,2@f" k v)))
+                              (when (hash-table-p satisfactions)
+                                (loop for k being the hash-keys of satisfactions using (hash-value v)
+                                      when (and (realp v) (>= v 0.25d0))
+                                        collect (format nil "~a=relieved" k)))
+                              (when (hash-table-p triggers)
+                                (loop for k being the hash-keys of triggers using (hash-value v)
+                                      when (and (realp v) (>= v 0.20d0))
+                                        collect (format nil "~a=stirred" k)))))
+                           (peak (max (if (hash-table-p changes)
+                                          (loop for v being the hash-values of changes
+                                                when (realp v) maximize (* 8d0 (abs v)) into m finally (return (or m 0d0)))
+                                          0d0)
+                                      (if (hash-table-p satisfactions)
+                                          (loop for v being the hash-values of satisfactions
+                                                when (realp v) maximize v into m finally (return (or m 0d0)))
+                                          0d0)
+                                      (if (hash-table-p triggers)
+                                          (loop for v being the hash-values of triggers
+                                                when (realp v) maximize v into m finally (return (or m 0d0)))
+                                          0d0))))
+                      (when (and res-parts (plusp (length cause)))
+                        (note-affect-residue kernel :audience aud :sensitivity sens
+                                             :origin-kind "substrate-appraisal"
+                                             :direction (format nil "~{~a~^, ~}" res-parts)
+                                             :intensity (min 1d0 (max 0.25d0 peak))
+                                             :half-life-s 28800
+                                             :cause cause
+                                             :source-event-id (and ev (event-id ev)))))))
+                (ignore-errors
+                  (when (and (fboundp 'note-now-signal)
+                             (or (and (hash-table-p changes) (plusp (hash-table-count changes)))
+                                 (and (hash-table-p satisfactions) (plusp (hash-table-count satisfactions)))
+                                 (and (hash-table-p triggers) (plusp (hash-table-count triggers)))))
+                    (let ((parts (append (when (hash-table-p changes)
+                                           (loop for k being the hash-keys of changes using (hash-value v)
+                                                 when (and (realp v) (>= (abs v) 0.05d0))
+                                                   collect (format nil "~a ~,2@f" k v)))
+                                         (when (hash-table-p satisfactions)
+                                           (loop for k being the hash-keys of satisfactions using (hash-value v)
+                                                 when (and (realp v) (>= v 0.2d0))
+                                                   collect (format nil "~a relieved" k)))
+                                         (when (hash-table-p triggers)
+                                           (loop for k being the hash-keys of triggers using (hash-value v)
+                                                 when (and (realp v) (>= v 0.2d0))
+                                                   collect (format nil "~a stirred" k))))))
+                      (when parts
+                        (funcall 'note-now-signal kernel :kind "affect" :source-kind "appraisal"
+                                 :source-event-id (and ev (event-id ev))
+                                 :audience aud :sensitivity sens
+                                 :salience 0.60d0 :half-life-s 7200
+                                 :summary (format nil "Appraisal: ~{~a~^, ~}~@[ — ~a~]"
+                                                  parts (and (plusp (length cause)) cause)))))))))))
         (append! kernel "affect.appraisal.finished"
                  (obj "source_key" key "source_id" source "status" status "reason" reason) :caused-by source))))
 
