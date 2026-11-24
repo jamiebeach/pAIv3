@@ -37,6 +37,20 @@
 
 (defparameter +cull-most-rows+ 40 "Rows judged in one call; the rest are kept.")
 
+(defvar *cull-context-notes* '()
+  "Functions of (kernel request), each returning lines (or a string) of live
+state such as activities underway that the cull judge should keep related
+history rows for.")
+
+(defun %cull-extra-context (kernel request)
+  (let ((lines (loop for fn in *cull-context-notes*
+                     for out = (ignore-errors (funcall fn kernel request))
+                     append (cond ((stringp out) (and (plusp (length out)) (list out)))
+                                  ((listp out) (remove-if-not (lambda (s) (and (stringp s) (plusp (length s)))) out))))))
+    (when lines
+      (let ((joined (format nil "~{~a~^~%~}" lines)))
+        (if (> (length joined) 1000) (subseq joined 0 1000) joined)))))
+
 (define-event-type "context.culled"
   :schema (("thought_id" :integer) ("slot" :string) ("status" :string)
            ("judged" :integer) ("dropped" :array :optional) ("reason" :string :optional)))
@@ -71,7 +85,7 @@
                                          "Clearly relevant to the task."))))
     questions))
 
-(defun %judge-rows (kernel thought-id slot task rows)
+(defun %judge-rows (kernel thought-id slot task rows &optional underway)
   "Decide once which of ROWS (texts) to leave out of THOUGHT-ID's SLOT;
 record it. Returns the keys of the rows left out."
   (let ((keep (setting kernel "context.cull.keep_newest"))
@@ -84,13 +98,18 @@ record it. Returns the keys of the rows left out."
         (if (null candidates)
             (record "nothing to judge" '() 0)
             (handler-case
-                (let* ((response (decide kernel (%cull-profile kernel) (format nil "cull:~d:~a" thought-id slot)
-                                         (obj "task" (if (> (length task) 3000) (subseq task 0 3000) task)
-                                              "note" "Score each item separately for this task only.")
+                (let* ((state (obj "task" (if (> (length task) 3000) (subseq task 0 3000) task)
+                                   "note" (if underway
+                                              "Score each item separately against this task and what is underway or paused."
+                                              "Score each item separately for this task only.")))
+                       (_ (when underway (setf (gethash "underway" state) underway)))
+                       (response (decide kernel (%cull-profile kernel) (format nil "cull:~d:~a" thought-id slot)
+                                         state
                                          (%cull-questions candidates)
                                          :timeout (setting kernel "context.cull.timeout_seconds")))
                        (answers (obj-get response "answers"))
                        (dropped '()))
+                  (declare (ignore _))
                   (unless (hash-table-p answers) (error "no typed answers"))
                   (loop for text in candidates for i from 0
                         for probabilities = (obj-get (obj-get answers (format nil "r~d" i)) "probabilities")
@@ -115,7 +134,8 @@ record it. Returns the keys of the rows left out."
                (held (sql-value (kernel-db kernel) "SELECT dropped FROM context_culls WHERE thought_id=?1 AND slot=?2 LIMIT 1" root slot))
                (dropped (if held
                             (or (ignore-errors (json-parse held)) '())
-                            (%judge-rows kernel root slot (or (getf request :task) "") texts))))
+                            (%judge-rows kernel root slot (or (getf request :task) "") texts
+                                         (%cull-extra-context kernel request)))))
           (if (null dropped)
               rows
               (loop for row in rows for text in texts

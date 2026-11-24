@@ -1,0 +1,128 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>page-targets test</title></head>
+<body>
+<!-- The page under test. Each check below names what it expects. -->
+<form id="login">
+  <label for="user">Email</label><input id="user" name="email" type="email" value="operator@example.com">
+  <label for="pw">Password</label><input id="pw" name="pw" type="password" value="hunter2">
+  <label>Card number <input name="cc" value="4111111111111111"></label>
+  <input name="otp" placeholder="Enter the 6-digit code we texted you" inputmode="numeric" maxlength="6">
+  <input name="zip" placeholder="Zip code" inputmode="numeric" maxlength="5">
+  <div class="boxes"><input maxlength="1"><input maxlength="1"><input maxlength="1"><input maxlength="1"><input maxlength="1"><input maxlength="1"></div>
+  <input type="checkbox" id="remember"><label for="remember">Remember me</label>
+  <button type="submit" data-testid="sign-in">Sign in</button>
+  <button type="button">Show password</button>
+</form>
+<nav><a href="https://shop.example.com/orders/1043">Orders</a> <a href="/s/550e8400-e29b-41d4-a716-446655440000">Session</a>
+  <a href="/a?token=abc">Tokened</a> <a id=":r1:" href="/help">Help</a></nav>
+<button>Save</button><button>Save</button>
+<div role="tab" aria-label="Billing">Billing</div>
+<button hidden>Hidden</button>
+<div style="opacity:0"><button>Ghost</button></div>
+<button disabled>Disabled one</button><button aria-disabled="true">Beta disabled</button>
+<div style="position:relative"><button>Under</button><input id="underfield" aria-label="Under field"><div style="position:absolute;inset:0;background:#fff"></div></div>
+<button aria-label="Pay ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcd">Pay</button>
+<input id="flip" type="password" aria-label="Reveal me">
+<input id="underfield2" aria-label="Focus thief">
+<input id="pet" type="text" name="answer" placeholder="First pet's name">
+<input id="card19" name="q1" inputmode="numeric" size="19"><input id="zip5" name="z" inputmode="numeric" maxlength="5" aria-label="Postcode">
+<form id="quiz"><label for="quizans">Your answer</label><textarea id="quizans"></textarea></form>
+<form id="recover"><h3>Recover your account</h3><p>Answer your security questions.</p><label for="where">Where did you grow up?</label><input id="where"><label for="sname">Your name</label><input id="sname"></form>
+<form id="ordinary"><label for="feedback">Feedback</label><input id="feedback"></form>
+<iframe srcdoc="<button>In frame</button>"></iframe>
+<iframe src="https://example.invalid/"></iframe>
+<div id="host"></div>
+<pre id="out"></pre>
+<script src="../../src/browser/page-targets.js"></script>
+<script>
+  document.getElementById("host").attachShadow({ mode: "open" }).innerHTML = "<button>In shadow</button>";
+  const results = [];
+  const check = (what, ok) => results.push((ok ? "ok   " : "FAIL ") + what);
+  const T = window.__paiTargets;
+  document.getElementById("flip").type = "text";        // revealed before any snapshot looked
+  setTimeout(run, 300);                                  // frames load, the observer runs
+  function run() {
+  const snap = T.snapshot();
+  const by = (name) => snap.targets.find((t) => t.name === name);
+  const json = JSON.stringify(snap);
+
+  check("no field value is ever in the snapshot",
+    !/hunter2|4111111111111111|operator@example\.com/.test(json));
+  const sens = snap.targets.filter((t) => t.sensitive);
+  check("a sensitive field carries only a ref and its role",
+    sens.length > 0 && sens.every((t) => Object.keys(t).sort().join() === "ref,role,sensitive"));
+  check("a password revealed before the first snapshot is still sensitive", T.isSensitive(document.getElementById("flip")));
+  check("the page's own address is scrubbed",
+    !/abc123|xyz789/.test(T._test.scrubUrl("https://app.example.com/oauth/callback?code=abc123&state=xyz789&page=2")) &&
+    /page=2/.test(T._test.scrubUrl("https://app.example.com/oauth/callback?code=abc123&state=xyz789&page=2")));
+  check("a token in a path segment is scrubbed (a reset link)",
+    !/mysecrettokenhere12|Zq8xKp2mWn/.test(T._test.scrubUrl("https://app.example.com/reset/mysecrettokenhere12")) &&
+    !/Zq8xKp2mWn/.test(T._test.scrubUrl("https://app.example.com/magic/Zq8xKp2mWn")));
+  check("a fragment is dropped (an implicit-flow #access_token)",
+    !/access_token|SECRETFRAG/.test(T._test.scrubUrl("https://app.example.com/cb#access_token=SECRETFRAG")));
+  check("prepareTyping focuses the field and confirms it", T.prepareTyping({ epoch: snap.epoch, ref: by("Email").ref }) === null &&
+    T.focusedIs({ epoch: snap.epoch, ref: by("Email").ref }));
+  document.getElementById("pw").focus();
+  check("focusedIs is false once focus moved elsewhere", !T.focusedIs({ epoch: snap.epoch, ref: by("Email").ref }));
+  document.getElementById("underfield2").addEventListener("focus", () => document.getElementById("pw").focus());
+  check("prepareTyping refuses when the page moves focus away",
+    /focus did not take/.test(T.prepareTyping("#underfield2")));
+  check("a security question's answer is sensitive with no password type (Alpha, Beta)", T.isSensitive(document.getElementById("pet")));
+  check("every text field in a recovery form is sensitive",
+    T.isSensitive(document.getElementById("where")) && T.isSensitive(document.getElementById("sname")));
+  check("an unlabelled numeric field sized for a card is sensitive", T.isSensitive(document.getElementById("card19")));
+  check("a short numeric field, a postcode, is not", !T.isSensitive(document.getElementById("zip5")));
+  check("an ordinary form's field is not", !T.isSensitive(document.getElementById("feedback")));
+  check("'Your answer' on a quiz, off any sign-in page, is not a credential (Alpha)", !T.isSensitive(document.getElementById("quizans")));
+  check("an order number in a path stays", /orders\/1043/.test(T._test.scrubUrl("https://shop.example.com/orders/1043")));
+  check("mayType refuses a field under an overlay",
+    /covered/.test(T.mayType("#underfield")));
+  check("a snapshot carries its epoch and frames", typeof snap.epoch === "number" && typeof snap.frames.skipped === "number");
+  check("a same-origin frame is walked", !!snap.targets.find((t) => t.name === "In frame"));
+  check("a cross-origin frame is counted, not guessed", snap.frames.skipped >= 1);
+  check("an element under a transparent ancestor is left out", !snap.targets.find((t) => t.name === "Ghost"));
+  check("disabled and aria-disabled are flagged",
+    snap.targets.find((t) => t.name === "Disabled one").disabled && snap.targets.find((t) => t.name === "Beta disabled").disabled);
+  check("a button under an overlay is flagged covered", snap.targets.find((t) => t.name === "Under").covered === true);
+  const pay = snap.targets.find((t) => /^Pay/.test(t.name));
+  check("a token in a name is redacted, and no selector carries the redaction",
+    pay && /\[redacted\]/.test(pay.name) && pay.selectors.every((x) => !/redacted|ABCDEFGHIJ/.test(x.selector)));
+  check("mayType refuses a sensitive field, judged on the element", /sensitive/.test(T.mayType({ epoch: snap.epoch, ref: sens[0].ref })));
+  check("mayType allows the email field", T.mayType({ epoch: snap.epoch, ref: by("Email").ref }) === null);
+  const held = { epoch: snap.epoch, ref: by("Orders").ref };
+  check("resolve by ref", T.resolve(held).getAttribute("href") === "https://shop.example.com/orders/1043");
+  check("a card number field is sensitive", snap.targets.filter((t) => t.sensitive).length >= 2);
+  check("the email field is not sensitive and is named by its label", by("Email") && !by("Email").sensitive);
+  check("a filled field says filled, not what", by("Email").filled === true);
+  check("a code we texted you is sensitive (one-time code wording)",
+    T._test.isOneTimeCodeField("input", { name: "otp", placeholder: "Enter the 6-digit code we texted you", inputmode: "numeric", maxlength: "6" }, "", location.href));
+  check("a zip code is not a one-time code",
+    !T._test.isOneTimeCodeField("input", { name: "zip", placeholder: "Zip code", inputmode: "numeric", maxlength: "5" }, "", location.href));
+  check("a row of six one-character boxes is sensitive",
+    [...document.querySelectorAll(".boxes input")].every((e) => T.isSensitive(e)));
+  check("a button that says Show password is not a sensitive field", by("Show password") && !by("Show password").sensitive);
+  check("a test id is the first selector", by("Sign in").selectors[0].selector === '[data-testid="sign-in"]');
+  check("role and name come next", by("Sign in").selectors[1].selector === 'role=button[name="Sign in"]');
+  check("two Save buttons: role and name is not unique",
+    snap.targets.filter((t) => t.name === "Save").every((t) => t.selectors[0].by !== "role" || !t.selectors[0].unique));
+  check("a stable href is a selector", by("Orders").selectors.some((s) => s.by === "href"));
+  check("a uuid path is not", !by("Session").selectors.some((s) => s.by === "href"));
+  check("a token in the query is not", !by("Tokened").selectors.some((s) => s.by === "href"));
+  check("a React id is never a selector", !by("Help").selectors.some((s) => s.by === "id"));
+  check("isGeneratedId: searchInput is hand-made", !T._test.isGeneratedId("searchInput"));
+  check("an explicit role and aria-label", by("Billing") && by("Billing").role === "tab");
+  check("a hidden button is left out", !by("Hidden"));
+  check("an open shadow root is walked", !!by("In shadow"));
+  check("a checkbox reports checked", snap.targets.some((t) => t.role === "checkbox" && t.checked === false));
+  check("resolve by role and name finds the one element", T.resolve('role=button[name="Sign in"]') === document.querySelector("[data-testid=sign-in]"));
+  check("resolve refuses an ambiguous selector", T.resolve('role=button[name="Save"]') === null);
+  check("find falls through to the first unique selector",
+    T.find(['role=button[name="Save"]', 'text="Sign in"']) === document.querySelector("[data-testid=sign-in]"));
+  check("a sign-in address is an auth flow", T._test.authFlowUrl("https://accounts.example.com/signin/v2"));
+  check("an author page is not", !T._test.authFlowUrl("https://example.com/author/jane"));
+  T.snapshot();
+  check("a ref from an older snapshot is refused", T.resolve(held) === null);
+  document.getElementById("out").textContent = "RESULTS\n" + results.join("\n") + "\nEND";
+  }
+</script>
+</body></html>

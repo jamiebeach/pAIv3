@@ -60,7 +60,7 @@
                                :evidence (quote-of "my peer Lee") :lineage (own k)))
            (thought (answering k "Lee is my peer, not just related.")))
       (is (search "Not corrected" (correct k thought "action" "predicate" "fact_id" fact "predicate" "no_such" "reason" "x")))
-      (is (search "now says sibling_of" (correct k thought "action" "predicate" "fact_id" fact "predicate" "sibling_of" "reason" "she is my peer")))
+      (is (search "now says sibling_of" (correct k thought "action" "predicate" "fact_id" fact "predicate" "sibling_of" "reason" "they are my peer")))
       (is (equal "retracted" (fact-status k fact)))
       (let ((new (first (first (entity-facts k sam)))))
         (is (equal "sibling_of" (third (first (entity-facts k sam)))))

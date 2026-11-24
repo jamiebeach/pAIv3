@@ -68,7 +68,7 @@
   ;; Semantic accuracy is separately evaluated against the live pinned model.
   (with-appraisal (k)
     (let* ((pai-v3.mind::*decision-profile* (mock-decision (typed-answer)))
-           (event (turn k "She said 'thank you'; that wasn't addressed to you.")))
+           (event (turn k "They said 'thank you'; that wasn't addressed to you.")))
       (run-scheduler-step k)
       (is (approx 0.1 (drive k "appreciation"))))
     (let* ((response (typed-answer :confidence 0.2d0))
@@ -237,5 +237,39 @@
                     :origin *operator*)
     (let ((pai-v3.mind::*decision-profile* nil))
       (signals error (pai-v3.mind::%appraisal-profile k)))))
+
+(deftest forum-gratitude-reaches-appreciation-through-the-same-appraisal
+  ;; v3-1p5 option 2 (operator, 2026-11-21: no hard-coded "thanks"): a crewmate's
+  ;; reply to my own post, and the operator's post in a thread I wrote in, are
+  ;; appraised like a turn; appreciation only, since the forum path already
+  ;; relieves connection.
+  (with-appraisal (k)
+    (let ((pai-v3.mind::*decision-profile* (mock-decision (typed-answer :appreciation 3 :connection 3 :curiosity 3 :closure 0 :valence 4)))
+          (n 0))
+      (flet ((post (id thread author &key reply-to)
+               (pai-v3.api::%forum-apply k "forum.posted"
+                                         (let ((p (obj "msg_id" id "thread_id" thread "author_id" author "author_name" author
+                                                       "text" "That was a careful piece of work, and it helped me." "ts" (incf n))))
+                                           (when reply-to (setf (gethash "reply_to" p) reply-to))
+                                           p)))
+             (asked (id) (pai-v3.mind::appraisal-row k (format nil "forum:~a" id))))
+        (append! k "fleet.identity" (obj "agent_id" "me"))
+        (post "m1" "t1" "me")
+        (post "r1" "t1" "beta" :reply-to "m1")
+        (post "r2" "t1" "beta")                                   ; not a reply to me
+        (post "o1" "t1" "operator")                               ; the operator, in a thread I wrote in
+        (post "o2" "t9" "operator")                               ; the operator, in a thread I never wrote in
+        (is (asked "r1") "a crewmate's reply to my post is appraised")
+        (is (equal "peer:beta" (getf (asked "r1") :audience)) "as the crewmate")
+        (is (null (asked "r2")) "a crewmate's post that is not a reply to me is not")
+        (is (asked "o1") "the operator's post in my thread is")
+        (is (null (asked "o2")) "and not in a thread I am not in")
+        (is (null (asked "m1")) "my own post never is")
+        (let ((connection (drive k "connection")) (appreciation (drive k "appreciation")))
+          (loop repeat 4 do (run-scheduler-step k))
+          (is (< (drive k "appreciation") appreciation) "appreciation is relieved by the judgment")
+          (is (approx connection (drive k "connection")) "connection is not relieved a second time")
+          (is (> (drive k "curiosity") 0) "curiosity can be raised from the forum (Sam: the full range)")
+          (is (> (obj-get (affect-now k) "valence") 0.5) "and mood moved"))))))
 
 (run-suite "mind-appraisal")

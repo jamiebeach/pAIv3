@@ -72,7 +72,7 @@
           "a fixed span counts only from its day"))))
 
 (deftest the-settings-tool-says-who-changed-a-setting-and-when
-  ;; Aria and Angel, 2026-11-15: a bare "(changed)" could not tell "I chose"
+  ;; Beta and Alpha, 2026-11-15: a bare "(changed)" could not tell "I chose"
   ;; from "someone chose for me" (bead v3-baw.1.3).
   (with-temp-kernel (k)
     (let ((read (lambda () (funcall (pai-v3.mind::tool-run (gethash "settings" pai-v3.mind::*tools*)) k nil (obj "about" "time.zone")))))
@@ -80,5 +80,87 @@
       (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator"))
       (is (search "(changed by the operator, " (funcall read)))
       (is (equal "the operator" (first (pai-v3.mind:setting-change k "time.zone")))))))
+
+(deftest my-own-events-are-counted-never-shown
+  ;; Alpha, v3-lhw: a check that records each run as an event had no way to be read back.
+  (with-temp-kernel (k)
+    (let ((run (pai-v3.mind::tool-run (gethash "inspect" pai-v3.mind::*tools*))))
+      (append! k "browser.closed" (obj "reason" "idle"))
+      (append! k "browser.closed" (obj "reason" "idle"))
+      (append! k "browser.closed" (obj "reason" "explicit" "detail" "SECRET-DETAIL"))
+      (let ((r (funcall run k nil (obj "what" "events" "name" "browser.closed" "by" "reason"))))
+        (is (search "browser.closed since" r))
+        (is (search ": 3, by reason: idle 2; explicit 1." r) "counted by the field's value")
+        (is (not (search "SECRET-DETAIL" r)) "never the payload"))
+      (is (search ": 3:" (funcall run k nil (obj "what" "events" "name" "browser.closed"))) "or all together")
+      (is (search "No voice.heard.judged events" (funcall run k nil (obj "what" "events" "name" "voice.heard.judged"))))
+      (is (search "needs name" (funcall run k nil (obj "what" "events"))))
+      (is (search ": 3:" (funcall run k nil (obj "what" "events" "name" "browser.closed" "by" "reason') OR 1=1 --")))
+          "a field name that is not a plain word is ignored, not run"))))
+
+(deftest my-drive-reliefs-are-read-by-path
+  ;; Bead v3-pqo (Alpha, 2026-11-21): drive.satisfied is written only by feel, so
+  ;; counting it read "appreciation never moved" while appraisal had relieved it.
+  (with-temp-kernel (k)
+    (let ((run (pai-v3.mind::tool-run (gethash "inspect" pai-v3.mind::*tools*))))
+      ;; An operator turn not appraised semantically: connection, and thanks-words.
+      (receive-turn k :channel "web" :audience "operator" :speaker "operator" :text "thanks, that helped"
+                      :origin (obj "principal_type" "operator"))
+      ;; An applied appraisal that relieved appreciation, as its seen row points to it.
+      (append! k "affect.appraisal.finished" (obj "source_key" "turn:1" "source_id" 1 "status" "applied" "reason" "ok" "changes" (obj) "triggers" (obj)
+                                                  "satisfactions" (obj "appreciation" 0.5d0 "connection" 0.3d0)))
+      ;; A second sighting of the same appraisal is not a second relief.
+      (append! k "affect.appraisal.finished" (obj "source_key" "turn:1" "source_id" 1 "status" "applied" "reason" "again" "changes" (obj) "triggers" (obj)
+                                                  "satisfactions" (obj "appreciation" 0.5d0)))
+      ;; Not applied: no relief.
+      (append! k "affect.appraisal.finished" (obj "source_key" "turn:2" "source_id" 2 "status" "failed" "reason" "timeout" "changes" (obj) "triggers" (obj)
+                                                  "satisfactions" (obj "appreciation" 0.5d0)))
+      ;; A turn appraised semantically: its thanks are the appraisal's to judge, never counted as thanks-words.
+      (append! k "turn.received" (obj "channel" "web" "audience" "operator" "speaker" "operator" "text" "thanks so much"
+                                      "origin" (obj "principal_type" "operator") "semantic_affect" t))
+      (append! k "drive.satisfied" (obj "drive" "curiosity"))
+      (append! k "forum.posted" (obj "msg_id" "m1" "thread_id" "t1" "author_id" "operator" "author_name" "operator"
+                                     "text" "Lovely work" "ts" 1))
+      (let ((r (funcall run k nil (obj "what" "reliefs"))))
+        (is (search "appreciation: " r) "appreciation shows")
+        (is (search "appraisal 1" (subseq r (search "appreciation: " r))) "relieved once by appraisal, not counted again on a second sighting")
+        (is (search "thanks-words 1" r) "and by the operator's thanks in a turn not appraised; a semantic turn's thanks are not counted (the guard)")
+        (is (search "connection: " r))
+        (is (search "now " r) "the live value is shown beside the stored one")
+        (is (search "do not add up" r) "and the counts are said to be events, not amounts")
+        (is (search "curiosity: feel 1" r) "feel, the one path that writes drive.satisfied")
+        (is (search "operator's post 1" r) "a forum post from operator relieves connection")
+        (is (search "operator turn 1" r))
+        (is (search "Each drive now, and the value stored" r) "and each dial, live and as stored")))))
+
+(deftest what-i-carried-is-scored-by-what-became-of-it
+  ;; v3-j2u.8: the hand-off bench, from the carry record alone.
+  (with-clock (at-hour 12)
+    (with-temp-kernel (k)
+      (let ((run (pai-v3.mind::tool-run (gethash "inspect" pai-v3.mind::*tools*))))
+        (flet ((add (what &rest keys) (apply #'pai-v3.mind::carry-add k :what what :why "test" keys)))
+          (let ((done (add "Send the invoice" :by "operator"))
+                (dropped (add "Book the venue" :by "operator")))
+            (add "Watch Beta's pastry video" :by "agent" :consider-at (iso8601 (+ (now) 3600)))          ; due in an hour
+            (add "Check the backup on Monday" :by "agent" :consider-at (iso8601 (+ (now) (* 72 3600))))  ; due in three days
+            (pai-v3.mind::carry-close k done "done" "sent")
+            (pai-v3.mind::carry-close k dropped "dropped" "no longer needed")))
+        (advance (* 24 3600))                       ; a day later: the first is long past due, the other not yet
+        (let ((r (funcall run k nil (obj "what" "handoff"))))
+          (is (search "4 items" r))
+          (is (search "acted 1, dropped 1, lapsed 1, waiting 1" r) "each kind counted")
+          (is (search "operator/acted 1" r) "split by the by field")
+          (is (search "not who asked for it" r) "which says what it can and cannot tell")
+          (is (search "Watch Beta's pastry video" r) "a lapsed one is named")
+          (is (search "not whether the gap was lived" r) "and it says what it measures"))))))
+
+(deftest the-drives-can-be-read-from-outside-without-moving-them
+  (with-temp-kernel (k)
+    (let ((item (first (gethash "items" (pai-v3.api::dev-peek k "affect" 1)))))
+      (is (hash-table-p (obj-get item "drives")) "the drives as of now")
+      (is (hash-table-p (obj-get item "modulators")))
+      (is (integerp (obj-get item "thoughts_last_30m")))
+      (is (zerop (or (sql-value (kernel-db k) "SELECT count(*) FROM pai_events WHERE event_type LIKE 'affect.%' OR event_type LIKE 'drive.%' LIMIT 1") 0))
+          "and reading them writes nothing"))))
 
 (run-suite "self-inspect")

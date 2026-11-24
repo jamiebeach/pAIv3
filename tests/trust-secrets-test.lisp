@@ -76,6 +76,7 @@
       (is (search "my key is" body) "the rest is untouched")
       (is (null (search "abcdefghij" body))))
     (is (equal "a plain sentence, sk- short" (redact "a plain sentence, sk- short")) "clean text is unchanged")
+    (is (search "[REDACTED:api-key]" (redact "key sk_site_4f8a9b2c1d3e5f6a7b8c9d0e1f2a3b4c here")) "an sk_ key too (Beta's site key, 2026-11-22)")
     (is (search "[REDACTED:private-key]"
                 (redact (format nil "x -----BEGIN PRIVATE KEY-----~%MIIEv~%-----END PRIVATE KEY----- y"))))))
 

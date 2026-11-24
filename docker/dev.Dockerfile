@@ -13,12 +13,14 @@ FROM debian:bookworm-slim@sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bb
 RUN apt-get update && apt-get install -y --no-install-recommends gcc libc6-dev && rm -rf /var/lib/apt/lists/*
 COPY docker/pai-sandbox.c /tmp/pai-sandbox.c
 RUN gcc -O2 -Wall -o /tmp/pai-sandbox /tmp/pai-sandbox.c
+COPY docker/pai-browser.c /tmp/pai-browser.c
+RUN gcc -O2 -Wall -o /tmp/pai-browser /tmp/pai-browser.c
 
 FROM debian:bookworm-slim@sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bbd5acbfca6ec875818
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
-        ca-certificates curl libsqlite3-0 sqlite3 sbcl \
+        ca-certificates curl libsqlite3-0 sqlite3 sbcl chromium fonts-liberation poppler-utils \
     && rm -rf /var/lib/apt/lists/*
 
 COPY docker/quicklisp.lock /tmp/quicklisp.lock
@@ -48,6 +50,12 @@ RUN useradd --create-home --uid 1000 --shell /bin/bash v3 \
 # uid 1001 through it, so they cannot read the agent's keyring or secrets.
 COPY --from=sandbox /tmp/pai-sandbox /usr/local/bin/pai-sandbox
 RUN chown root:root /usr/local/bin/pai-sandbox && chmod 4755 /usr/local/bin/pai-sandbox
+# The browser helper (bead v3-0o5.4): the agent's browser runs as uid 1002,
+# which neither the agent's own directory nor the shell's user can reach, and
+# its profile (a signed-in session) is the browser user's alone.
+RUN groupadd --gid 1002 browser     && useradd --uid 1002 --gid 1002 --no-create-home --shell /usr/sbin/nologin browser
+COPY --from=sandbox /tmp/pai-browser /usr/local/bin/pai-browser
+RUN chown root:root /usr/local/bin/pai-browser && chmod 4755 /usr/local/bin/pai-browser
 ENV PAI_QUICKLISP_SETUP=/opt/quicklisp/setup.lisp
 WORKDIR /v3
 USER v3

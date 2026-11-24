@@ -19,9 +19,19 @@
     (let ((due (carried-due kernel :limit 3)))
       (dolist (item due (length due))
         (append! kernel "carried.considered" (obj "id" (obj-get item "id")))
-        (request-thought kernel "noticing" (%consideration-prompt kernel item) :audience "operator")))))
+        ;; With a thought of theirs running, a due item reaches it at its next tool
+        ;; call, if they consent to carried_due (v3-j2u.7); otherwise, or if it
+        ;; is refused, capped or already raised, it starts its own thought as before.
+        (unless (and (pai-v3.mind::%running-thought kernel "operator")
+                     (eq :raised (pai-v3.mind::raise-acute
+                                  kernel "carried_due"
+                                  (format nil "carry:~a:~a" (obj-get item "id") (or (obj-get item "consider_at") (now-iso8601)))
+                                  (format nil "~a (~a)." (obj-get item "what") (or (obj-get item "why") "carried"))
+                                  :prompt (%consideration-prompt kernel item))))
+          (request-thought kernel "noticing" (%consideration-prompt kernel item) :audience "operator"))))))
 
 (pushnew 'consider-carried *periodic-hooks*)
+(pushnew 'pai-v3.mind::acute-sweep *periodic-hooks*)
 
 ;;; The page
 

@@ -118,7 +118,7 @@
         (is (equal "home" (obj-get b "place"))))
       (is (zerop (stored k)) "reading writes nothing"))))
 
-(deftest what-she-does-moves-her-body-and-repeats-write-nothing
+(deftest what-they-do-moves-their-body-and-repeats-write-nothing
   (with-clock
     (with-temp-kernel (k)
       (is (note-body k "working" :detail "reading"))
@@ -148,6 +148,6 @@
         (when moved
           (advance (car moved))
           (note-body k "working" :detail "writing")
-          (is (equal (cdr moved) (obj-get (body-now k) "spot")) "she starts writing where she was standing"))))))
+          (is (equal (cdr moved) (obj-get (body-now k) "spot")) "they start writing where they were standing"))))))
 
 (run-suite "mind-body")

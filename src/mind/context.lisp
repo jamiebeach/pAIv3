@@ -63,7 +63,11 @@ render audited content safe for every audience. Unreviewed sources default to op
           (:docket    :max 600   :source :docket    :title "Work I am keeping")
           (:concerns  :max 600   :source :concerns  :title "What I am looking into")
           (:activity  :max 24000 :source :activity  :title "What I have been doing")
-          (:dialogue  :max 4000  :source :dialogue  :title "Conversation" :order :oldest-first)
+          ;; Real alternating user/assistant messages just before the current turn
+          ;; (operator, 2026-11-24): flattening their own prior replies into a single
+          ;; role=user transcript block forced the model to read its own voice as
+          ;; third-party text ("a relay") and duplicated the current turn.
+          (:dialogue  :max 4000  :source :dialogue  :title "Conversation" :order :oldest-first :as-messages t)
           (:forum     :max 900   :source :forum     :title "From the crew forum, where the operator took part")
           (:recollection :max 6000 :source :recollection :title "What comes to mind")
           (:seen      :max 400   :source :seen      :title "Images I have seen lately")
@@ -72,9 +76,10 @@ render audited content safe for every audience. Unreviewed sources default to op
           (:stream    :max 600   :source :stream    :title "What I noticed between thoughts")
           (:restricted :max 200  :source :restricted :title "Not for this audience")
           (:state     :max 300   :source :state     :title "How I am")
-          (:left      :max 200   :source :left-note :title "Left from last time")
+          (:left      :max 450   :source :left-note :title "Left from last time")
+          (:underway  :max 400   :source :underway  :title "What I am in the middle of")
           (:clock     :max 240   :source :clock     :title "Now")
-          (:turn      :max 200   :source :turn      :title "Before you answer")))
+          (:turn      :max 320   :source :turn      :title "Before you answer")))
 
 (define-context-profile "private-cognition"
   :slots ((:myself    :max 120   :source :myself    :title "About me, lately")
@@ -94,9 +99,10 @@ render audited content safe for every audience. Unreviewed sources default to op
           (:present   :max 300   :source :present   :title "The operator's day")
           (:stream    :max 600   :source :stream    :title "What I noticed between thoughts")
           (:state     :max 300   :source :state     :title "How I am")
-          (:left      :max 200   :source :left-note :title "Left from last time")
+          (:left      :max 450   :source :left-note :title "Left from last time")
+          (:underway  :max 400   :source :underway  :title "What I am in the middle of")
           (:clock     :max 240   :source :clock     :title "Now")
-          (:turn      :max 200   :source :turn      :title "Before you answer")))
+          (:turn      :max 320   :source :turn      :title "Before you answer")))
 
 (define-context-profile "communication-review"
   :slots ((:clock :max 240 :source :clock :title "Now")))
@@ -111,9 +117,10 @@ render audited content safe for every audience. Unreviewed sources default to op
 ;; a fast model weighs the end of a prompt most (operator report 2026-10-31,
 ;; An agent's "On it, writing chapter two now" with nothing written). The same
 ;; rule stands at the top of the instructions (initiative.lisp); here it is
-;; repeated where it is read last.
+;; repeated where it is read last. operator, 2026-11-22: "naturally" in place of
+;; a sentence and word limit, which they tested on a saved request and preferred.
 (defparameter +voice-rule+
-  "This message came by voice: the operator is talking with you through your avatar, and your reply will be spoken aloud. Answer the way a person talks: one to three short sentences, about forty words at most, unless they asked you to read something out or explain at length. No lists, headings, markdown, links or emoji. To show a gesture or an expression, you may begin with one short stage direction in asterisks, such as *smiles*; it is performed, not spoken.")
+  "This message came by voice: the operator is talking with you through your avatar, and your reply will be spoken aloud. Answer the way a person talks: naturally, unless they asked you to read something out or explain at length. No lists, headings, markdown, links or emoji. To show a gesture or an expression, you may begin with one short stage direction in asterisks, such as *smiles*; it is performed, not spoken. When a step will take a moment (a search, reading a thread, your code or your memory), write a few words of what you are doing alongside the call, in your own words; they are spoken while you work, so you are not silent.")
 
 (defvar *voice-turn-notes* '()
   "Functions of the kernel, each returning a line (or NIL) to add to the rule for
@@ -128,18 +135,54 @@ animations it can perform.")
          (event (and event-id (event-by-id kernel event-id))))
     (and event (equal "voice" (obj-get (obj-get (event-payload event) "origin") "mode")))))
 
+;;; How the page heard a spoken turn (bead v3-617; the avatar plugin keeps it with the
+;;; turn as origin.hearing). Said only when it is worth saying: the recognizer
+;;; was unsure, or heard it two ways. A mishear then reads as one, a thing to
+;;; check, rather than as the operator's words to act on.
+
+(defparameter *hearing-unsure-below* 0.7d0
+  "Confidence under which a spoken turn is said to have been heard uncertainly.")
+
+(defun %hearing-note (kernel thought-id)
+  (let* ((thought (and thought-id (thought-row kernel thought-id)))
+         (event-id (and thought (getf thought :source-event-id)))
+         (event (and event-id (event-by-id kernel event-id)))
+         (payload (and event (event-payload event)))
+         (hearing (and payload (obj-get (obj-get payload "origin") "hearing")))
+         (confidence (and (hash-table-p hearing) (obj-get hearing "confidence")))
+         (alternative (and (hash-table-p hearing) (obj-get hearing "alternative")))
+         (heard (and payload (obj-get payload "text")))
+         (unsure (and (realp confidence) (< confidence *hearing-unsure-below*)))
+         (other (and (stringp alternative) (plusp (length alternative))
+                     (not (equalp (string-trim " .?!" alternative) (string-trim " .?!" (or heard "")))))))
+    (when (or unsure other)
+      (format nil "How the page heard this turn: ~{~a~^; ~}. If the words do not fit, it may be a mishear: check with the operator before acting on it."
+              (append (and unsure (list (format nil "with low confidence (~,2f)" confidence)))
+                      (and other (list (format nil "its other reading was ~s" alternative))))))))
+
 (define-slot-source :turn (kernel request max)
   (append
    (and (%voice-turn-p kernel (getf request :thought-id))
         (cons +voice-rule+
-              (loop for note in *voice-turn-notes*
-                    for line = (ignore-errors (funcall note kernel))
-                    when (and (stringp line) (plusp (length line))) collect line)))
+              (append
+               (loop for note in *voice-turn-notes*
+                     for line = (ignore-errors (funcall note kernel))
+                     when (and (stringp line) (plusp (length line))) collect line)
+               (let ((line (ignore-errors (%hearing-note kernel (getf request :thought-id)))))
+                 (and line (list line))))))
    (list "A message with no tool call ends this thought. If what was asked has a next step, make its tool call in the same message; if what was asked is something to write, write it now. Never end by saying what you are about to do. A greeting alone asks for no work.")))
 
 (define-slot-source :dialogue (kernel request max)
-  (mapcar (lambda (row) (list (dialogue-row-text row) (dialogue-row-tokens row)))
-          (reverse (recent-dialogue kernel (getf request :audience) :token-budget max))))
+  (let* ((before (and (getf request :exclude-source-turn) (getf request :source-event-id)))
+         (as-messages (getf request :as-messages))
+         (rows (reverse (recent-dialogue kernel (getf request :audience) :token-budget max :before-id before))))
+    (if as-messages
+        (loop for row in rows
+              for assistant-p = (member (dialogue-row-kind row) '("reply" "notice") :test #'equal)
+              for text = (if assistant-p (dialogue-row-assistant-text row) (dialogue-row-text row))
+              when (plusp (length text))
+                collect (list text (dialogue-row-tokens row) (if assistant-p "assistant" "user")))
+        (mapcar (lambda (row) (list (dialogue-row-text row) (dialogue-row-tokens row))) rows))))
 
 ;; Operator, 2026-11-11, with the agents: the last day of what I have been
 ;; doing, but never fewer than my last few thoughts, so a quiet weekend does
@@ -153,22 +196,36 @@ animations it can perform.")
 
 (defparameter *activity-most* 40 "The most thoughts 'What I have been doing' shows.")
 
+(defun %mechanical-activity-p (reason)
+  "Draft-review micro-thoughts carry no new work of their own (their parent
+thought is right beside them) and otherwise crowd real thoughts out of
+context.cull.keep_newest."
+  (and (stringp reason) (uiop:string-prefix-p "Check ONE proposed post" reason)))
+
 (defun activity-window (kernel audience &key (exclude 0) reflecting)
   "The thoughts 'What I have been doing' shows, newest first, as (id reason
 outcome status at): those within context.activity_hours, and never fewer than
-context.activity_floor, nor more than *activity-most*."
-  (let ((since (iso8601 (- (now) (* 3600 (setting kernel "context.activity_hours")))))
-        (floor (setting kernel "context.activity_floor")))
-    (loop for row in (if reflecting
-                         (sql-rows (kernel-db kernel)
-                                   "SELECT thought_id,reason,conclusion,status,updated_at FROM self_activity WHERE agent_id=?1 AND thought_id<>?2 ORDER BY thought_id DESC LIMIT ?3"
-                                   (kernel-agent-id kernel) exclude *activity-most*)
-                         (sql-rows (kernel-db kernel)
-                                   "SELECT id,reason,outcome,status,updated_at FROM thoughts WHERE audience=?1 AND id<>?2 ORDER BY id DESC LIMIT ?3"
-                                   audience exclude *activity-most*))
-          for i from 0
-          while (or (< i floor) (string>= (fifth row) since))
-          collect row)))
+context.activity_floor, nor more than *activity-most*. Mechanical draft-review
+thoughts are omitted so recent real thoughts stay in view."
+  (let* ((since (iso8601 (- (now) (* 3600 (setting kernel "context.activity_hours")))))
+         (floor (setting kernel "context.activity_floor"))
+         (fetch (* 2 *activity-most*))
+         (rows (if reflecting
+                   (sql-rows (kernel-db kernel)
+                             "SELECT thought_id,reason,conclusion,status,updated_at FROM self_activity WHERE agent_id=?1 AND thought_id<>?2 ORDER BY thought_id DESC LIMIT ?3"
+                             (kernel-agent-id kernel) exclude fetch)
+                   (sql-rows (kernel-db kernel)
+                             "SELECT t.id,t.reason,coalesce(nullif(s.conclusion,''),t.outcome),t.status,t.updated_at FROM thoughts t LEFT JOIN self_activity s ON s.thought_id=t.id WHERE t.audience=?1 AND t.id<>?2 ORDER BY t.id DESC LIMIT ?3"
+                             audience exclude fetch)))
+         (kept '())
+         (n 0))
+    (dolist (row rows (nreverse kept))
+      (unless (%mechanical-activity-p (second row))
+        (unless (and (< n *activity-most*)
+                     (or (< n floor) (string>= (fifth row) since)))
+          (return (nreverse kept)))
+        (push row kept)
+        (incf n)))))
 
 (define-slot-source :activity (kernel request max)
   ;; Recent thoughts visible to this audience, newest first.
@@ -209,26 +266,50 @@ The full prompt of each thought used to be quoted here: a third of every context
   "(lambda (kernel source request rows)) -> rows, or NIL: leaves out optional
 rows judged unrelated to the thought (cull.lisp).")
 
-(defun %fill (kernel source request max)
-  "Rows that fit MAX tokens, and a status string."
-  (let ((fn (gethash source *slot-sources*)))
+(defun %fill (kernel source request max &key as-messages)
+  "Rows that fit MAX tokens, and a status string. With AS-MESSAGES, returns
+(role . text) pairs for multi-turn chat messages instead of bare strings."
+  (let ((fn (gethash source *slot-sources*))
+        (req (if as-messages (list* :as-messages t request) request)))
     (cond ((null fn) (values nil 0 "unavailable"))
           ((not (slot-audience-allowed-p source (getf request :audience)))
            (values nil 0 "withheld"))
           (t (handler-case
             (let ((kept '()) (used 0))
-              ;; A row is (text tokens), or plain text whose tokens are
+              ;; A row is (text tokens [role]), or plain text whose tokens are
               ;; estimated here: a source returning bare lines once kept
               ;; three slots out of every context, marked unavailable.
-              (loop for row in (let ((rows (funcall fn kernel request max)))
-                                 (if *context-cull* (funcall *context-cull* kernel source request rows) rows))
-                    for (text tokens) = (if (stringp row) (list row (estimate-tokens row)) row)
+              (loop for row in (let ((rows (funcall fn kernel req max)))
+                                 (if *context-cull* (funcall *context-cull* kernel source req rows) rows))
+                    for (text tokens role) = (if (stringp row) (list row (estimate-tokens row) nil) row)
                     while (<= (+ used tokens) max)
-                    do (incf used tokens) (push text kept))
+                    do (incf used tokens)
+                       (push (if as-messages (cons (or role "user") text) text) kept))
               (values (nreverse kept) used (if kept "ok" "empty")))
           (error (e)
             (values nil 0 (format nil "unavailable: ~a"
                                   (let ((m (princ-to-string e))) (subseq m 0 (min 120 (length m))))))))))))
+
+(defun %append-dialogue-messages (messages pairs task)
+  "Append PAIRS of (role . text) (oldest first) and final user TASK to MESSAGES
+with strict chat alternation: consecutive same-role messages coalesce, a leading
+assistant message gets a minimal user bridge (required by Anthropic/Gemini), and
+the final message is always role=user carrying TASK."
+  (let ((turns '()))
+    (dolist (pair pairs)
+      (let ((role (car pair)) (text (cdr pair)))
+        (when (and (stringp text) (plusp (length text)))
+          (if (and turns (equal role (car (first turns))))
+              (setf (cdr (first turns)) (format nil "~a~%~%~a" (cdr (first turns)) text))
+              (push (cons role text) turns)))))
+    (setf turns (nreverse turns))
+    (when (and turns (equal "assistant" (car (first turns))))
+      (push (cons "user" "[Conversation continued from earlier]") turns))
+    (if (and turns (equal "user" (car (car (last turns)))))
+        (let ((last-pair (car (last turns))))
+          (setf (cdr last-pair) (format nil "~a~%~%~a" (cdr last-pair) task)))
+        (setf turns (append turns (list (cons "user" task)))))
+    (append messages (mapcar (lambda (p) (obj "role" (car p) "content" (cdr p))) turns))))
 
 (defun assemble-context (kernel profile-name request)
   "Build messages for REQUEST, a plist with :audience, :task, and optionally
@@ -238,14 +319,14 @@ rows judged unrelated to the thought (cull.lisp).")
                       (error "No context profile ~s" profile-name)))
          (operator-facing (equal "operator" (getf request :audience))))
     (multiple-value-bind (identity fingerprint) (render-identity kernel :operator-facing operator-facing)
-      (let ((sections '()) (manifest '()) (total (estimate-tokens identity)))
+      (let ((sections '()) (own '()) (dialogue-pairs '()) (manifest '()) (total (estimate-tokens identity)))
         (when (getf request :tools-text)
           (let ((tokens (estimate-tokens (getf request :tools-text))))
             (incf total tokens)
             (push (obj "slot" "tools" "count" 1 "tokens" tokens "status" "ok") manifest)))
         (dolist (slot profile)
-          (destructuring-bind (name &key max source title order) slot
-            (multiple-value-bind (texts used status) (%fill kernel source request max)
+          (destructuring-bind (name &key max source title order own-message as-messages) slot
+            (multiple-value-bind (texts used status) (%fill kernel source request max :as-messages as-messages)
               ;; A source gives its newest rows first, so the budget drops the
               ;; oldest; a transcript still reads oldest to newest.
               (when (eq order :oldest-first) (setf texts (reverse texts)))
@@ -254,7 +335,12 @@ rows judged unrelated to the thought (cull.lisp).")
                          "tokens" used "status" status)
                     manifest)
               (when texts
-                (push (format nil "## ~a~%~{~a~^~%~}" title texts) sections)))))
+                (cond (as-messages
+                       (setf dialogue-pairs (append dialogue-pairs texts)))
+                      (own-message
+                       (push (format nil "## ~a~%~{~a~^~%~}" title texts) own))
+                      (t
+                       (push (format nil "## ~a~%~{~a~^~%~}" title texts) sections)))))))
         (let* ((now-text (format nil "~{~a~^~%~%~}" (nreverse sections)))
                (task (getf request :task))
                (tools-text (getf request :tools-text))
@@ -262,8 +348,11 @@ rows judged unrelated to the thought (cull.lisp).")
                                     "content" (if tools-text
                                                   (format nil "~a~%~%~a" identity tools-text)
                                                   identity))
-                               (obj "role" "system" "content" now-text)
-                               (obj "role" "user" "content" task))))
+                               (obj "role" "system" "content" now-text))))
+          ;; Slots sent as their own messages come before the dialogue and turn.
+          (dolist (text (nreverse own))
+            (setf messages (append messages (list (obj "role" "user" "content" text)))))
+          (setf messages (%append-dialogue-messages messages dialogue-pairs task))
           (append! kernel "context.assembled"
                    (obj "profile" profile-name "thought_id" (getf request :thought-id)
                         "persona_fingerprint" fingerprint
@@ -277,6 +366,19 @@ rows judged unrelated to the thought (cull.lisp).")
 
 ;;; Thoughts use the assembler: operator-facing responses get the operator
 ;;; profile; everything else private cognition.
+
+(defvar *task-head-notes* '()
+  "Functions of (kernel thought), each returning a line to put at the head of the
+thought's task, or NIL. The head of the task is where a thing is acted on
+rather than read past (the replay bench: 0/8 in the background, 8/8 here), so
+it is kept for what must reach the thought: a restart receipt (v3-snn) first;
+later an arrival note and acute items (v3-j2u). A note must give the same line
+for every step of one thought, so the task does not change under it.")
+
+(defun %task-head (kernel thought)
+  (loop for note in *task-head-notes*
+        for line = (ignore-errors (funcall note kernel thought))
+        when (and (stringp line) (plusp (length line))) collect line))
 
 (setf *assemble-thought-context*
       (lambda (kernel thought tools-text)
@@ -292,23 +394,26 @@ rows judged unrelated to the thought (cull.lisp).")
           (let ((caution (ignore-errors (funcall *injection-note* kernel thought))))
             (when caution
               (setf tools-text (format nil "~@[~a~%~%~]~a" tools-text caution))))
+        (let* ((responding (string= "responding" (getf thought :origin)))
+               (source-turn (and responding (getf thought :source-event-id)
+                                 (dialogue-turn-text kernel (getf thought :source-event-id)))))
         (assemble-context kernel
                           (cond ((getf thought :communicating) "communication-review")
-                                ((string= "responding" (getf thought :origin)) "operator-turn")
+                                (responding "operator-turn")
                                 (t "private-cognition"))
                           (list :audience reading :source-audience (getf thought :audience)
                                 :thought-id (getf thought :id)
+                                :source-event-id (getf thought :source-event-id)
+                                :exclude-source-turn (and source-turn t)
                                 :reflecting (private-initiative-p thought)
-                                :tools-text (if (string= "responding" (getf thought :origin))
+                                :tools-text (if responding
                                                 (format nil "~@[~a~%~%~]~a" tools-text +speaking-while-working+)
                                                 (format nil "~@[~a~%~%~]~a" tools-text +initiative-completion+))
                                 ;; Answering a turn, the task is the operator's own words, as
                                 ;; the last user message, where any chat model looks for them.
-                                :task (or (and (getf thought :communicating)
-                                               (funcall *communication-task* kernel thought))
-                                          (and (string= "responding" (getf thought :origin))
-                                               (getf thought :source-event-id)
-                                               (let ((turn (sql-value (kernel-db kernel) "SELECT rendered FROM working_dialogue WHERE event_id=?1 LIMIT 1"
-                                                                      (getf thought :source-event-id))))
-                                                 (and turn (localize-dialogue kernel turn))))
-                                          (format nil "~a" (getf thought :reason))))))))
+                                :task (let ((head (%task-head kernel thought))
+                                            (task (or (and (getf thought :communicating)
+                                                           (funcall *communication-task* kernel thought))
+                                                      source-turn
+                                                      (format nil "~a" (getf thought :reason)))))
+                                        (if head (format nil "~{~a~%~%~}~a" head task) task))))))))

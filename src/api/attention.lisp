@@ -231,16 +231,25 @@ Most of this needs nothing. If something matters to the operator now (a message 
                                day-start)
                        :audience "external"))
     (when (or escalated set-aside day-start)
-      (append! kernel "attention.pass"
-               (obj "account" account "noticed" (+ (length escalated) (length set-aside))
-                    "reason" (if day-start "day-start" "new-items") "judge" judged
-                    "escalated" (mapcar (lambda (i) (obj "kind" (obj-get i "kind") "ref" (obj-get i "ref") "score" (obj-get i "score")
-                                                         "why" (obj-get i "why") "text" (%clip (obj-get i "text") 160)))
-                                        escalated)
-                    "set_aside" (mapcar (lambda (i) (obj "kind" (obj-get i "kind") "ref" (obj-get i "ref") "score" (obj-get i "score")
-                                                         "why" (obj-get i "why") "text" (%clip (obj-get i "text") 100)))
-                                        set-aside)
-                    "through_event_id" through "day" day)))
+      (let ((pass-ev
+              (append! kernel "attention.pass"
+                       (obj "account" account "noticed" (+ (length escalated) (length set-aside))
+                            "reason" (if day-start "day-start" "new-items") "judge" judged
+                            "escalated" (mapcar (lambda (i) (obj "kind" (obj-get i "kind") "ref" (obj-get i "ref") "score" (obj-get i "score")
+                                                                 "why" (obj-get i "why") "text" (%clip (obj-get i "text") 160)))
+                                                escalated)
+                            "set_aside" (mapcar (lambda (i) (obj "kind" (obj-get i "kind") "ref" (obj-get i "ref") "score" (obj-get i "score")
+                                                                 "why" (obj-get i "why") "text" (%clip (obj-get i "text") 100)))
+                                                set-aside)
+                            "through_event_id" through "day" day))))
+        (when escalated
+          (ignore-errors
+            (note-now-signal kernel :kind "watch" :source-kind "watch"
+                             :source-event-id (and pass-ev (event-id pass-ev))
+                             :audience "operator" :sensitivity "operator-only"
+                             :salience 0.75d0 :half-life-s 7200
+                             :summary (format nil "Watch noticed: ~{~a~^; ~}"
+                                              (mapcar (lambda (i) (%clip (obj-get i "text") 100)) escalated)))))))
     (when (> through digested)
       (append! kernel "external.digested" (obj "account" account "through_event_id" through)))
     (length escalated)))
@@ -264,11 +273,15 @@ Most of this needs nothing. If something matters to the operator now (a message 
 interests, then open concerns and work."
   (let ((concerns (open-concerns kernel)))
     (append (mapcar (lambda (i) (cons i i)) (remove-if-not #'stringp (setting kernel "attention.interests")))
-            (mapcar (lambda (c) (cons (third c) (third c))) (subseq concerns 0 (min 8 (length concerns))))
+            ;; A concern is matched by its text but named by its id: its working
+            ;; text never becomes the reason written into the noticing record
+            ;; (Gamma, v3-z06).
+            (mapcar (lambda (c) (cons (format nil "my concern ~a" (first c)) (third c))) (subseq concerns 0 (min 8 (length concerns))))
             (mapcar (lambda (w) (cons (obj-get w "title") (format nil "~a: ~a" (obj-get w "title") (obj-get w "purpose"))))
                     (docket-items kernel))
             ;; What is being carried, by what it says and what it waits for.
-            (mapcar (lambda (i) (cons (format nil "carried [~a] ~a" (obj-get i "id") (obj-get i "what"))
+            ;; Named by reference too (Alpha): matched on what it says, labelled by id.
+            (mapcar (lambda (i) (cons (format nil "something I carry [~a]" (obj-get i "id"))
                                       (format nil "~a~@[ ~a~]" (obj-get i "what") (let ((c (obj-get i "condition"))) (and (stringp c) c)))))
                     (carried-items kernel :limit 20)))))
 
@@ -377,7 +390,7 @@ Returns how the judge went, or NIL when there was none to ask."
 ;;; What a thought can read: the stream since it last thought, and the present
 
 ;;; Stream measure (continuity work, forum thread "Having a body", spec 1,
-;;; 2026-11-17, with Angel and Aria): does the report of the watch's appraisal
+;;; 2026-11-17, with Alpha and Beta): does the report of the watch's appraisal
 ;;; change what a thought does? On a share of thoughts, chosen by an HMAC of
 ;;; the thought id under a secret that never leaves the trust module (so it is
 ;;; recomputable afterwards and not predictable from this source), the newest
@@ -408,21 +421,24 @@ secret on first use."
                             (secret-hmac +stream-trial-secret+ (princ-to-string thought-id)))))))
          (and (stringp h) (< (mod (parse-integer h :end 4 :radix 16) 100) *stream-trial-share*)))))
 
-(defun %stream-rows (kernel)
+(defun %stream-rows (kernel &optional before)
   "The watch's last eight passes, newest first, as (at noticed reason
-escalated set-aside)."
+escalated set-aside); with BEFORE (ISO time), the last eight up to then, as a
+thought starting then saw them (the stream measure's reconstruction)."
   (loop for (at noticed reason escalated set-aside) in
-        (sql-rows (kernel-db kernel) "SELECT at,noticed,reason,escalated,set_aside FROM attention_stream WHERE kind=?1 ORDER BY event_id DESC LIMIT 8" "pass")
+        (if before
+            (sql-rows (kernel-db kernel) "SELECT at,noticed,reason,escalated,set_aside FROM attention_stream WHERE kind=?1 AND at<=?2 ORDER BY event_id DESC LIMIT 8" "pass" before)
+            (sql-rows (kernel-db kernel) "SELECT at,noticed,reason,escalated,set_aside FROM attention_stream WHERE kind=?1 ORDER BY event_id DESC LIMIT 8" "pass"))
         collect (list at noticed reason (ignore-errors (json-parse escalated)) (ignore-errors (json-parse set-aside)))))
 
-(define-slot-source :stream (kernel request max)
-  ;; The watch's recent passes, newest first: what happened between thoughts.
-  ;; In the stream measure's trial arm the newest rendered row naming nothing
-  ;; is dropped AFTER the budget cut, so the thought sees exactly the control's
-  ;; lines less one, never an older row the freed budget would let in (Angel,
-  ;; Specter and Aria, 2026-11-17: dropping before the cut substituted).
+(defun stream-rendered (kernel max &optional before)
+  "The stream rows that fit MAX tokens, newest first, before any trial drop, as
+(text tokens row) with ROW the stored (at noticed reason escalated set-aside).
+One function for the slot and the stream measure's analysis, so they cannot
+drift apart."
   (let ((zone (%zone-of kernel)) (rows '()) (used 0))
-    (loop for (at noticed reason up aside) in (%stream-rows kernel)
+    (loop for row in (%stream-rows kernel before)
+          for (at noticed reason up aside) = row
           for text = (format nil "~a: noticed ~d~:[~; as the day started~]. ~@[Brought to mind: ~{~a~^; ~}. ~]~@[Set aside: ~{~a~^; ~}.~]"
                              (local-time:format-timestring nil (local-time:universal-to-timestamp (parse-iso8601 at))
                                                            :format '(:short-weekday #\Space (:hour 2) #\: (:min 2)) :timezone zone)
@@ -432,12 +448,24 @@ escalated set-aside)."
                                (and (plusp n) (list (format nil "~d routine item~:p" n)))))
           for tokens = (estimate-tokens text)
           while (<= (+ used tokens) max)
-          do (incf used tokens) (push (list text tokens (null up)) rows))
-    (setf rows (nreverse rows))
-    (when (stream-trial-p kernel (getf request :thought-id))
-      (let ((drop (find-if #'third rows)))
-        (when drop (setf rows (remove drop rows :test #'eq :count 1)))))
-    (mapcar (lambda (r) (list (first r) (second r))) rows)))
+          do (incf used tokens) (push (list text tokens row) rows))
+    (nreverse rows)))
+
+(defun stream-withheld (rendered)
+  "The row of RENDERED a trial thought does not see: the newest naming nothing."
+  (find-if (lambda (r) (null (fourth (third r)))) rendered))
+
+(define-slot-source :stream (kernel request max)
+  ;; When now_window.enabled is on (v3-j2u.4), render the decaying, receipted
+  ;; Now-window instead of newest-8 watch passes. Otherwise keep the original
+  ;; watch stream (and stream-measure trial arm when active).
+  (if (eq t (ignore-errors (setting kernel "now_window.enabled")))
+      (now-window-lines kernel (getf request :audience) max)
+      (let ((rows (stream-rendered kernel max)))
+        (when (stream-trial-p kernel (getf request :thought-id))
+          (let ((drop (stream-withheld rows)))
+            (when drop (setf rows (remove drop rows :test #'eq :count 1)))))
+        (mapcar (lambda (r) (list (first r) (second r))) rows))))
 
 (defvar *present-facets* '()
   "Functions (lambda (kernel)) returning lines for the present slot beside the
@@ -473,6 +501,72 @@ facet past it is cut."
                         while (<= (incf used tokens) max)
                         collect (list line tokens)))))))
 
+;;; What an event means, as the operator said it (bead v3-kno; Alpha, operator,
+;;; 2026-11-20). A recurring event's title is not its meaning ("Pick Jordan Up"
+;;; is when they leave, and not always them), and a correction told in a turn
+;;; lived only in that turn. Kept by title, in the ledger, and shown beside the
+;;; event wherever the calendar is read: the tool and the day's present alike,
+;;; so nothing downstream re-derives the meaning from the title.
+
+(define-event-type "calendar.meaning.set" :schema (("title" :string) ("meaning" :string)))
+(define-event-type "calendar.meaning.cleared" :schema (("title" :string) ("reason" :string)))
+
+(define-projection "calendar-meanings"
+  :kind :inline
+  :consumes ("calendar.meaning.set" "calendar.meaning.cleared")
+  :tables ("CREATE TABLE IF NOT EXISTS calendar_meanings (title TEXT PRIMARY KEY, meaning TEXT NOT NULL, at TEXT NOT NULL)")
+  :reduce (lambda (db e)
+            (let ((p (event-payload e)))
+              (if (string= (event-type e) "calendar.meaning.set")
+                  (sql-exec db "INSERT OR REPLACE INTO calendar_meanings(title,meaning,at) VALUES(?1,?2,?3)"
+                            (%meaning-key (obj-get p "title")) (obj-get p "meaning") (event-at e))
+                  (sql-exec db "DELETE FROM calendar_meanings WHERE title=?1" (%meaning-key (obj-get p "title")))))))
+
+(defun %meaning-key (title) (string-downcase (string-trim " " (or title ""))))
+
+(defun calendar-meaning (kernel title)
+  (sql-value (kernel-db kernel) "SELECT meaning FROM calendar_meanings WHERE title=?1 LIMIT 1" (%meaning-key title)))
+
+(defun %with-meaning (kernel summary)
+  (let ((m (and (stringp summary) (calendar-meaning kernel summary))))
+    (if m (format nil "~a [what it means, as the operator said: ~a]" summary m) summary)))
+
+(define-tool "calendar_meaning"
+  :description "Keep what the operator told me an event means, so it is shown beside that event every time the calendar is read, instead of the meaning being guessed from its title. set (title, meaning): title is the event's title as the calendar shows it; it applies to every event with that title, so a recurring one is covered. clear (title, reason). list. Only what the operator said: not my reading of it."
+  :summary "Keep the operator's meaning of a calendar event."
+  :available '("operator")
+  :parameters (obj "type" "object"
+                   "properties" (obj "action" (obj "type" "string" "enum" (list "set" "clear" "list"))
+                                     "title" (obj "type" "string") "meaning" (obj "type" "string") "reason" (obj "type" "string"))
+                   "required" (list "action"))
+  :run (lambda (kernel id args)
+         (declare (ignore id))
+         (let ((action (obj-get args "action"))
+               (title (string-trim " " (or (obj-get args "title") "")))
+               (meaning (string-trim " " (or (obj-get args "meaning") ""))))
+           (cond
+             ((equal action "list")
+              ;; A title the calendar no longer has leaves its meaning orphaned:
+              ;; said, so a renamed event is noticed (Alpha).
+              (let ((rows (sql-rows (kernel-db kernel) "SELECT m.title,m.meaning,(SELECT 1 FROM calendar_events e WHERE lower(trim(e.summary))=m.title LIMIT 1) FROM calendar_meanings m ORDER BY m.title LIMIT 100")))
+                (if rows
+                    (format nil "~{~{~a: ~a~:[ (no event has this title any more: renamed or ended? clear it, or set it on the new title)~;~]~}~^~%~}" rows)
+                    "I keep no meanings for calendar events.")))
+             ((zerop (length title)) "Say which event, by its title.")
+             ((equal action "clear")                       ; an orphaned meaning can be cleared too
+              (if (calendar-meaning kernel title)
+                  (progn (append! kernel "calendar.meaning.cleared" (obj "title" title "reason" (or (obj-get args "reason") "cleared")))
+                         (format nil "No longer keeping a meaning for ~s." title))
+                  (format nil "I keep no meaning for ~s." title)))
+             ((not (sql-value (kernel-db kernel) "SELECT 1 FROM calendar_events WHERE lower(trim(summary))=?1 LIMIT 1" (%meaning-key title)))
+              (format nil "No event on the calendar is titled ~s; use the title exactly as the calendar shows it." title))
+             ((equal action "set")
+              (if (< 0 (length meaning) 501)
+                  (progn (append! kernel "calendar.meaning.set" (obj "title" title "meaning" meaning))
+                         (format nil "Kept. Every event titled ~s now shows: ~a" title meaning))
+                  "The meaning is 1 to 500 characters."))
+             (t "action is set, clear or list.")))))
+
 (defun upcoming-calendar (kernel accounts &optional (most 5))
   "Up to MOST (summary start location) rows from ACCOUNTS' calendars, soonest
 first: timed events starting from now on, and whole-day events from today."
@@ -492,7 +586,7 @@ first: timed events starting from now on, and whole-day events from today."
                                       when (and at (if (= (length (second row)) 10)
                                                        (string>= (second row) today)
                                                        (>= at now)))
-                                        collect (cons at row)))
+                                        collect (cons at (cons (%with-meaning kernel (first row)) (rest row)))))
                    #'< :key #'first)
              most))))
 

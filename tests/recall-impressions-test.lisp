@@ -24,7 +24,7 @@
         (is (equal "Sam" (getf imp :name)))
         (is (search "Recalled about Sam (person):" text) "marked as recall")
         (is (search "swimming in the lake" text) "what is known, from the graph")
-        (is (search "fell through the ice" text) "and the memories that name him")
+        (is (search "fell through the ice" text) "and the memories that name them")
         (is (search "coming over on Friday" text) "what happened lately")
         (is (search "just now" (first (getf imp :fresh))) "with how long ago")
         (is (search "Plan Sam's birthday" text) "and what is open"))
@@ -56,7 +56,7 @@
       (receive-turn k :channel "web" :audience "operator" :speaker "Operator" :text "Sam says hello"
                       :origin (obj "principal_type" "operator"))
       (let ((imp (impression k sam "operator")))
-        (is (equal '("An old friend; just started a new job.") (getf imp :settled)) "the written sense of him")
+        (is (equal '("An old friend; just started a new job.") (getf imp :settled)) "the written sense of them")
         (is (= 1 (length (getf imp :fresh))) "and only what came after it")
         (is (search "says hello" (first (getf imp :fresh))))
         (is (= 1 (getf imp :revision)))))))

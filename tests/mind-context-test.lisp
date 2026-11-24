@@ -36,7 +36,11 @@
                             (unwind-protect (assemble-context k "operator-turn" (list :audience "operator" :task "Reply."))
                               (setf (gethash :recollection pai-v3.mind::*slot-sources*) kept)))))
       (is (search "I am Test Agent" (obj-get (first messages) "content")) "stable prefix first")
-      (is (search "Operator: Hi" (obj-get (second messages) "content")))
+      ;; Conversation is rendered as alternating user/assistant messages outside the system prompt (v3-yh2).
+      (is (equal "user" (obj-get (car (last messages)) "role")))
+      (is (search "Operator: Hi" (obj-get (car (last messages)) "content")))
+      (is (search "Reply." (obj-get (car (last messages)) "content")) "trailing user turn coalesces with task")
+      (is (not (search "## Conversation" (obj-get (second messages) "content"))) "not inside the system prompt")
       (let* ((a (last-assembly k))
              (slots (obj-get a "slots")))
         (is (= 64 (length (obj-get a "persona_fingerprint"))))
@@ -97,12 +101,15 @@
                                  :origin (obj "principal_type" "operator")))
            (id (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id turn)))
            (messages (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id) nil))
-           (last (car (last messages)))
-           (now (obj-get (second messages) "content")))
+           (chat (cddr messages))
+           (last (car (last messages))))
+      ;; Alternating user -> assistant -> user, with no duplicate current turn and pure assistant voice (v3-yh2).
+      (is (equal '("user" "assistant" "user") (mapcar (lambda (m) (obj-get m "role")) chat)))
+      (is (search "first message" (obj-get (first chat) "content")))
+      (is (equal "first answer" (obj-get (second chat) "content")) "assistant turn carries their own words without synthetic Me: prefix")
       (is (equal "user" (obj-get last "role")))
       (is (search "Do you see my kids in your graph?" (obj-get last "content")) "the task is the operator's words")
-      (is (< (search "first message" now) (search "first answer" now) (search "Do you see my kids" now))
-          "the conversation reads oldest to newest"))))
+      (is (not (search "Do you see my kids" (obj-get (first chat) "content"))) "current turn is not duplicated in prior dialogue"))))
 
 (deftest private-slots-are-blocked-before-their-producers-run
   (with-temp-kernel (k)
@@ -259,6 +266,26 @@
         (is (search "You can *wave*." (context-for "voice")) "a plugin's note joins a voice turn")
         (is (not (search "You can *wave*." (context-for nil))) "and only a voice turn")))))
 
+(deftest an-uncertain-hearing-is-said-and-a-clear-one-is-not
+  ;; Bead v3-617: the page keeps how it heard a spoken turn; a thought is told
+  ;; only when the recognizer was unsure or heard it two ways.
+  (with-temp-kernel (k)
+    (flet ((context-for (text hearing)
+             (let* ((origin (obj "principal_type" "operator" "channel" "web" "mode" "voice" "hearing" hearing))
+                    (turn (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text text :origin origin))
+                    (thought (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id turn))))
+               (format nil "~{~a~%~}" (mapcar (lambda (m) (obj-get m "content"))
+                                              (assemble-context k "operator-turn" (list :audience "operator" :task "x" :thought-id thought)))))))
+      (let ((unsure (context-for "always Friday" (obj "confidence" 0.41d0 "alternative" "all ways fried eggs")))
+            (clear (context-for "what time is it" (obj "confidence" 0.93d0 "alternative" "what time is it")))
+            (two-ways (context-for "pick up at two" (obj "confidence" 0.9d0 "alternative" "pick up a stew"))))
+        (is (search "with low confidence (0.41)" unsure) "low confidence is said, with the number")
+        (is (search "\"all ways fried eggs\"" unsure) "and the other reading")
+        (is (search "check with the operator before acting" unsure))
+        (is (not (search "How the page heard" clear)) "a clear hearing whose other reading is the same says nothing")
+        (is (and (search "\"pick up a stew\"" two-ways) (not (search "low confidence" two-ways)))
+            "a confident hearing with a different other reading names only that")))))
+
 (deftest a-voice-only-tool-is-offered-only-on-voice-turns
   ;; Operator 2026-11-02: the agent should be able to animate its avatar on
   ;; command, but only while talking through the avatar.
@@ -276,7 +303,13 @@
           (is (pai-v3.mind::tool-usable-p k tool spoken) "usable on a voice turn")
           (is (not (pai-v3.mind::tool-usable-p k tool typed)) "not on a typed one")
           (is (member "test_wave" (mapcar #'tool-name (tools-in-hand spoken (list tool) nil)) :test #'equal)
-              "and in hand without picking it up"))))))
+              "and in hand without picking it up")
+          ;; operator, 2026-11-22: also on a typed turn while an avatar page is open.
+          (let ((open nil))
+            (setf (pai-v3.mind::tool-also-when tool) (lambda (kernel thought) (declare (ignore kernel thought)) open))
+            (is (not (pai-v3.mind::tool-usable-p k tool typed)) "a typed turn with no page: not offered")
+            (setf open t)
+            (is (pai-v3.mind::tool-usable-p k tool typed) "a typed turn with the page open: offered")))))))
 
 
 (deftest plugins-can-listen-to-every-thoughts-activity
@@ -287,5 +320,65 @@
                  (lambda (thought kind detail) (push (list (getf thought :origin) kind (obj-get detail "tool_name")) seen)))))
     (pai-v3.mind::%activity '(:origin "concern" :audience "self") "tool-start" "tool_name" "read_book")
     (is (equal '(("concern" "tool-start" "read_book")) seen) "heard even with no operator view, past a broken listener")))
+
+(deftest draft-review-thoughts-do-not-crowd-activity-window
+  ;; Bead v3-j2u.9: mechanical draft-review thoughts ate context.cull.keep_newest
+  ;; and pushed a 37-minute-old pause-ask thought out of the protected window.
+  (with-temp-kernel (k)
+    (let ((real (request-thought k "introspection" "You paused Reading the chapter 30 min ago." :audience "operator")))
+      (append! k "thought.ended" (obj "thought_id" real "outcome" "concluded" "summary" "Decided to resume after checking notes."))
+      (dotimes (i 3)
+        (let ((rev (request-thought k "work" "Check ONE proposed post for the crew forum." :audience "peer:crew")))
+          (append! k "thought.ended" (obj "thought_id" rev "outcome" "concluded" "summary" "{\"decision\":\"send\"}"))))
+      (let ((w-ref (pai-v3.mind::activity-window k "operator" :reflecting t))
+            (w-op (pai-v3.mind::activity-window k "operator" :reflecting nil)))
+        (is (= 1 (length w-ref)) "draft-review thoughts omitted from reflecting activity window")
+        (is (search "Decided to resume" (third (first w-ref))) "real conclusion kept in reflecting window")
+        (is (= 1 (length w-op)) "draft-review thoughts omitted from operator activity window")
+        (is (search "Decided to resume" (third (first w-op))) "real conclusion kept in operator window too")))))
+
+(deftest operator-turn-dialogue-enforces-strict-alternation-and-preserves-gap-marker
+  ;; Bead v3-yh2: consecutive same-role rows coalesce, leading assistant/notice
+  ;; rows get a user bridge (for Anthropic/Gemini), gap marker survives on task,
+  ;; and private-cognition keeps its system-prompt Recent conversation section.
+  (with-clock
+    (with-temp-kernel (k)
+      ;; 1. Leading proactive notice with no prior user turn still starts with role=user.
+      (post-notice k :channel "web" :audience "operator" :text "Your morning brief is ready.")
+      (let* ((t1 (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Thanks!"
+                               :origin (obj "principal_type" "operator")))
+             (id1 (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t1)))
+             (chat1 (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id1) nil))))
+        (is (equal '("user" "assistant" "user") (mapcar (lambda (m) (obj-get m "role")) chat1)))
+        (is (search "Conversation continued" (obj-get (first chat1) "content")))
+        (is (equal "Your morning brief is ready." (obj-get (second chat1) "content")))
+        (is (search "Thanks!" (obj-get (third chat1) "content"))))
+      ;; 2. Consecutive replies/notices coalesce into one assistant turn; consecutive
+      ;;    user turns coalesce; gap marker appears on the incoming turn after silence.
+      (deliver-reply k :channel "web" :audience "operator" :text "You're welcome.")
+      (post-notice k :channel "web" :audience "operator" :text "One more update.")
+      (advance (* 8 3600))
+      (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Back again."
+                    :origin (obj "principal_type" "operator"))
+      (let* ((t2 (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "How did the night go?"
+                               :origin (obj "principal_type" "operator")))
+             (id2 (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t2)))
+             (msgs2 (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id2) nil))
+             (chat2 (cddr msgs2))
+             (roles (mapcar (lambda (m) (obj-get m "role")) chat2)))
+        (is (equal "user" (first roles)) "never starts with assistant")
+        (is (equal "user" (car (last roles))) "always ends with user")
+        (is (loop for (a b) on roles while b never (equal a b)) "strictly alternating roles")
+        (let ((last-asst (find "assistant" (reverse chat2) :key (lambda (m) (obj-get m "role")) :test #'equal)))
+          (is (search "You're welcome." (obj-get last-asst "content")))
+          (is (search "One more update." (obj-get last-asst "content")) "consecutive assistant messages coalesce"))
+        (let ((last-user (obj-get (car (last chat2)) "content")))
+          (is (search "it's been 8 hours since Sam's last message" last-user) "gap marker kept")
+          (is (search "Back again." last-user) "unanswered prior user turn coalesces with current turn")
+          (is (search "How did the night go?" last-user))))
+      ;; 3. Private cognition keeps Recent conversation inside the system prompt.
+      (let ((priv (assemble-context k "private-cognition" (list :audience "operator" :task "Reflect."))))
+        (is (= 3 (length priv)))
+        (is (search "## Recent conversation" (obj-get (second priv) "content")))))))
 
 (run-suite "mind-context")

@@ -299,10 +299,24 @@ or identifiers), newest first, as (kind at text ref event-id)."
              (append! kernel "memory.recalled" (obj "memory_ids" (mapcar #'first rows) "thought_id" id)))
            (if rows
                (format nil "~{~a~^~%~}"
-                       (mapcar (lambda (r) (format nil "- ~@[~a ~]~a (~a)" (memory-record kernel (first r)) (memory-text-local kernel (first r) (second r))
-                                                   (or (memory-origin kernel (first r)) "a memory")))
+                       (mapcar (lambda (r) (format nil "- ~@[~a ~]~a (~a; ~a)" (memory-record kernel (first r)) (memory-text-local kernel (first r) (second r))
+                                                   (or (memory-origin kernel (first r)) "a memory") (first r)))
                                rows))
                "Nothing comes to mind.")))))
+
+(define-tool "forget"
+  :description "Retire one of your memories, by its id (m-...), so it is never recalled again: for something that should not have been kept, such as a credential, or a memory that is wrong. Give a reason; the retirement is recorded, the memory's text is not kept anywhere you can recall it."
+  :parameters (obj "type" "object"
+                   "properties" (obj "memory_id" (obj "type" "string") "reason" (obj "type" "string"))
+                   "required" (list "memory_id" "reason"))
+  :run (lambda (kernel id args)
+         (declare (ignore id))
+         (let ((mid (obj-get args "memory_id" "")) (reason (string-trim " " (or (obj-get args "reason") ""))))
+           (cond ((zerop (length reason)) "Give a reason: it is what the record keeps in place of the memory.")
+                 ((not (sql-value (kernel-db kernel) "SELECT 1 FROM memory_nodes WHERE id=?1 LIMIT 1" mid))
+                  (format nil "No memory ~a is held (it may be retired already). Memory ids start m-; recall shows them." mid))
+                 (t (append! kernel "memory.retired" (obj "memory_id" mid "reason" (subseq reason 0 (min 300 (length reason)))))
+                    (format nil "Retired ~a: it will not be recalled again." mid))))))
 
 (define-tool "remember"
   :description "Keep something as a memory. Say who may hear it again: operator-only (the default), household, peers, public, or granted:<topic>. To keep a note about pictures, name their image ids in images: the ids go into the memory, so it leads back to them. A memory's own id (m-...) or a fact's (f-...) is not a picture's id."

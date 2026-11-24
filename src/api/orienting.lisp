@@ -14,7 +14,7 @@
   :description "The senses whose changes may start a thought (orienting): any of \"location\", \"calendar\". Empty: none.")
 (define-setting "orienting.threshold"
   :type :number :min 0 :max 2 :default 0.45d0 :group "Senses"
-  :description "A change scoring at least this (size times surprise, plus a match with something watched for) starts a thought.")
+  :description "A change scoring at least this (size times surprise) starts a thought. A change matching something watched for always does.")
 (define-setting "orienting.per_sense_per_hour"
   :type :integer :min 0 :max 30 :default 3 :group "Senses"
   :description "Most thoughts one sense may start in an hour. A change matching something watched for is exempt.")
@@ -87,6 +87,32 @@ named as a place when it is one.")
   (let ((words (%words description)))
     (find-if (lambda (w) (intersection (%words (second w)) words :test #'string=)) (open-watches kernel))))
 
+;;; Standing intentions held in-state (bead v3-km4; operator 2026-11-18):
+;;; open carried items with a condition_text ("when I see operator at Golf Links,
+;;; message them") are evaluated against sense changes and live state without
+;;; needing a reminder or a 24-hour expiring watch.
+
+(defun %carry-text (item key)
+  (let ((v (obj-get item key)))
+    (and (stringp v) (plusp (length (string-trim " " v))) (string-trim " " v))))
+
+(defun %carry-cool-p (item cooldown)
+  (let ((last (%carry-text item "last_considered_at")))
+    (or (null last) (>= (- (now) (parse-iso8601 last)) cooldown))))
+
+(defun %matching-carried-condition (kernel description &key (cooldown 3600))
+  "The first open carried item with a condition_text sharing meaningful words
+with DESCRIPTION and not considered within COOLDOWN seconds, or NIL."
+  (let ((words (%words description)))
+    (when words
+      (find-if (lambda (item)
+                 (let ((cond-text (%carry-text item "condition")))
+                   (and cond-text
+                        (%carry-cool-p item cooldown)
+                        (intersection (%words (format nil "~a ~a" cond-text (or (%carry-text item "what") "")))
+                                      words :test #'string=))))
+               (carried-items kernel :limit 40)))))
+
 ;;; A change, scored, and perhaps a thought
 
 (defun %sense-thoughts-last-hour (kernel sense)
@@ -101,24 +127,49 @@ recorded payload."
   (let* ((transition (%transition sense from to))
          (seen (%seen-before kernel transition))
          (surprise (%surprise seen))
-         (watch (%matching-watch kernel (format nil "~a ~a" to detail)))
-         (score (+ (* size surprise) (if watch 1 0)))
+         (desc (format nil "~a ~a" to detail))
+         (watch (%matching-watch kernel desc))
+         (standing (%matching-carried-condition kernel desc))
+         (matched (or watch standing))
+         (score (+ (* size surprise) (if matched 1 0)))
          (payload (obj "sense" sense "from" from "to" to "size" size "surprise" surprise
                        "score" score "seen_before" seen)))
     (when watch (setf (gethash "watch_id" payload) (first watch)))
-    (cond ((< score (setting kernel "orienting.threshold"))
+    (cond ((and (not matched) (< score (setting kernel "orienting.threshold")))   ; a watched or standing change always reaches me
            (setf (gethash "held_back" payload) "below threshold"))
-          ((and (not watch) (>= (%sense-thoughts-last-hour kernel sense) (setting kernel "orienting.per_sense_per_hour")))
+          ((and (not matched) (>= (%sense-thoughts-last-hour kernel sense) (setting kernel "orienting.per_sense_per_hour")))
            (setf (gethash "held_back" payload) "hourly cap"))
-          (t (setf (gethash "thought_id" payload)
-                   (request-thought kernel "noticing" (%orienting-prompt kernel sense from to detail surprise seen watch)
-                                    :audience "operator"))))
-    (append! kernel "sense.changed" payload)
+          (t (let ((prompt (%orienting-prompt kernel sense from to detail surprise seen watch standing)))
+               (if (and watch
+                        (pai-v3.mind::%running-thought kernel "operator")
+                        (eq :raised (pai-v3.mind::raise-acute
+                                     kernel "watch_for"
+                                     (format nil "watch:~a:~a" (first watch) (now))
+                                     (format nil "~a — I was watching for: ~a (~a)." detail (second watch) (third watch))
+                                     :audience "operator" :prompt prompt)))
+                   (when standing
+                     (append! kernel "carried.considered" (obj "id" (obj-get standing "id"))))
+                   (let ((tid (request-thought kernel "noticing" prompt :audience "operator")))
+                     (setf (gethash "thought_id" payload) tid)
+                     (when standing
+                       (append! kernel "carried.considered" (obj "id" (obj-get standing "id") "thought_id" tid))))))))
+    (let ((ev (append! kernel "sense.changed" payload)))
+      (when (or matched (>= score (setting kernel "orienting.threshold")))
+        (ignore-errors
+          (note-now-signal kernel :kind "arrival" :source-kind "body"
+                           :source-event-id (and ev (event-id ev))
+                           :entity-key (and standing (obj-get standing "id"))
+                           :audience "operator" :sensitivity "operator-only"
+                           :salience (if matched 0.85d0 0.60d0) :half-life-s 7200
+                           :summary (format nil "Noticed (~a): ~a" sense detail)))))
     payload))
 
-(defun %orienting-prompt (kernel sense from to detail surprise seen watch)
-  (format nil "Noticed (~a, ~a): ~a.~%~a~%Surprise ~,2f: ~:[a change I have not seen in the last month~;~:*seen ~d time~:p in the last month~].~@[~%I was watching for this: ~a (~a).~]~@[~%Also open, that I am watching for: ~{~a~^; ~}.~]~%~%~
+(defun %orienting-prompt (kernel sense from to detail surprise seen watch &optional standing)
+  (format nil "~@[~a~%~%~]Noticed (~a, ~a): ~a.~%~a~%Surprise ~,2f: ~:[a change I have not seen in the last month~;~:*seen ~d time~:p in the last month~].~@[~%I was watching for this: ~a (~a).~]~@[~%Also open, that I am watching for: ~{~a~^; ~}.~]~%~%~
 This is a change I noticed, not a message: no one asked me anything. What does it most likely mean? Say it as an assumption, labelled as one, with its reason. Act on it if it calls for something: quietly, or by telling the operator if it matters to them now. Ask the operator only before something consequential when I am not sure what the change means; otherwise record the assumption and let a later thought correct it. If I was watching for this, do what I meant to and clear the watch with watch_for clear. End with what I did, and what I chose not to do and why."
+          (and standing
+               (format nil "Standing intention I am carrying matches this change: [~a] ~a (waiting for: ~a). Act on it now — message the operator, revise it, or close it with carry; no reminder was needed."
+                       (obj-get standing "id") (obj-get standing "what") (%carry-text standing "condition")))
           sense (pai-v3.mind::local-stamp kernel (now-iso8601)) detail
           (format nil "From: ~a. To: ~a." from to)
           surprise (and (plusp seen) seen)
@@ -185,8 +236,15 @@ few streets is not a change."
 
 ;;; watch_for
 
+(defun %attending-line (kernel)
+  "Which senses can bring a watched change to me: a watch on a sense not attended never fires."
+  (let ((on (setting kernel "senses.attend")))
+    (if on
+        (format nil "Senses I attend: ~{~a~^, ~}. A matching change there starts a thought for me." on)
+        "I attend no senses (senses.attend is empty), so no change will start a thought for this watch; ask the operator to turn on location or calendar.")))
+
 (define-tool "watch_for"
-  :description "Note something I expect, so that when a change I notice matches it I am reminded of it: \"the operator arriving at a parent's place: pin it\". It does not make anything happen; it makes a matching change stand out and puts what I meant in front of me then. what: the change, in words the change will share (a place, an event); why: what I mean to do; hours: how long to watch (default 24). action clear (id, reason) stops watching; list shows what I am watching for."
+  :description "Note something I expect, so that when my senses notice a matching change I think about it then, on my own. My senses (location and calendar, those I attend) start a thought for me when the operator arrives somewhere, leaves, starts or stops driving, or when an event in the next few hours is added, moved or cancelled; a change matching an open watch always starts one, whatever else is happening, with this watch and what I meant put in front of me. So to act when the operator gets somewhere, set a watch: no reminders or scheduled checks are needed, and a reminder would fire on the clock, not on the arrival. An arrival counts once the operator has stayed a few minutes, so expect it a little after. A watch only makes the change stand out; it does nothing by itself. what: the change, in words the change will share (a place's name, an event's title); why: what I mean to do; hours: how long to watch (default 24). action clear (id, reason) stops watching; list shows what I am watching for and which senses I attend."
   :summary "Note an expected change and what I mean to do when it comes."
   :available '("operator")
   :parameters (obj "type" "object"
@@ -199,7 +257,7 @@ few streets is not a change."
          (let ((action (obj-get args "action")))
            (cond ((equal action "list")
                   (let ((w (open-watches kernel)))
-                    (if w (format nil "~{~{~a: ~a (~a), until ~a~}~^~%~}" w) "I am not watching for anything.")))
+                    (format nil "~:[I am not watching for anything.~;~:*~{~{~a: ~a (~a), until ~a~}~^~%~}~]~%~a" w (%attending-line kernel))))
                  ((equal action "clear")
                   (if (find (obj-get args "id") (open-watches kernel) :key #'first :test #'equal)
                       (progn (append! kernel "watch.cleared" (obj "watch_id" (obj-get args "id") "reason" (or (obj-get args "reason") "done")))
@@ -213,5 +271,56 @@ few streets is not a change."
                               (hours (let ((h (obj-get args "hours"))) (if (realp h) (max 1 (min 168 h)) 24))))
                           (append! kernel "watch.set" (obj "watch_id" wid "what" what "why" why
                                                            "until" (iso8601 (+ (now) (round (* 3600 hours))))))
-                          (format nil "Watching for ~s (~a) for ~d hours." what wid (round hours))))))
+                          (format nil "Watching for ~s (~a) for ~d hours.~%~a" what wid (round hours) (%attending-line kernel))))))
                  (t "action is set, clear or list.")))))
+
+;;; Standing-intention sweep (bead v3-km4):
+;;; (1) Re-checks open condition-based carried items against current fresh
+;;;     location state even when no transition occurred (e.g., already there);
+;;; (2) Enforces a gentle floor (carried.condition_floor_hours, default 24h,
+;;;     outside quiet hours) so a standing intention with no timer never rots
+;;;     silently if no wake arrives.
+
+(defun standing-intentions-sweep (kernel)
+  "Re-evaluate open condition-based carried items against live state and the
+standing-intention floor. Returns the started thought id, or NIL."
+  ;; 1. Live fresh location match (even without a new transition)
+  (let ((loc (ignore-errors (%location-row kernel))))
+    (when loc
+      (destructuring-bind (place named driving speed fixed-at place-since) loc
+        (declare (ignore speed place-since))
+        (when (and fixed-at
+                   (< (- (now) (parse-iso8601 fixed-at)) (* 60 (setting kernel "location.fresh_minutes")))
+                   (or (eql named 1) (eql driving 1)))
+          (let* ((desc (if (eql driving 1) (format nil "driving ~a" place) place))
+                 (hit (%matching-carried-condition kernel desc :cooldown (* 6 3600))))
+            (when hit
+              (let ((tid (request-thought
+                          kernel "noticing"
+                          (format nil "Standing intention I am carrying matches where the operator is now: [~a] ~a (waiting for: ~a). Current location: ~a. Act on it now (message the operator, revise it, or close it with carry); no reminder was needed."
+                                  (obj-get hit "id") (obj-get hit "what") (%carry-text hit "condition") place)
+                          :audience "operator")))
+                (append! kernel "carried.considered" (obj "id" (obj-get hit "id") "thought_id" tid))
+                (return-from standing-intentions-sweep tid))))))))
+  ;; 2. Gentle floor for condition-only carried items with no consider_at
+  (let ((floor-h (setting kernel "carried.condition_floor_hours")))
+    (when (and (plusp floor-h)
+               (not (ignore-errors (%quiet-now-p kernel (notify-policy kernel)))))
+      (let* ((floor-s (* 3600 floor-h))
+             (stale (find-if (lambda (item)
+                               (and (%carry-text item "condition")
+                                    (null (%carry-text item "consider_at"))
+                                    (let ((since (or (%carry-text item "last_considered_at")
+                                                     (%carry-text item "created_at"))))
+                                      (and since (>= (- (now) (parse-iso8601 since)) floor-s)))))
+                             (carried-items kernel :limit 40))))
+        (when stale
+          (let ((tid (request-thought
+                      kernel "noticing"
+                      (format nil "Standing intention floor check (untouched for ~d+ hours, held without a reminder): [~a] ~a (waiting for: ~a). Check whether this condition has been met, is still worth holding, or should be revised or closed with carry."
+                              floor-h (obj-get stale "id") (obj-get stale "what") (%carry-text stale "condition"))
+                      :audience "operator")))
+            (append! kernel "carried.considered" (obj "id" (obj-get stale "id") "thought_id" tid))
+            tid))))))
+
+(pushnew 'standing-intentions-sweep *periodic-hooks*)

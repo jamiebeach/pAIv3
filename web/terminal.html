@@ -84,8 +84,11 @@
   #pending-images .thumb img { width: 52px; height: 52px; object-fit: cover; border-radius: 6px; border: 1px solid var(--border); display: block; }
   #pending-images .thumb button { position: absolute; top: -6px; right: -6px; width: 18px; height: 18px; border-radius: 50%; background: #c0392b; color: #fff; border: none; cursor: pointer; font-size: 11px; line-height: 1; padding: 0; }
   #inputrow { display: flex; gap: 8px; }
-  #attachbtn { background: none; border: 1px solid var(--border); color: var(--dim); border-radius: 8px; cursor: pointer; padding: 0 14px; font-size: 16px; }
-  #attachbtn:hover { color: var(--text); border-color: var(--accent); }
+  #attachbtn, #urgentbtn { background: none; border: 1px solid var(--border); color: var(--dim); border-radius: 8px; cursor: pointer; padding: 0 12px; font-size: 16px; }
+  #attachbtn:hover, #urgentbtn:hover { color: var(--text); border-color: var(--accent); }
+  #urgentbtn { font-size: 13px; font-weight: 700; letter-spacing: .02em; }
+  #urgentbtn.active { background: #3b1414; color: #ff8080; border-color: #e05252; }
+  .urgent-tag { display: inline-block; margin-left: 6px; padding: 1px 6px; border-radius: 4px; background: #3b1414; color: #ff8080; border: 1px solid #e05252; font-size: 10px; font-weight: 600; vertical-align: middle; }
   #inputbar textarea { flex: 1; resize: none; background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; font-family: var(--mono); font-size: 13px; max-height: 200px; }
   #inputbar textarea:focus { outline: none; border-color: var(--accent); }
   #inputrow button#send { background: var(--accent); border: none; color: #04121e; padding: 0 18px; border-radius: 8px; cursor: pointer; font-weight: 600; }
@@ -155,6 +158,7 @@
     <div id="inputrow">
       <input type="file" id="attach-input" accept="image/*" multiple style="display:none">
       <button id="attachbtn" title="Attach image">&#128206;</button>
+      <button id="urgentbtn" type="button" aria-pressed="false" title="Mark this message urgent (breaks into a running thought at its next step)">!</button>
       <textarea id="input" rows="1" placeholder="Message the agent... (Shift+Enter for newline, paste or attach an image)"></textarea>
       <button id="send">Send</button>
     </div>
@@ -654,16 +658,37 @@ inputEl.addEventListener('paste', (e) => {
 
 const outboundQueue = [];
 let outboundRunning = false;
+const urgentBtn = document.getElementById('urgentbtn');
+let urgentOn = false;
+function setUrgent(on) {
+  urgentOn = !!on;
+  if (urgentBtn) {
+    urgentBtn.classList.toggle('active', urgentOn);
+    urgentBtn.setAttribute('aria-pressed', urgentOn ? 'true' : 'false');
+    urgentBtn.title = urgentOn
+      ? 'Urgent ON — this message will break into a running thought (click to turn off)'
+      : 'Mark this message urgent (breaks into a running thought at its next step)';
+  }
+}
+if (urgentBtn) urgentBtn.addEventListener('click', () => setUrgent(!urgentOn));
 
-function renderLocalQueued(text, images, position) {
+function renderLocalQueued(text, images, position, urgent) {
   const row = document.createElement('div');
   row.className = 'ev user local-queued';
   row._queuedMessageText = text;
   const body = document.createElement('div');
   body.textContent = text || '[image message]';
+  if (urgent) {
+    const tag = document.createElement('span');
+    tag.className = 'urgent-tag';
+    tag.textContent = 'URGENT';
+    body.appendChild(tag);
+  }
   const status = document.createElement('div');
   status.className = 'queue-status';
-  status.textContent = 'waiting locally for the current cognitive boundary · queue ' + position;
+  status.textContent = urgent
+    ? 'urgent · sending to interrupt current work · queue ' + position
+    : 'waiting locally for the current cognitive boundary · queue ' + position;
   row.appendChild(body);
   row.appendChild(status);
   (images || []).forEach(url => {
@@ -684,10 +709,12 @@ async function drainOutboundQueue() {
   while (outboundQueue.length) {
     const item = outboundQueue[0];
     if (item.echo.row.isConnected) {
-      item.echo.status.textContent = 'submitting · pAI will take this after the current cognitive boundary';
+      item.echo.status.textContent = item.urgent
+        ? 'submitting urgent message · will break into running work'
+        : 'submitting · pAI will take this after the current cognitive boundary';
     }
     try {
-      const response = await fetch('/api/v2/send', { method: 'POST', headers: {'Content-Type':'application/json', 'X-PAI-Request':'same-origin'}, body: JSON.stringify({message: item.text, images: item.images, camera_frame: item.frame || undefined, reaction_frame: item.reaction || undefined}) });
+      const response = await fetch('/api/v2/send', { method: 'POST', headers: {'Content-Type':'application/json', 'X-PAI-Request':'same-origin'}, body: JSON.stringify({message: item.text, images: item.images, urgent: item.urgent || undefined, camera_frame: item.frame || undefined, reaction_frame: item.reaction || undefined}) });
       if (!response.ok) {
         const data = await response.json();
         updateTranscript(() => {
@@ -727,9 +754,11 @@ function send() {
   const reaction = (frame && reactionFrame && Date.now() - reactionFrame.at < 300000) ? reactionFrame.url : null;
   reactionFrame = null;
   inputEl.value = ''; autoGrow();
+  const urgent = urgentOn;
+  setUrgent(false);
   pendingImages = []; renderPendingImages();
-  const echo = renderLocalQueued(text, images, outboundQueue.length + 1);
-  outboundQueue.push({text, images, echo, frame, reaction});
+  const echo = renderLocalQueued(text, images, outboundQueue.length + 1, urgent);
+  outboundQueue.push({text, images, urgent, echo, frame, reaction});
   drainOutboundQueue();
   inputEl.focus();
 }

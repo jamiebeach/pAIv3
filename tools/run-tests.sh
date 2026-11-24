@@ -7,7 +7,7 @@ cd "$(dirname "$0")/.."
 suites="${*:-$(ls tests/*-test.lisp)}"
 status=0
 for suite in $suites; do
-  docker run --rm -v pai-v3-cache:/home/v3/.cache --memory 1g --cpus 2 -v "$(pwd -W 2>/dev/null || pwd):/v3" pai-v3-dev:local \
+  docker run --rm -v pai-v3-cache:/home/v3/.cache --memory 1g --cpus 2 -v "$(pwd -W 2>/dev/null || pwd):/v3" --tmpfs /home/pai:uid=1000,mode=755 "${IMAGE:-pai-v3-dev:local}" \
     sbcl --dynamic-space-size 900 --noinform --non-interactive \
       --load /opt/quicklisp/setup.lisp \
       --eval '(push #p"/v3/" asdf:*central-registry*)' \

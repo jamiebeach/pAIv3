@@ -134,7 +134,7 @@
 (register-present-facet 'location-present-lines)
 
 ;;; For the reply check (bead v3-baw.1.5): a perception of the phone, never of
-;;; the operator (Specter, 2026-11-16). A place is named only when it is one of
+;;; the operator (Gamma, 2026-11-16). A place is named only when it is one of
 ;;; the operator's own; a looked-up street name is outside text.
 (defun location-perceived-now (kernel)
   (let ((row (%location-row kernel)))

@@ -34,6 +34,9 @@
                                                     (provider-options (obj "data_collection" "deny" "zdr" t)))
   "Persist raw paid output before interpretation; return parsed response."
   (let* ((start (get-internal-real-time))
+         ;; The judges read replies, mail and documents too: the same tokens go out,
+         ;; and nothing comes back to restore (operator, 2026-11-23, PII/PCI).
+         (state (if (provider-profile-local profile) state (tokenize-json-strings state (make-hash-table :test 'equal))))
          (body (json-encode (obj "model" (provider-profile-model profile) "state" state
                                 "questions" questions "provider" provider-options)))
          (headers (cons (cons "Content-Type" "application/json")
@@ -78,10 +81,14 @@
                  (events (append-batch! kernel
                                         (append receipts
                                                 (list (list "provider.call.completed"
-                                                            (obj "profile" (provider-profile-name profile) "model" (provider-profile-model profile)
-                                                                 "estimated_prompt_tokens" (estimate-tokens body) "prompt_tokens" prompt
-                                                                 "completion_tokens" completion "prompt_chars" (length body) "microusd" usd
-                                                                 "milliseconds" (ms) "work_id" work-id)))
+                                                            ;; Who served it and the gateway's id, as for chat calls (Alpha, v3-ko0).
+                                                            (%with-served-by
+                                                             (let ((pv (obj-get parsed "provider"))) (and (stringp pv) (< 0 (length pv) 80) pv))
+                                                             (let ((id (obj-get parsed "id"))) (and (stringp id) (< 0 (length id) 120) id))
+                                                             (obj "profile" (provider-profile-name profile) "model" (provider-profile-model profile)
+                                                                  "estimated_prompt_tokens" (estimate-tokens body) "prompt_tokens" prompt
+                                                                  "completion_tokens" completion "prompt_chars" (length body) "microusd" usd
+                                                                  "milliseconds" (ms) "work_id" work-id))))
                                                 (and (plusp usd) (list (list "spend.recorded" (obj "microusd" usd "lane" lane "work_id" work-id)))))))
                  (call (nth (length receipts) events)))
             (when *capture-hook* (ignore-errors (funcall *capture-hook* kernel call body raw)))

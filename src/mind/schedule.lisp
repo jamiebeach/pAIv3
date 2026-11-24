@@ -461,7 +461,7 @@ operator has spoken, is checked by a thought before it is sent.")
     ;; if still open, is the docket's or what is carried.
     (loop for line in (append
                        (mapcar (lambda (r) (format nil "~a~:[~; (repeats)~]: ~a" (local-slot (parse-iso8601 (second r)) zone)
-                                                   (string= "cron" (third r)) (%reminder-gist (first r) 240)))
+                                                   (string= "cron" (third r)) (%reminder-gist (first r) 90)))
                                next)
                        (mapcar (lambda (r)
                                  (let ((days (or (ignore-errors (local-days-ago kernel (second r))) 0)))

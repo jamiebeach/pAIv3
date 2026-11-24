@@ -87,6 +87,22 @@
                  (is (search "Observe. Make. Share." (second (pai-v3.mind::artifact-content k row)))))))
         (db-close pai-v3.mind::*image-store*)))))
 
+(deftest deliver-with-the-document-itself-saves-and-delivers-in-one-call
+  ;; Alpha, v3-v86: the morning brief called deliver with the whole document and
+  ;; no revision, got an error, and ended as if delivered.
+  (with-temp-kernel (k)
+    (let* ((thought (request-thought k "work" "Make the morning brief" :audience "operator"))
+           (run (lambda (args) (json-parse (funcall (pai-v3.mind::tool-run (gethash "document" pai-v3.mind::*tools*)) k thought args))))
+           (out (funcall run (obj "action" "deliver" "note" "Your brief for today."
+                                  "document" (obj "title" "Morning brief" "sections" (list (obj "heading" "Today" "text" "A quiet day.")))))))
+      (is (stringp (obj-get out "artifact_id")) "it was saved")
+      (is (equal "delivered" (obj-get out "state")) "and delivered, in one call")
+      (is (sql-value (kernel-db k) "SELECT 1 FROM working_dialogue WHERE kind=?1 LIMIT 1" "notice") "the operator is told"))
+    (let* ((thought (request-thought k "work" "x" :audience "operator"))
+           (err (handler-case (funcall (pai-v3.mind::tool-run (gethash "document" pai-v3.mind::*tools*)) k thought (obj "action" "deliver" "note" "n"))
+                  (error (e) (princ-to-string e)))))
+      (is (search "needs the revision a save returned" err) "with neither, it says what it needs"))))
+
 (deftest missing-or-corrupt-content-cannot-be-delivered
   (with-temp-kernel (k)
     (let* ((thought (request-thought k "responding" "Synthetic document"))
@@ -149,5 +165,84 @@
       (is (search "do not report them as unsaved" facts))
       (pai-v3.mind::set-artifact-state k thought (obj-get a "artifact_id") (obj-get a "revision") "delivered" "Here.")
       (is (null (funcall pai-v3.mind::*wrap-up-facts-hook* k (thought-row k thought))) "nothing once it is settled"))))
+
+(defun absence-judge (&key (calls (list 0)))
+  "A Decisions provider that finds a text claiming the workspace unreachable
+unsupported unless a call tried the workspace by its own path and failed."
+  (make-provider-profile
+   :name "affect-jev" :model "typesafe/jev-1.13" :base-url "https://openrouter.ai/api/v1" :secret "openrouter"
+   :transport (lambda (url headers body &key timeout)
+                (declare (ignore url headers timeout))
+                (incf (car calls))
+                (let* ((state (obj-get (json-parse body) "state"))
+                       (reply (or (obj-get state "reply") ""))
+                       (tried (format nil "~{~a ~}" (mapcar (lambda (c) (format nil "~a ~a" (obj-get c "arguments") (obj-get c "result")))
+                                                            (coerce (or (obj-get state "calls_this_thought") #()) 'list))))
+                       (level (if (and (search "couldn't reach" reply)
+                                       (not (and (search "/home/pai/workspace" tried) (search "No such" tried))))
+                                  0 2))
+                       (answers (obj)))
+                  (flet ((score (n)
+                           (let ((p (obj)))
+                             (dotimes (i 3) (setf (gethash (write-to-string i) p) (if (= i n) 1d0 0d0)))
+                             (obj "type" "score" "score" n "probabilities" p))))
+                    (dolist (q '("reply" "grounding" "repeat" "receipt")) (setf (gethash q answers) (score 2)))
+                    (setf (gethash "absence" answers) (score level)))
+                  (values 200 nil (json-encode (obj "model" "typesafe/jev-test" "answers" answers
+                                                    "usage" (obj "input_tokens" 10 "output_tokens" 1 "cost" 0.000001))))))))
+
+(deftest a-document-claiming-an-absence-nothing-tried-goes-back-once
+  ;; The morning brief, 2026-11-23: "couldn't reach the workspace", after only a
+  ;; host-folder tool was refused a different folder.
+  (with-temp-kernel (k)
+    (let* ((pai-v3.mind::*decision-profile* (absence-judge))
+           (thought (request-thought k "responding" "Morning brief"))
+           (run (lambda (args) (funcall (pai-v3.mind::tool-run (gethash "document" pai-v3.mind::*tools*)) k thought args)))
+           (doc (obj "title" "Brief" "sections" (list (obj "heading" "Portfolio" "text" "I couldn't reach the workspace this run.")))))
+      (let ((err (handler-case (progn (funcall run (obj "action" "deliver" "note" "Your brief." "document" doc)) nil)
+                   (error (e) (princ-to-string e)))))
+        (is (and err (search "Not delivered yet" err)) "it goes back with why"))
+      (is (null (sql-value (kernel-db k) "SELECT 1 FROM working_dialogue WHERE kind='notice' LIMIT 1")) "nothing went out")
+      (funcall run (obj "action" "deliver" "note" "Your brief." "document" doc))
+      (is (sql-value (kernel-db k) "SELECT 1 FROM working_dialogue WHERE kind='notice' LIMIT 1") "asked once: the second try goes out")
+      (let ((err (handler-case (progn (funcall run (obj "action" "deliver" "note" "Another." "document" (obj "title" "Other" "sections" (list (obj "heading" "x" "text" "I couldn't reach the workspace."))))) nil)
+                   (error (e) (princ-to-string e)))))
+        (is (and err (search "Not delivered yet" err)) "a different document is asked about on its own (Alpha)")))))
+
+(deftest blank-section-image-ids-are-ignored-and-missing-ids-are-named
+  ;; Alpha, v3-3qv: empty image_id="" on text-only sections threw "no stored image ",
+  ;; leading the morning brief to drop its stored images and claim they failed to store.
+  (with-temp-kernel (k)
+    (let* ((img1 (pai-v3.mind::store-image k "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jJz0AAAAASUVORK5CYII="))
+           (img2 (pai-v3.mind::store-image k "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="))
+           (doc (obj "title" "Morning brief" "sections"
+                     (list (obj "heading" "Lead" "text" "Dawn." "image_id" img1)
+                           (obj "heading" "News" "text" "Quiet." "image_id" "")
+                           (obj "heading" "Canada" "text" "Cold." "image_id" "   ")
+                           (obj "heading" "Extra" "text" "More." "image_id" :null)
+                           (obj "heading" "Gym" "text" "Rest day." "image_id" img2))))
+           (html (pai-v3.mind::render-document k doc)))
+      (is (search "<figure>" html) "stored images still embed")
+      (is (= 2 (let ((n 0) (pos 0))
+                 (loop while (setf pos (search "<figure>" html :start2 pos))
+                       do (incf n) (incf pos 8))
+                 n))
+          "blank and null image_ids do not error or count as images"))
+    (let* ((bad (obj "title" "Bad" "sections" (list (obj "heading" "Gym" "text" "x" "image_id" "deadbeef"))))
+           (err (handler-case (progn (pai-v3.mind::render-document k bad) nil)
+                  (error (e) (princ-to-string e)))))
+      (is (and err (search "\"deadbeef\"" err) (search "\"Gym\"" err))
+          "a real missing image_id quotes the id and names its section"))))
+
+(deftest delivery-note-absence-claim-is-checked-even-when-body-is-clean
+  ;; Alpha, v3-3qv: the false claim lived only in the delivery note, not the document body.
+  (with-temp-kernel (k)
+    (let* ((pai-v3.mind::*decision-profile* (absence-judge))
+           (thought (request-thought k "responding" "Morning brief"))
+           (run (lambda (args) (funcall (pai-v3.mind::tool-run (gethash "document" pai-v3.mind::*tools*)) k thought args)))
+           (doc (obj "title" "Clean Brief" "sections" (list (obj "heading" "Today" "text" "Everything looks calm.")))))
+      (let ((err (handler-case (progn (funcall run (obj "action" "deliver" "note" "I couldn't reach the workspace this run." "document" doc)) nil)
+                   (error (e) (princ-to-string e)))))
+        (is (and err (search "Not delivered yet" err)) "delivery note is checked against this thought's calls")))))
 
 (run-suite "mind-artifacts")

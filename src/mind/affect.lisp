@@ -418,7 +418,10 @@ without NUMBERS, the meaning and direction alone (for prose written from it)."
                       (%sorted-pairs drives))))))
 
 (define-slot-source :state (kernel request max)
-  (let ((text (render-affect kernel :include-targets (equal "operator" (getf request :audience)))))
+  (let ((text (let ((affect (render-affect kernel :include-targets (equal "operator" (getf request :audience))))
+                    (pressure (ignore-errors (funcall 'render-commitment-pressure kernel
+                                                                     :names (equal "operator" (getf request :audience))))))
+                (if pressure (format nil "~a~%~a" affect pressure) affect))))
     ;; Keep the ten meanings in hand even when several private targets are long.
     (when (> (estimate-tokens text) max)
       (setf text (render-affect kernel :include-targets nil)))
@@ -455,7 +458,18 @@ without NUMBERS, the meaning and direction alone (for prose written from it)."
                             (setf (gethash k kept) (%clamp v -0.3 0.3))))
                         changes)
                (when (plusp (hash-table-count kept))
-                 (append! kernel "affect.moved" (obj "changes" kept "cause" (obj-get args "cause" "") "thought_id" id))
+                 (let ((ev (append! kernel "affect.moved" (obj "changes" kept "cause" (obj-get args "cause" "") "thought_id" id))))
+                   (ignore-errors
+                     (when (fboundp 'note-now-signal)
+                       (let ((cause (obj-get args "cause" ""))
+                             (parts (loop for k being the hash-keys of kept using (hash-value v)
+                                          collect (format nil "~a ~,2@f" k v))))
+                         (funcall 'note-now-signal kernel :kind "affect" :source-kind "feel"
+                                  :source-event-id (and ev (event-id ev))
+                                  :audience "operator" :sensitivity "operator-only"
+                                  :salience 0.65d0 :half-life-s 7200
+                                  :summary (format nil "Felt shift (~{~a~^, ~})~@[ — ~a~]"
+                                                   parts (and (plusp (length cause)) cause)))))))
                  (push "moved" said))))
            (let ((d (obj-get args "trigger")))
              (when (and d (nth-value 1 (gethash d +drive-defaults+)))
@@ -464,7 +478,14 @@ without NUMBERS, the meaning and direction alone (for prose written from it)."
                (push (format nil "~a stirred" d) said)))
            (let ((d (obj-get args "satisfied")))
              (when (and d (nth-value 1 (gethash d +drive-defaults+)))
-               (append! kernel "drive.satisfied" (obj "drive" d "thought_id" id))
+               (let ((ev (append! kernel "drive.satisfied" (obj "drive" d "thought_id" id))))
+                 (ignore-errors
+                   (when (fboundp 'note-now-signal)
+                     (funcall 'note-now-signal kernel :kind "affect" :source-kind "feel"
+                              :source-event-id (and ev (event-id ev))
+                              :audience "operator" :sensitivity "operator-only"
+                              :salience 0.55d0 :half-life-s 7200
+                              :summary (format nil "Drive met: ~a" d)))))
                (push (format nil "~a met" d) said)))
            (if said
                (format nil "Noted (~{~a~^, ~}).~%~a" (reverse said) (render-affect kernel :include-targets (equal "operator" (thought-reading-audience (thought-row kernel id)))))

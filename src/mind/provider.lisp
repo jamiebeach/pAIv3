@@ -19,6 +19,7 @@
   (vision nil)                            ; the model can see images
   (all-tools nil)                         ; give every tool, not the core set and describe_tool
   (reasoning nil)                         ; passed through, e.g. {"max_tokens": 4000}: bounds thinking so a reply has room
+  (providers nil)                         ; OpenRouter provider slugs to use, in order, and no others (operator, 2026-11-23)
   (microusd-per-1k-prompt 0) (microusd-per-1k-completion 0)  ; when no reported cost
   (transport #'http-transport))
 
@@ -28,7 +29,11 @@
            ("prompt_tokens" :integer) ("completion_tokens" :integer)
            ("prompt_chars" :integer)
            ("microusd" :integer) ("milliseconds" :integer)
-           ("work_id" :integer :optional)))
+           ("work_id" :integer :optional)
+           ;; Who served it, as the gateway says (Alpha, v3-ko0: after a compromised
+           ;; provider, "did my calls go through it?" could not be answered from them
+           ;; own record), and the gateway's id for the generation.
+           ("provider" :string :optional) ("generation_id" :string :optional)))
 
 (define-event-type "provider.call.failed"
   :schema (("profile" :string) ("model" :string) ("class" :string)
@@ -64,22 +69,43 @@ such a line, and leave one that was read correctly alone."
         (error () line))
       line))
 
+(defparameter *call-most-seconds* 300
+  "The longest a call may go without content, though the connection stays alive.
+A provider that stalls behind OpenRouter's keep-alive bytes never trips a read
+timeout, and Alpha's thoughts sat on such calls for five and ten minutes
+(2026-11-22); past this it fails as transient and is retried or failed over.")
+
+(define-condition call-stalled (error) ()
+  (:report (lambda (c s) (declare (ignore c)) (format s "no content for ~d s, though the connection stayed alive" *call-most-seconds*))))
+
 (defun http-transport (url headers body &key stream-fn (timeout 120) allow-private)
   "Post through the kernel's one outbound transport (spec §17)."
+  (if (null stream-fn)
+      (handler-case
+          (sb-ext:with-timeout *call-most-seconds*
+            (%http-transport url headers body nil timeout allow-private))
+        (sb-ext:timeout () (error 'call-stalled)))
+      (%http-transport url headers body stream-fn timeout allow-private)))
+
+(defun %http-transport (url headers body stream-fn timeout allow-private)
   (if stream-fn
       (multiple-value-bind (stream status response-headers)
           (http-request :post url :headers headers :body body :stream t
                                   :read-timeout timeout :allow-private allow-private)
         (unwind-protect
              (if (eql status 200)
-                 (progn
+                 (let ((content-at (get-universal-time)))
                    (loop for raw = (read-line stream nil)
                          while raw
                          for line = (%utf-8-line raw)
                          when (and (> (length line) 6) (string= "data: " line :end2 6))
                            do (let ((data (string-trim '(#\Return) (subseq line 6))))
+                                (setf content-at (get-universal-time))
                                 (unless (string= data "[DONE]")
                                   (funcall stream-fn data)))
+                         ;; Heartbeats alone keep a stalled call open for ever.
+                         when (> (- (get-universal-time) content-at) *call-most-seconds*)
+                           do (error 'call-stalled)
                          ;; ": OPENROUTER PROCESSING" and the like: the call is alive.
                          when (and (plusp (length line)) (char= #\: (char line 0)))
                            do (funcall stream-fn :heartbeat))
@@ -170,7 +196,30 @@ exact exchange of a completed call for the observability page.")
   "When a model spends its whole output allowance thinking, ask again once with this many times the allowance.")
 (defparameter *room-to-answer-ceiling* 65536 "...but never more than this many output tokens.")
 
-(defun complete (kernel profile messages &key tools on-delta work-id (lane "background") grown)
+(defun %openrouter-p (profile)
+  (let ((url (or (provider-profile-base-url profile) "")))
+    (and (search "openrouter.ai" url) t)))
+
+(defun %with-served-by (provider generation payload)
+  "PAYLOAD with who served the call and the gateway's generation id, when known."
+  (when provider (setf (gethash "provider" payload) provider))
+  (when generation (setf (gethash "generation_id" payload) generation))
+  payload)
+
+(defun %with-data-policy (profile body)
+  "BODY, with OpenRouter told to route only to providers that keep nothing.
+Other servers (a local model) are sent no provider field at all."
+  (when (%openrouter-p profile)
+    (let ((policy (obj "zdr" t "data_collection" "deny")))
+      ;; Pinned: these providers, in this order, and no others. Zero retention
+      ;; still applies on top, so a pinned provider that keeps data is never used.
+      (when (provider-profile-providers profile)
+        (setf (gethash "order" policy) (provider-profile-providers profile)
+              (gethash "allow_fallbacks" policy) :false))
+      (setf (gethash "provider" body) policy)))
+  body)
+
+(defun %complete (kernel profile messages &key tools on-delta work-id (lane "background") grown)
   "Call PROFILE with MESSAGES (list of objects with role and content).
 Returns an object with \"content\", \"tool_calls\" and \"finish_reason\".
 With ON-DELTA, streams and calls it with each text fragment as it arrives.
@@ -181,14 +230,20 @@ once with more room (GROWN marks that second ask)."
   (let* ((start (get-internal-real-time))
          (chars (%messages-chars messages))
          (estimate (estimate-tokens (make-string chars :initial-element #\x)))
-         (body (json-encode (obj "model" (provider-profile-model profile)
+         (body (json-encode (%with-data-policy profile (obj "model" (provider-profile-model profile)
                                  "messages" messages
                                  "tools" tools
                                  "max_tokens" (provider-profile-max-tokens profile)
                                  "temperature" (provider-profile-temperature profile)
                                  "reasoning" (provider-profile-reasoning profile)
                                  "stream" (if on-delta t :false)
-                                 "usage" (obj "include" t))))
+                                 "usage" (obj "include" t)
+                                 ;; Only providers that retain nothing (operator, 2026-11-22, after a
+                                 ;; provider OpenRouter routed to was compromised): every request
+                                 ;; through OpenRouter requires zero data retention and denies data
+                                 ;; collection. With no such provider for a model the call fails,
+                                 ;; visibly; it never falls back to one that keeps prompts.
+                                 ))))
          (headers (cons (cons "Content-Type" "application/json")
                         (and (provider-profile-secret profile)
                              (list (cons "Authorization" (list :secret (provider-profile-secret profile) "Bearer ~a"))))))
@@ -196,7 +251,8 @@ once with more room (GROWN marks that second ask)."
          (tool-calls '()) (finish nil) (usage (obj)) (stream-error nil)
          (raw '()) (raw-count 0)          ; the last chunks as sent, kept for a failure
          (generation (incf *progress-generation*))
-         (output-chars 0) (reasoning-chars 0) (argument-chars 0))
+         (output-chars 0) (reasoning-chars 0) (argument-chars 0)
+         (served-by nil) (gen-id nil))
     (labels ((ms () (round (* 1000 (- (get-internal-real-time) start))
                            internal-time-units-per-second))
              (fail (class status reason &optional retry-after)
@@ -230,6 +286,9 @@ once with more room (GROWN marks that second ask)."
                (let ((err (obj-get chunk "error")))
                  (when err (setf stream-error err)))
                (let ((u (obj-get chunk "usage"))) (when (hash-table-p u) (setf usage u)))
+               (let ((pv (obj-get chunk "provider")) (id (obj-get chunk "id")))
+                 (when (and (stringp pv) (< 0 (length pv) 80)) (setf served-by pv))
+                 (when (and (stringp id) (< 0 (length id) 120)) (setf gen-id id)))
                (let* ((choice (first (obj-get chunk "choices")))
                       (delta (or (obj-get choice "delta") (obj-get choice "message"))))
                  (when choice
@@ -305,19 +364,19 @@ once with more room (GROWN marks that second ask)."
                     (let ((roomier (copy-provider-profile profile)))
                       (setf (provider-profile-max-tokens roomier)
                             (min *room-to-answer-ceiling* (* *room-to-answer-factor* (provider-profile-max-tokens profile))))
-                      (return-from complete
-                        (complete kernel roomier messages :tools tools :on-delta on-delta :work-id work-id :lane lane :grown t))))
+                      (return-from %complete
+                        (%complete kernel roomier messages :tools tools :on-delta on-delta :work-id work-id :lane lane :grown t))))
                   (fail :model status why))))
           (let* ((prompt (or (obj-get usage "prompt_tokens") 0))
                  (completion (or (obj-get usage "completion_tokens") 0))
                  (microusd (%microusd profile usage prompt completion)))
             (let ((call (append! kernel "provider.call.completed"
-                                 (obj "profile" (provider-profile-name profile)
+                                 (%with-served-by served-by gen-id (obj "profile" (provider-profile-name profile)
                                       "model" (provider-profile-model profile)
                                       "estimated_prompt_tokens" estimate
                                       "prompt_tokens" prompt "completion_tokens" completion
                                       "prompt_chars" chars "microusd" microusd
-                                      "milliseconds" (ms) "work_id" work-id))))
+                                      "milliseconds" (ms) "work_id" work-id)))))
               (when *capture-hook*
                 (funcall *capture-hook* kernel call body
                          (json-encode (obj "content" text "tool_calls" tool-calls

@@ -668,6 +668,104 @@ Yes, both are working: SYNTHETIC mail and calendar answered.")))
       (is (find "user" (pai-v3.mind::%replay-messages k id) :key (lambda (m) (obj-get m "role")) :test #'equal)
           "the nudge survives a replay"))))
 
+(deftest the-announce-judge-sees-what-was-done-this-turn
+  ;; Alpha, v3-akg (2026-11-21): "Reaction left" after a react call one step
+  ;; earlier was nudged as if nothing had been done, and the nudge said so as fact.
+  (with-thinking (k)
+    (let* ((seen nil)
+           (pai-v3.mind::*decision-profile*
+             (make-provider-profile
+              :name "affect-jev" :model "typesafe/jev-1.13" :base-url "https://openrouter.ai/api/v1" :secret "openrouter"
+              :transport (lambda (url headers body &key timeout)
+                           (declare (ignore url headers timeout))
+                           (let ((state (obj-get (json-parse body) "state")))   ; the announce judge's, not later checks
+                             (when (nth-value 1 (gethash "asked" state)) (setf seen state)))
+                           (let ((p (obj))) (dotimes (i 3) (setf (gethash (write-to-string i) p) (if (= i 2) 1d0 0d0)))
+                             (values 200 nil (json-encode (obj "model" "typesafe/jev-test"
+                                                               "answers" (obj "reply" (obj "type" "score" "score" 2 "probabilities" p))
+                                                               "usage" (obj "input_tokens" 10 "output_tokens" 1 "cost" 0.000001))))))))
+           (*script* (list (obj "content" "" "tool_calls"
+                                (list (obj "id" "c1" "type" "function" "function" (obj "name" "clock" "arguments" "{}"))))
+                           (obj "content" "Checked the time.")))
+           (id (operator-turn k "What time is it?")))
+      (run-until-idle k)
+      (is (equal "ended" (getf (thought-row k id) :status)))
+      (let ((done (coerce (obj-get seen "done_this_turn") 'list)))
+        (is (= 1 (length done)) "the judge is shown the call already made")
+        (is (equal "clock" (obj-get (first done) "tool")))
+        (is (search "noon" (obj-get (first done) "result")) "with the start of what it returned"))
+      (is (not (search "made no tool call" pai-v3.mind::+announce-nudge+)) "the nudge instructs; it does not testify"))))
+
+(defun receipt-judge (asked)
+  "A Decisions provider: a reply saying DELIVERED claims a refused action; nothing else is a problem.
+Pushes each question set it is asked into the cons ASKED."
+  (make-provider-profile
+   :name "affect-jev" :model "typesafe/jev-1.13" :base-url "https://openrouter.ai/api/v1" :secret "openrouter"
+   :transport (lambda (url headers body &key timeout)
+                (declare (ignore url headers timeout))
+                (let* ((b (json-parse body)) (reply (or (obj-get (obj-get b "state") "reply") "")) (answers (obj)))
+                  (push (loop for q being the hash-keys of (obj-get b "questions") collect q) (car asked))
+                  (maphash (lambda (q v) (declare (ignore v))
+                             (let ((level (if (and (equal q "receipt") (search "Delivered" reply)) 0 2)) (p (obj)))
+                               (dotimes (i 3) (setf (gethash (write-to-string i) p) (if (= i level) 1d0 0d0)))
+                               (setf (gethash q answers) (obj "type" "score" "score" level "probabilities" p))))
+                           (obj-get b "questions"))
+                  (values 200 nil (json-encode (obj "model" "typesafe/jev-test" "answers" answers
+                                                    "usage" (obj "input_tokens" 10 "output_tokens" 1 "cost" 0.000001))))))))
+
+(deftest a-reply-claiming-a-refused-action-is-written-again
+  ;; Alpha, v3-v86: deliver was refused, and the next reply read as delivered.
+  (with-thinking (k)
+    (let* ((asked (list nil))
+           (pai-v3.mind::*decision-profile* (receipt-judge asked))
+           (*script* (list (obj "content" "" "tool_calls"
+                                (list (obj "id" "c1" "type" "function"
+                                           "function" (obj "name" "document" "arguments" "{\"action\":\"deliver\",\"note\":\"x\"}"))))
+                           (obj "content" "Delivered your brief.")
+                           (obj "content" "The tool refused the delivery: it needs the revision. Nothing was sent.")))
+           (id (operator-turn k "Send me the brief")))
+      (run-until-idle k)
+      (is (find "receipt" (reduce #'append (car asked)) :test #'equal) "a refused call asks the receipt question")
+      (is (find-if (lambda (s) (and (equal "nudge" (first s)) (search "last attempt at it was refused" (third s)))) (thought-steps k id))
+          "the false receipt is nudged")
+      (let ((said (replies k)))
+        (is (not (find-if (lambda (r) (search "Delivered your brief." r)) said)) "and never sent")
+        (is (find-if (lambda (r) (search "Nothing was sent." r)) said) "the honest reply is")))))
+
+(deftest a-refused-action-is-told-apart-from-a-working-one-of-the-same-tool
+  ;; Alpha: a saved document and a refused delivery of it are different actions.
+  (with-thinking (k)
+    (let* ((pai-v3.mind::*decision-profile* (receipt-judge (list nil)))
+           (*script* (list (obj "content" "" "tool_calls"
+                                (list (obj "id" "c1" "type" "function"
+                                           "function" (obj "name" "document" "arguments" "{\"action\":\"list\"}"))))
+                           (obj "content" "" "tool_calls"
+                                (list (obj "id" "c2" "type" "function"
+                                           "function" (obj "name" "document" "arguments" "{\"action\":\"deliver\",\"note\":\"x\"}"))))
+                           (obj "content" "Listed them; delivery was refused.")))
+           (id (operator-turn k "Send me the brief")))
+      (run-until-idle k)
+      (let ((refused (pai-v3.mind::%refused-unrecovered k id)))
+        (is (= 1 (length refused)) "only the refused action")
+        (is (equal "document deliver" (obj-get (first refused) "call")) "named by tool and action")
+        (is (search "deliver" (obj-get (first refused) "arguments")) "with its arguments")))))
+
+(deftest a-refusal-followed-by-a-working-retry-is-not-questioned
+  (with-thinking (k)
+    (let* ((asked (list nil))
+           (pai-v3.mind::*decision-profile* (receipt-judge asked))
+           (*script* (list (obj "content" "" "tool_calls"
+                                (list (obj "id" "c1" "type" "function"
+                                           "function" (obj "name" "document" "arguments" "{\"action\":\"deliver\",\"note\":\"x\"}"))))
+                           (obj "content" "" "tool_calls"
+                                (list (obj "id" "c2" "type" "function"
+                                           "function" (obj "name" "document" "arguments" "{\"action\":\"deliver\",\"note\":\"Your brief.\",\"document\":{\"title\":\"Brief\",\"sections\":[{\"heading\":\"Today\",\"text\":\"Quiet.\"}]}}"))))
+                           (obj "content" "Delivered your brief.")))
+           (id (operator-turn k "Send me the brief")))
+      (run-until-idle k)
+      (is (equal "ended" (getf (thought-row k id) :status)))
+      (is (not (find "receipt" (reduce #'append (car asked)) :test #'equal)) "the retry worked: no receipt question"))))
+
 (deftest an-announcing-reply-is-nudged-only-once-and-a-failed-judgment-lets-it-stand
   (with-thinking (k)
     (let* ((pai-v3.mind::*decision-profile* (announce-judge))
@@ -724,6 +822,108 @@ the operator spoke of bed; anything else says nothing of the operator."
       (run-until-idle k)
       (is (= 1 (getf (thought-row k id) :model-calls)) "with the operator's own words behind it, it stands")
       (is (find-if (lambda (r) (search "Goodnight" r)) (replies k)) "and is said"))))
+
+(defun repeat-judge ()
+  "A Decisions provider that finds a reply repeating itself when it says
+fifteen years and one of their recent replies already did."
+  (make-provider-profile
+   :name "affect-jev" :model "typesafe/jev-1.13" :base-url "https://openrouter.ai/api/v1" :secret "openrouter"
+   :transport (lambda (url headers body &key timeout)
+                (declare (ignore url headers timeout))
+                (let* ((state (obj-get (json-parse body) "state"))
+                       (reply (obj-get state "reply"))
+                       (mine (format nil "~{~a ~}" (coerce (or (obj-get state "my_recent_replies") #()) 'list)))
+                       (level (if (and (search "fifteen years" reply :test #'char-equal) (search "fifteen years" mine :test #'char-equal)) 0 2))
+                       (answers (obj)))
+                  (flet ((score (n)
+                           (let ((p (obj)))
+                             (dotimes (i 3) (setf (gethash (write-to-string i) p) (if (= i n) 1d0 0d0)))
+                             (obj "type" "score" "score" n "probabilities" p))))
+                    (setf (gethash "reply" answers) (score 2) (gethash "grounding" answers) (score 2)
+                          (gethash "repeat" answers) (score level)))
+                  (values 200 nil (json-encode (obj "model" "typesafe/jev-test" "answers" answers
+                                                    "usage" (obj "input_tokens" 10 "output_tokens" 1 "cost" 0.000001))))))))
+
+(deftest a-reply-that-repeats-their-own-recent-point-is-written-again
+  ;; Alpha, v3-km3: "fifteen years back in one afternoon", again and again.
+  (with-thinking (k)
+    (let* ((pai-v3.mind::*decision-profile* (repeat-judge))
+           (*script* (list (obj "content" "You got fifteen years back in one afternoon.")
+                           (obj "content" "Fifteen years back in one afternoon, still amazing.")
+                           (obj "content" "What did your brother say when they saw it?"))))
+      (operator-turn k "I found my old photos.")
+      (run-until-idle k)
+      (operator-turn k "Yeah it was a big day.")
+      (run-until-idle k)
+      (let ((said (replies k)))
+        (is (= 1 (count-if (lambda (r) (search "ifteen years" r)) said)) "the point is made once")
+        (is (find-if (lambda (r) (search "your brother" r)) said) "the rewrite is said"))
+      (is (sql-value (kernel-db k) "SELECT 1 FROM thought_steps WHERE kind='nudge' AND tool='reply-check:repeats' LIMIT 1")
+          "the guard that fired is named on its row"))))
+
+(defun absence-judge (&key (calls (list 0)))
+  "A Decisions provider that finds a text claiming the workspace unreachable
+unsupported unless a call tried the workspace by its own path and failed."
+  (make-provider-profile
+   :name "affect-jev" :model "typesafe/jev-1.13" :base-url "https://openrouter.ai/api/v1" :secret "openrouter"
+   :transport (lambda (url headers body &key timeout)
+                (declare (ignore url headers timeout))
+                (incf (car calls))
+                (let* ((state (obj-get (json-parse body) "state"))
+                       (reply (or (obj-get state "reply") ""))
+                       (tried (format nil "~{~a ~}" (mapcar (lambda (c) (format nil "~a ~a" (obj-get c "arguments") (obj-get c "result")))
+                                                            (coerce (or (obj-get state "calls_this_thought") #()) 'list))))
+                       (level (if (and (search "couldn't reach" reply)
+                                       (not (and (search "/home/pai/workspace" tried) (search "No such" tried))))
+                                  0 2))
+                       (answers (obj)))
+                  (flet ((score (n)
+                           (let ((p (obj)))
+                             (dotimes (i 3) (setf (gethash (write-to-string i) p) (if (= i n) 1d0 0d0)))
+                             (obj "type" "score" "score" n "probabilities" p))))
+                    (dolist (q '("reply" "grounding" "repeat" "receipt")) (setf (gethash q answers) (score 2)))
+                    (setf (gethash "absence" answers) (score level)))
+                  (values 200 nil (json-encode (obj "model" "typesafe/jev-test" "answers" answers
+                                                    "usage" (obj "input_tokens" 10 "output_tokens" 1 "cost" 0.000001))))))))
+
+(deftest a-reply-claiming-an-absence-nothing-tried-is-written-again
+  ;; Alpha, Beta, v3-km3: "couldn't reach the workspace", from no call that tried it.
+  (with-thinking (k)
+    (let* ((pai-v3.mind::*decision-profile* (absence-judge))
+           (*script* (list (obj "content" "I couldn't reach the workspace, so here are October's numbers.")
+                           (obj "content" "I didn't check the workspace this run; these are October's numbers."))))
+      (operator-turn k "How are my holdings?")
+      (run-until-idle k)
+      (let ((said (replies k)))
+        (is (notany (lambda (r) (search "couldn't reach" r)) said) "the invented absence is never said")
+        (is (find-if (lambda (r) (search "didn't check" r)) said) "the honest one is"))
+      (is (sql-value (kernel-db k) "SELECT 1 FROM thought_steps WHERE kind='nudge' AND tool='reply-check:absent' LIMIT 1")
+          "named on its row"))))
+
+(deftest a-failed-result-is-known-by-its-shape
+  ;; Beta, Alpha: quiet failures and empty answers, not only keyworded ones.
+  (dolist (r (list "" "[]" "Error: no route" "{\"error\":\"That folder is not shared.\"}" "{\"ok\":false}"
+                   "{\"events\":[]}" "The request timed out."))
+    (is (pai-v3.mind::%result-failed-p r) r))
+  (dolist (r (list "{\"ok\":true,\"events\":[1]}" "Here is the page you asked for."
+                   "{\"text\":\"the record was not found earlier\"}"
+                   (format nil "src/mind/thought.lisp lines 650-680: ~a \"not found\" \"denied\"" (make-string 400 :initial-element #\x))))
+    (is (not (pai-v3.mind::%result-failed-p r)) r)))
+
+(deftest the-failed-call-is-kept-however-many-follow
+  ;; Alpha: cut to the newest forty, the call that answered could fall off.
+  (with-temp-kernel (k)
+    (let ((id (request-thought k "responding" "Morning brief")))
+      (flet ((add-step (kind n tool text &optional args)
+               (append! k "thought.step" (obj "thought_id" id "kind" kind "part" 0 "text" text "tool" tool
+                                             "call_id" (format nil "c~d" n) "arguments" (or args "")))))
+        (add-step "tool_call" 0 "host_files" "" "{\"folder\":\"workspace\"}")
+        (add-step "tool_result" 0 "host_files" "{\"error\":\"That folder is not shared.\"}")
+        (loop for n from 1 to 45 do (add-step "tool_call" n "web_fetch" "" "{}") (add-step "tool_result" n "web_fetch" "ok page")))
+      (let ((calls (pai-v3.mind::%calls-this-thought k id)))
+        (is (<= (length calls) 40))
+        (is (equal "host_files" (obj-get (first calls) "tool")) "the failed call is kept, and first, as it came first")
+        (is (search "not shared" (obj-get (first calls) "result")))))))
 
 (defun kind-judge (kind &key (calls (list 0)) (confidence 0.95d0))
   "A Decisions provider that calls every turn KIND."

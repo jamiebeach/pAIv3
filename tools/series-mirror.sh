@@ -6,8 +6,20 @@
 # Run it after each commit to the series repo.
 set -e
 repo=${1:-$(dirname "$0")/../../AI_Entity_Architecture_Series}
+shift || true
 commit=$(git -C "$repo" rev-parse --short HEAD)
-for c in pai-specter pai-aria-dry pai-angel-dry; do
+containers="$*"
+if [ -z "$containers" ] && [ -f "$(dirname "$0")/../private/stages.env" ]; then
+  . "$(dirname "$0")/../private/stages.env"
+  for env_name in ${DEV_ENV:-} ${TEST_ENV:-} ${PROD_ENV:-}; do
+    env_file="$(dirname "$0")/../private/$env_name.env"
+    if [ -f "$env_file" ]; then
+      cname=$(sed -n 's/^PAI_DEV_NAME=//p' "$env_file" | tr -d '"\r')
+      [ -n "$cname" ] && containers="$containers $cname"
+    fi
+  done
+fi
+for c in ${containers:-pai-dev}; do
   if ! docker inspect -f '{{.State.Running}}' "$c" 2>/dev/null | grep -q true; then
     echo "$c: not running, skipped"; continue
   fi

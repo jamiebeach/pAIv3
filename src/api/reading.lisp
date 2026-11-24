@@ -92,12 +92,18 @@
                           (loop while (and (> (length n) 1) (string= "./" n :end2 2)) do (setf n (subseq n 2)))
                           n)))
 
-(defun %inflate (data)
+(defun %inflate (data &optional size)
   "DATA inflated: raw deflate as zip stores it, or zlib-wrapped as some writers
 produce. A damaged entry (a truncated image, say) gives NIL, not an error, so
-one bad file never costs the rest of the book."
-  (or (ignore-errors (chipz:decompress nil 'chipz:deflate data))
-      (ignore-errors (chipz:decompress nil 'chipz:zlib data))))
+one bad file never costs the rest of the book. chipz can read a few bytes past
+the end of a stream and then call sound data truncated (Alpha, v3-jin: the
+whole novel of an EPUB was one chapter it refused), so the data is padded;
+with SIZE, the size the archive records, a result of another length is NIL."
+  (let* ((padded (concatenate '(vector (unsigned-byte 8)) data
+                              (make-array 16 :element-type '(unsigned-byte 8) :initial-element 0)))
+         (out (or (ignore-errors (chipz:decompress nil 'chipz:deflate padded))
+                  (ignore-errors (chipz:decompress nil 'chipz:zlib padded)))))
+    (and out (or (null size) (= size (length out))) out)))
 
 (defun zip-entries (octets)
   "The files in a zip archive, as an alist of name -> octets (NIL for one that
@@ -112,6 +118,7 @@ written with a data descriptor read the same as any other."
                     (unless (= (%u32 octets at) #x02014b50) (error "a damaged zip archive"))
                     (let* ((method (%u16 octets (+ at 10)))
                            (size (%u32 octets (+ at 20)))
+                           (unpacked (%u32 octets (+ at 24)))
                            (name-len (%u16 octets (+ at 28)))
                            (extra-len (%u16 octets (+ at 30)))
                            (comment-len (%u16 octets (+ at 32)))
@@ -124,7 +131,7 @@ written with a data descriptor read the same as any other."
                       (setf at (+ at 46 name-len extra-len comment-len))
                       (cons name (and data (case method
                                              (0 data)
-                                             (8 (%inflate data))
+                                             (8 (%inflate data unpacked))
                                              (t nil)))))))))
 
 (defun %attr (tag name)
@@ -176,13 +183,18 @@ written with a data descriptor read the same as any other."
          (base (let ((slash (position #\/ opf-path :from-end t))) (if slash (subseq opf-path 0 (1+ slash)) "")))
          (items (mapcar (lambda (tag) (cons (%attr tag "id") (%attr tag "href"))) (%tags opf "item")))
          (spine (mapcar (lambda (tag) (%attr tag "idref")) (%tags opf "itemref"))))
-    (values (format nil "~{~a~^~%~%~}"
-                    (loop for id in spine
-                          for href = (cdr (assoc id items :test #'equal))
-                          for doc = (and href (funcall file (concatenate 'string base (%url-decode href))))
-                          when doc collect (string-trim '(#\Space #\Newline) (pai-v3.mind::html-text doc))))
-            (%element-text opf "title>")
-            (%element-text opf "creator"))))
+    ;; A spine document that cannot be read is named, never dropped in silence
+    ;; (Alpha, v3-jin: the book registered as complete on its front matter).
+    (let ((missing '()))
+      (values (format nil "~{~a~^~%~%~}"
+                      (loop for id in spine
+                            for href = (cdr (assoc id items :test #'equal))
+                            for doc = (and href (funcall file (concatenate 'string base (%url-decode href))))
+                            when (and href (null doc)) do (push href missing)
+                            when doc collect (string-trim '(#\Space #\Newline) (pai-v3.mind::html-text doc))))
+              (%element-text opf "title>")
+              (%element-text opf "creator")
+              (nreverse missing)))))
 
 (defun book-file-text (name octets)
   "(values text title author) of a book file by its NAME's extension."
@@ -203,7 +215,7 @@ written with a data descriptor read the same as any other."
          (octets (with-open-file (s file :element-type '(unsigned-byte 8))
                    (when (> (file-length s) +book-max-bytes+) (%board-refuse "that file is too large to read"))
                    (let ((v (make-array (file-length s) :element-type '(unsigned-byte 8)))) (read-sequence v s) v))))
-    (multiple-value-bind (text found-title found-author) (book-file-text (file-namestring file) octets)
+    (multiple-value-bind (text found-title found-author missing) (book-file-text (file-namestring file) octets)
       (let* ((text (string-trim '(#\Space #\Newline) (remove #\Return (or text ""))))
              (title (or title (and (plusp (length (or found-title ""))) found-title) (pathname-name file)))
              (author (or author (and (plusp (length (or found-author ""))) found-author)))
@@ -220,8 +232,9 @@ written with a data descriptor read the same as any other."
           (append! kernel "reading.added"
                    (obj "book_id" id "title" title "author" author "file" (namestring file)
                         "characters" (length text) "passages" passages "entity_id" entity))
-          (format nil "Started ~a~@[ by ~a~]: ~d passages (~:d characters). I read it a passage at a time in the background and keep notes; read_book status shows how far I am."
-                  title author passages (length text)))))))
+          (format nil "Started ~a~@[ by ~a~]: ~d passages (~:d characters). I read it a passage at a time in the background and keep notes; read_book status shows how far I am.~@[ Not read: ~d part~:p of the book could not be opened (~{~a~^, ~}), so this text is incomplete; tell the operator.~]"
+                  title author passages (length text)
+                  (and missing (length missing)) missing))))))
 
 ;;; Reading a passage
 

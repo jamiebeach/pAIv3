@@ -218,4 +218,43 @@
       (is (eq :null (obj-get (carried-item k fresh) "consider_at")) "the other is left alone")
       (is (equal "open" (obj-get (carried-item k stale) "state")) "nothing is closed by the check itself"))))
 
+(defun pressure-approx (a b) (< (abs (- a b)) 0.0001d0))
+(defun closure-now (k) (obj-get (nth-value 1 (affect-now k)) "closure"))
+
+(deftest open-commitment-pressure-is-its-own-labelled-reading
+  ;; v3-1p5, option C's closure part (Alpha, Beta, 2026-11-21): a standing level
+  ;; from what is carried, apart from the closure drive and never added to it.
+  (with-clock
+    (with-carrying (k)
+      (advance 43200)
+      (is (null (pai-v3.mind::render-commitment-pressure k)) "nothing open, no line")
+      (carry-add k :what "File the report" :why "promised" :due-at (tomorrow-local 240))   ; far off: 0.03
+      (carry-add k :what "Look at the scan" :why "later" :consider-at (tomorrow-local 48)) ; deferred: 0.02
+      (carry-add k :what "When the reply comes" :why "waiting" :condition "a reply")      ; condition: 0.03
+      (carry-add k :what "Tidy the notes" :why "open loop")                               ; neither: 0.05
+      (let ((p (pai-v3.mind::commitment-pressure k)))
+        (is (pressure-approx (getf p :sum) 0.13d0) "the weights add as written")
+        (is (pressure-approx (getf p :level) (* 0.7d0 (- 1 (exp -0.13d0)))) "level = 0.7 x (1 - e^-sum)")
+        (is (null (getf p :overdue))))
+      (let ((closure (closure-now k)))
+        (advance (* 49 3600))                                         ; the look-again passes
+        (let ((p (pai-v3.mind::commitment-pressure k)))
+          (is (= 1 (length (getf p :overdue))) "a passed look-again is overdue")
+          (is (> (getf p :sum) 0.30d0) "and presses at 0.30"))
+        (is (<= (closure-now k) closure) "the closure drive is not raised by it"))
+      (is (null (search "Look at the scan" (pai-v3.mind::render-commitment-pressure k))) "names are off unless asked for (Beta)")
+      (let ((line (pai-v3.mind::render-commitment-pressure k :names t)))
+        (is (search "Open-commitment pressure" line) "always labelled")
+        (is (search "never added to it" line))
+        (is (search "1 overdue: " line))
+        (is (search "Look at the scan" line) "named for the operator"))
+      (let ((line (pai-v3.mind::render-commitment-pressure k :names nil)))
+        (is (search "1 overdue" line) "the count, elsewhere")
+        (is (null (search "Look at the scan" line)) "but not what it is"))
+      (advance (* 60 86400))                                          ; two months on
+      (let ((p (pai-v3.mind::commitment-pressure k)))
+        (is (= 2 (length (getf p :overdue))) "the promised date has passed too")
+        (is (>= (getf p :sum) 0.60d0) "overdue weight never decays")
+        (is (< (- (getf p :sum) 0.60d0) 0.02d0) "the rest fades with age")))))
+
 (run-suite "mind-carried")

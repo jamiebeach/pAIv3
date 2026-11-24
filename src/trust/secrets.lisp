@@ -152,7 +152,7 @@ public point (uncompressed octets); the private part never leaves here."
 (defun %token-char-p (c) (or (alphanumericp c) (member c '(#\- #\_))))
 
 (defparameter +key-prefixes+
-  '(("sk-" . "api-key") ("ghp_" . "github-token") ("gho_" . "github-token") ("github_pat_" . "github-token")
+  '(("sk-" . "api-key") ("sk_" . "api-key") ("ghp_" . "github-token") ("gho_" . "github-token") ("github_pat_" . "github-token")
     ("xoxb-" . "slack-token") ("xoxp-" . "slack-token") ("AKIA" . "aws-key") ("AIza" . "google-key")
     ("eyJ" . "jwt"))
   "Prefixes of key-shaped tokens; a match needs 20 more token characters.")

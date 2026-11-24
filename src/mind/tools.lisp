@@ -7,7 +7,7 @@
 ;;; up); every other available tool is one line in a compact index. All
 ;;; output is in name order so the prefix stays byte-identical for caching.
 
-(defstruct tool name summary doc parameters (available :any) core run publishes voice-only)
+(defstruct tool name summary doc parameters (available :any) core run publishes voice-only also-when)
 
 (defvar *tools* (make-hash-table :test 'equal))
 
@@ -15,7 +15,7 @@
   (let ((end (or (position #\. text) (position #\Newline text))))
     (if end (subseq text 0 (1+ end)) text)))
 
-(defmacro define-tool (name &key description summary parameters (available :any) core run publishes voice-only)
+(defmacro define-tool (name &key description summary parameters (available :any) core run publishes voice-only also-when)
   "Declare a tool. DESCRIPTION is its documentation; SUMMARY (default: the
 first sentence of DESCRIPTION) is its index line. PARAMETERS is a JSON-schema
 object. AVAILABLE is :ANY, :OPERATOR-TRUST (private cognition, or communication to
@@ -24,11 +24,14 @@ in hand. RUN is (lambda (kernel thought-id arguments-object)) returning a
 string, or :PENDING when the result will arrive later. PUBLISHES marks tools
 that publish to non-operator audiences; private reflection cannot use them.
 VOICE-ONLY marks a tool offered only while answering a turn the operator gave
-by voice, such as an avatar's; there it is always in hand."
+by voice, such as an avatar's; there it is always in hand. ALSO-WHEN, with
+VOICE-ONLY, is (lambda (kernel thought)) naming when it is offered on other
+turns too (an avatar's perform tool whenever an ordinary avatar page is open:
+operator, 2026-11-22)."
   `(register-tool (make-tool :name ,name :doc ,description
                              :summary (or ,summary (%first-sentence ,description))
                              :parameters ,parameters :available ,available :core ,core :run ,run
-                             :publishes ,publishes :voice-only ,voice-only)))
+                             :publishes ,publishes :voice-only ,voice-only :also-when ,also-when)))
 
 (defvar *agent-defining* nil
   "True while the agent's own code (lisp-eval) runs. A tool the agent
@@ -135,7 +138,8 @@ content: woken by it, or having called a tool that brings it in."
   "TOOL is available to THOUGHT, and, if voice-only, THOUGHT answers a voice
 turn; a code tool, only while THOUGHT has taken in no outside content."
   (and (tool-available-p tool thought)
-       (or (not (tool-voice-only tool)) (%voice-turn-p kernel (getf thought :id)))
+       (or (not (tool-voice-only tool)) (%voice-turn-p kernel (getf thought :id))
+           (and (tool-also-when tool) (ignore-errors (funcall (tool-also-when tool) kernel thought))))
        (not (code-tool-withheld-p kernel tool thought))))
 
 (defun tools-for (thought)

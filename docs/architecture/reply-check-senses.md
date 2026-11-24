@@ -1,7 +1,7 @@
 # The reply check: what the senses perceive now counts as evidence
 
 Bead v3-baw.1.5, for [Having a body](../embodied_somatic_awareness_specification.md)
-§5.7. Agreed with Specter, 2026-11-16, and built behind the setting
+§5.7. Agreed with Gamma, 2026-11-16, and built behind the setting
 `thought.announce_check.senses`, off until it is qualified on an agent
 (section 4). The check is `%reply-problem` in `src/mind/thought.lisp`.
 
@@ -88,16 +88,16 @@ when the judgment fails, the operator's audience only.
    (`perception.people`), so a candidate that is not on it is shown as
    "not known".
 
-## 4. Qualification, before it reaches Aria and Angel
+## 4. Qualification, before it reaches Beta and Alpha
 
-`inspect flags` lists replies the check caught. On Specter, take the last 30
+`inspect flags` lists replies the check caught. On Gamma, take the last 30
 caught for grounding, and replay each through the judge with and without
 `perceived_now` as it stood then (where a camera or fix was live). Record:
 how many change verdict, and for each that does, whether the senses really
 supported it. A changed verdict with no real support is a defect, and stops
 the rollout.
 
-## 5. Specter's answers (2026-11-16), as built
+## 5. Gamma's answers (2026-11-16), as built
 
 1. The phone is a perception of the phone, never of the operator. Lines say
    "The operator's phone: ...". A place is named only when it is one of the

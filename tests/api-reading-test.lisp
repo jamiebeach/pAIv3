@@ -57,6 +57,21 @@
         "a truncated entry is NIL, not an error")
     (is (search "brother" (pai-v3.api::epub-text odd)))))
 
+(deftest a-chapter-that-cannot-be-read-is-named-not-dropped
+  ;; Alpha, v3-jin: the novel's one big chapter failed to open and the book
+  ;; registered as complete on its front matter.
+  (let ((epub (stored-zip
+               (list (cons "mimetype" "application/epub+zip")
+                     (cons "META-INF/container.xml" "<?xml version=\"1.0\"?><container><rootfiles><rootfile full-path=\"content.opf\"/></rootfiles></container>")
+                     (cons "content.opf" "<package><metadata><dc:title>T</dc:title></metadata><manifest><item id=\"a\" href=\"front.xhtml\"/><item id=\"b\" href=\"novel.xhtml\"/></manifest><spine><itemref idref=\"a\"/><itemref idref=\"b\"/></spine></package>")
+                     (cons "front.xhtml" "<html><body><p>Front matter.</p></body></html>")))))
+    (multiple-value-bind (text title author missing) (pai-v3.api::epub-text epub)
+      (declare (ignore title author))
+      (is (search "Front matter." text))
+      (is (equal '("novel.xhtml") missing) "the unreadable chapter is named")))
+  (is (null (pai-v3.api::%inflate (make-array 3 :element-type '(unsigned-byte 8) :initial-contents '(3 0 0)) 99))
+      "a result of another size than the archive records is NIL"))
+
 (deftest a-book-is-cut-into-passages-at-paragraph-ends
   (let* ((para (format nil "~a~%~%" (make-string 900 :initial-element #\a)))
          (text (format nil "~{~a~}" (loop repeat 10 collect para)))

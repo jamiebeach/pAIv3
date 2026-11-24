@@ -11,4 +11,7 @@ Never loaded by the runtime image (engineering spec §4.1)."
                  (:file "rebuild")
                  (:file "census")
                  (:file "repair-memory")
-                 (:file "import-v2")))))
+                 (:file "import-v2")
+                 (:file "stream-measure")
+                 (:file "replay-bench")
+                 (:file "handoff-bench")))))

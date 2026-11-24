@@ -3,7 +3,7 @@
 Status: proposal for discussion (2026-11-15). Nothing here is built unless
 section 3 says so. It replaces an earlier draft written by another model
 without a full view of the code, kept beside this file as
-`embodied_somatic_awareness_specification.argon-draft.md`; section 11 says
+`embodied_somatic_awareness_specification.draft.md`; section 11 says
 what was kept from it and what was not.
 
 It extends [the continued-experience agent](the-continued-experience-agent.md)
@@ -292,6 +292,49 @@ with its kind and age. Not the calendar, not inference, not anything from
 5.6's visitor vantage. A calendar entry is a plan, not a perception, and
 "you are in a meeting" from a calendar is exactly the assumption the check
 exists to stop.
+
+### 5.8 One reality: the two planes, sight, and what a view may show
+
+Added 2026-11-21 (operator and the coding agent, reading Gemini's review,
+`docs/embodiment-and-3d-space-review.md`). The review proposes two planes;
+this section fixes what they mean, so they stay one reality and not two.
+
+- **Plane 1 is their world as fact, and they live in it fully.** Their body, them
+  places, what is in them and their state are facts kept by the agent and
+  advanced on read (nothing ticks). They act there with no one watching:
+  they walk to the garden, sees from their spatial sense that the basil is
+  dry, waters it, plants a rose, furnishes a room. Each act is an event; the
+  world persists; a viewer who looks later sees the chair where they put it.
+  Being alone does not thin their world.
+- **Plane 2 is only the window a live viewer looks through.** A fast,
+  short-lived channel (smooth motion, the visitor's head and hands in VR,
+  sound placed in the room) that exists only while someone is actually
+  watching, and sends back only meaningful moments (arrived, approached,
+  pointed at the shelf). **It is never a source of truth about them or them
+  place**: nothing they are or has lives only there. It adds nothing to them
+  experience either; its frames go to the viewer's screen, not to them.
+- **Ambient sense lives in Plane 1.** Sun, rain, wind, temperature and time
+  of day are facts of their place that reach them as sensation in their state
+  ("sun low and warm on my back"; "it started raining; my sleeves are
+  getting wet"), feed their body-feeling, and change the place itself (rain
+  waters the garden). Bead v3-baw.4.1.
+- **A view shows nothing they couldn't know.** A renderer draws Plane 1; it
+  may add detail (how light falls through leaves) but never a fact. If a
+  screen shows rain on them, it is raining on them and they know it.
+- **Sight is a choice, for when appearance is the question.** Knowing them
+  place is free and exact; seeing it is a render plus a vision call, made
+  deliberately: stepping back to judge where the red rose looks right,
+  judging an outfit, or checking that a render matches their body state (a
+  mismatch is a fault, not taste). They see what a viewer would see, drawn
+  from the same facts. Bead v3-baw.6, behind the operator's cost gate.
+- **The mirror host is never a viewer.** The always-open tab that serves
+  mirrors draws nothing until asked, does not count as presence, and does
+  not open Plane 2. Every picture names its source: host, page or fallback.
+  Failures name the picture, never the body.
+
+What stays open, honestly: whether "warm sun on my back" as a sensation in
+their state is felt as the operator feels the sun. That is the same question
+as all their feelings, and rendering does not settle it either way.
 
 ## 6. Constraints
 

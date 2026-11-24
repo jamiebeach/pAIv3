@@ -30,8 +30,50 @@ import sys
 from collections import Counter
 from pathlib import Path
 
+import os
+
 ROOT = Path(__file__).resolve().parent.parent / "private" / "selfhood"
-AGENTS = {"specter": ("pai-specter", 8090), "aria": ("pai-aria-dry", 8091), "angel": ("pai-angel-dry", 8092)}
+
+
+def load_agents():
+    """Load agent (container, port) map from private/stages.env + private/*.env,
+    or PAI_AGENTS='alpha=pai-alpha:8090,beta=pai-beta:8091'."""
+    env_spec = os.environ.get("PAI_AGENTS", "").strip()
+    if env_spec:
+        out = {}
+        for item in env_spec.split(","):
+            name, _, target = item.partition("=")
+            host, _, port = target.rpartition(":")
+            if name and host and port.isdigit():
+                out[name.strip()] = (host.strip(), int(port))
+        return out
+    priv = Path(__file__).resolve().parent.parent / "private"
+    stages = priv / "stages.env"
+    if not stages.exists():
+        return {"alpha": ("pai-dev", 8090)}
+    out = {}
+    for line in stages.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        stage, env_name = [x.strip().strip("\"'") for x in line.split("=", 1)]
+        env_file = priv / f"{env_name}.env"
+        if not env_file.exists():
+            continue
+        vals = {}
+        for el in env_file.read_text(encoding="utf-8").splitlines():
+            el = el.strip()
+            if el and not el.startswith("#") and "=" in el:
+                k, v = el.split("=", 1)
+                vals[k.strip()] = v.strip().strip("\"'")
+        cname = vals.get("PAI_DEV_NAME")
+        port = int(vals.get("PAI_DEV_PORT", "8090"))
+        if cname:
+            out[stage.replace("_ENV", "").lower()] = (cname, port)
+    return out or {"alpha": ("pai-dev", 8090)}
+
+
+AGENTS = load_agents()
 # Words the writing prompts themselves use (src/recall/close.lisp), so a text
 # that leans on them is leaning on its instructions.
 PROMPT_WORDS = {"warmth", "leverage", "guilt", "pressure", "wariness", "friction", "earned", "plain",

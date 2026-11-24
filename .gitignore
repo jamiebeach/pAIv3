@@ -1,5 +1,7 @@
 *.fasl
 *.sqlite3*
+__pycache__/
+*.pyc
 /state/
 /private/
 dist/

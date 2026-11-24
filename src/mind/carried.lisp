@@ -21,6 +21,9 @@
 (define-setting "carried.max_per_day"
   :type :integer :min 1 :max 200 :default 10 :group "Carried items"
   :description "Most items I may add on my own in a UTC day (the operator's own, and those from a conversation with them, are not counted).")
+(define-setting "carried.condition_floor_hours"
+  :type :integer :min 0 :max 168 :default 24 :group "Carried items"
+  :description "Hours an open standing intention held on a condition (with no look-again time) may sit unconsidered before a gentle floor check asks to re-evaluate it against the world (0 disables the floor).")
 
 (define-event-type "carried.added"
   :schema (("id" :string) ("what" :string) ("why" :string) ("by" :string)
@@ -44,6 +47,8 @@
   :kind :inline
   :consumes ("carried.added" "carried.revised" "carried.considered" "carried.closed")
   :tables ("CREATE TABLE IF NOT EXISTS carried_items (id TEXT PRIMARY KEY, what TEXT NOT NULL, normalised TEXT NOT NULL, why TEXT NOT NULL, by TEXT NOT NULL, source TEXT, consider_at TEXT, due_at TEXT, condition_text TEXT, work_id TEXT, note TEXT, state TEXT NOT NULL DEFAULT 'open', created_at TEXT NOT NULL, last_considered_at TEXT, times_considered INTEGER NOT NULL DEFAULT 0, closed_at TEXT)"
+           ;; The hand-off bench reads carries by when they were made (v3-j2u.8).
+           "CREATE INDEX IF NOT EXISTS carried_items_created_idx ON carried_items(created_at)"
            "CREATE INDEX IF NOT EXISTS carried_items_due_idx ON carried_items(state,consider_at)"
            "CREATE INDEX IF NOT EXISTS carried_items_norm_idx ON carried_items(state,normalised)"
            "CREATE INDEX IF NOT EXISTS carried_items_day_idx ON carried_items(by,created_at)")
@@ -319,3 +324,67 @@ then, and may not be now (bead v3-rc0)."
                                            (format nil "Tonight's check found this may be ~:[repeated by another carried item~;contradicted by another carried item or by what the operator said today~]. Compare it with the others and with what the operator said; keep what is true now, revise or close the rest."
                                                    (equal choice "CONTRADICTED"))))))
            (obj "items" (length items) "flagged" flagged)))))))
+
+;;; Open-commitment pressure (v3-1p5, option C's closure part; Alpha, Beta,
+;;; 2026-11-21). A standing level read from what I carry, kept apart from the
+;;; closure drive and never summed with it: closure is the live drive (an
+;;; appraisal finding something unfinished, fading), and this is the weight of
+;;; what is open. It is read by what chooses my next step and by nothing in
+;;; affect: no relief, no drive moves from it, so a passed wait-for cannot
+;;; inflate a drive, and it never starts a thought on its own. It is always
+;;; shown with its label and its overdue count, so a level is never read bare.
+;;;
+;;; A carry has two clocks. due_at is a promise: 0.03 far off, rising to 0.10
+;;; over its last three days, 0.30 once past. consider_at alone is my own "look
+;;; again then": 0.02 until it passes, then 0.30. Held on a condition with no
+;;; time: 0.03; a condition I mean to act on should get a look-again time,
+;;; since one that only a conversation that may never happen can satisfy is
+;;; not a condition but a stall with polite wording. Neither clock nor
+;;; condition: 0.05. Anything not overdue halves every 30 days since it was
+;;; made or last considered, and halves again each time it has been considered
+;;; beyond two, down to 0.02; that floor counts my attention, not the item's
+;;; age or whose hand it is in, so a low level does not mean nothing is
+;;; overdue. Overdue weight never decays. Level = 0.7 x (1 - e^-sum).
+
+(defparameter *pressure-cap* 0.7d0)
+
+(defun %carry-weight (at due consider condition created considered times)
+  "(values weight overdue-p) for one open carry as of AT."
+  (let* ((due-t (and due (parse-iso8601 due))) (consider-t (and consider (parse-iso8601 consider))))
+    (cond ((and due-t (< due-t at)) (values 0.30d0 t))
+          ((and (not due-t) consider-t (< consider-t at)) (values 0.30d0 t))
+          (t (let* ((base (cond (due-t (+ 0.03d0 (* 0.07d0 (max 0d0 (- 1d0 (/ (- due-t at) (* 72d0 3600)))))))
+                                (consider-t 0.02d0)
+                                ((and condition (plusp (length condition))) 0.03d0)
+                                (t 0.05d0)))
+                    (since (or (and considered (parse-iso8601 considered)) (parse-iso8601 created)))
+                    (aged (* base (expt 0.5d0 (/ (max 0 (- at since)) (* 30d0 86400)))))
+                    (nagged (if (and (integerp times) (> times 2)) (* aged (expt 0.5d0 (- times 2))) aged)))
+               (values (if (and (integerp times) (> times 2)) (max 0.02d0 nagged) nagged) nil))))))
+
+(defun commitment-pressure (kernel &optional (at (now)))
+  "Plist :level :sum :open :overdue (a list of (id what) for overdue carries, oldest first)."
+  (let ((sum 0d0) (overdue '()) (rows (sql-rows (kernel-db kernel)
+                                                 "SELECT id,what,due_at,consider_at,condition_text,created_at,last_considered_at,times_considered FROM carried_items WHERE state='open' ORDER BY created_at LIMIT 1000")))
+    (dolist (r rows)
+      (destructuring-bind (id what due consider condition created considered times) r
+        (multiple-value-bind (w late) (%carry-weight at due consider condition created considered times)
+          (incf sum w)
+          (when late (push (list id what) overdue)))))
+    (list :level (* *pressure-cap* (- 1d0 (exp (- sum)))) :sum sum :open (length rows) :overdue (nreverse overdue))))
+
+(defun render-commitment-pressure (kernel &key names)
+  "The labelled line, or NIL with nothing open. Without NAMES, the overdue
+count alone: what I carry is about the operator, so it is named only where
+the operator's private details may be."
+  (let ((p (commitment-pressure kernel)))
+    (when (plusp (getf p :open))
+      (let ((late (getf p :overdue)))
+        (with-output-to-string (out)
+          (format out "Open-commitment pressure (from what I carry; separate from the closure drive, never added to it): ~,2f from ~d open item~:p, ~d overdue"
+                  (getf p :level) (getf p :open) (length late))
+          (when (and late names)
+            (format out ": ~{~a~^; ~}~@[ and ~d more~]"
+                    (mapcar (lambda (x) (format nil "~a (~a)" (first x) (let ((w (second x))) (subseq w 0 (min 60 (length w))))))
+                            (subseq late 0 (min 3 (length late))))
+                    (and (> (length late) 3) (- (length late) 3)))))))))

@@ -30,7 +30,8 @@ TOKEN = open(TOKEN_FILE).read().strip()
 INBOX = os.path.join(HERE, CONFIG.get("inbox", "private/beads-inbox.jsonl"))
 PATCHES = os.path.join(HERE, CONFIG.get("patches", "private/patches"))
 MAX_PATCH = 60000
-LIMITS = {"create": 10, "comment": 40, "ping": 20, "patch": 10, **CONFIG.get("daily_limits", {})}
+LIMITS = {"create": 10, "comment": 40, "ping": 20, "patch": 10,
+          "operator_comment": 100, "operator_priority": 100, "operator_mark": 100, **CONFIG.get("daily_limits", {})}
 USED = {}
 USED_LOCK = threading.Lock()
 
@@ -104,7 +105,23 @@ def command(args):
         if action == "patch":
             text(args, "diff", True, MAX_PATCH)
         return ["show", bead_id(args), "--json"]
-    raise Refused("action must be ready, list, show, history, comment, create, ping or patch")
+    # The operator's beads page (the pai-beads plugin): every bead at once, read
+    # only; and three nudges the operator makes from that page, signed as the
+    # operator through this agent's page. Nothing here closes, reopens,
+    # deletes or syncs.
+    if action == "export":
+        return ["list", "--all", "--json"]
+    if action == "operator_comment":
+        return ["comment", bead_id(args), text(args, "text"), "--author", f"{CONFIG.get('operator', 'operator')} (via {CONFIG['author']}'s page)"]
+    if action == "operator_priority":
+        priority = args.get("priority")
+        if not isinstance(priority, int) or not 0 <= priority <= 4:
+            raise Refused("priority must be 0 to 4")
+        return ["update", bead_id(args), "-p", str(priority)]
+    if action == "operator_mark":
+        want_label = CONFIG.get("want_label", "operator-wants")
+        return ["label", bead_id(args), f"+{want_label}" if args.get("on", True) else f"-{want_label}"]
+    raise Refused("action must be ready, list, show, history, comment, create, ping, patch, export or an operator action")
 
 
 def spend(action):
@@ -147,10 +164,36 @@ def save_patch(args):
     return name
 
 
+def creators():
+    """Bead id -> the agent that filed it, from the inbox: every bead a bridge
+    creates pings with a note starting "new bead:"."""
+    found = {}
+    try:
+        with open(INBOX, encoding="utf-8") as f:
+            for line in f:
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    continue
+                if str(entry.get("note", "")).startswith("new bead:") and entry.get("bead") not in found:
+                    found[entry["bead"]] = entry.get("from", "")
+    except OSError:
+        pass
+    return found
+
+
 def run(args):
     argv = command(args)
     spend(args.get("action"))
     code, out = bw(argv)
+    if code == 0 and args.get("action") == "export":
+        beads = json.loads(out)
+        made = creators()
+        for b in beads:
+            b["filed_by"] = made.get(b["id"]) or next((l[6:] for l in b.get("labels") or [] if l.startswith("agent:")), "")
+        return 0, json.dumps(beads)
+    if code == 0 and args.get("action", "").startswith("operator_"):
+        ping({"id": args.get("id"), "text": f"operator {args['action'][9:]}: " + str(args.get("text") or args.get("priority") or args.get("on", True))[:900]}, "")
     if code == 0 and args.get("action") == "patch":
         name = save_patch(args)
         bead = json.loads(out)
@@ -164,7 +207,7 @@ def run(args):
         return 0, f"The coding agent has been pinged about {args['id']}."
     if code == 0 and argv[0] == "create":
         new_id = out.splitlines()[-1].strip()
-        bw(["label", new_id, "+from-agent"])
+        bw(["label", new_id, "+from-agent", f"+agent:{CONFIG['author']}"])
         # Filing a bead is itself a ping, so the coding agent hears of it without a second call.
         ping({"id": new_id, "text": "new bead: " + (args.get("description") or args.get("text") or "")[:900]}, args.get("title", ""))
         out = f"Created {new_id}."

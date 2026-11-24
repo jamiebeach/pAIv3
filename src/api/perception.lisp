@@ -245,7 +245,7 @@ This is a perception, not a message: no one asked you anything. If it is worth s
 
 ;;; For the reply check (bead v3-baw.1.5): what each working camera perceives
 ;;; now, with its own age; "no one present" only from a working camera, as an
-;;; explicit negative (Specter, 2026-11-16). A camera off or lost perceives nothing.
+;;; explicit negative (Gamma, 2026-11-16). A camera off or lost perceives nothing.
 (defun sense-perceived-now (kernel)
   (let ((now (now)) (iso (now-iso8601)))
     (loop for r in (setting kernel "perception.sources")

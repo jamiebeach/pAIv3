@@ -78,7 +78,16 @@ keeps only calls whose request contains it."
     (flet ((rows (sql &rest args) (apply #'sql-rows db sql args))
            (clip (s n) (if (and (stringp s) (> (length s) n)) (subseq s 0 n) s)))
       (setf (gethash "items" o)
-            (cond ((equal what "dialogue")
+            (cond ((equal what "affect")
+                   ;; The drives and moods as of now, read-only, for the empty-night
+                   ;; probe (v3-j2u.8): sampled from outside, so the agent is never
+                   ;; prompted or told mid-night, and nothing here moves a dial.
+                   (multiple-value-bind (modulators drives) (pai-v3.mind:affect-now kernel)
+                     (list (obj "at" (now-iso8601) "modulators" modulators "drives" drives
+                                "thoughts_last_30m" (or (sql-value db "SELECT count(*) FROM thoughts WHERE created_at>=?1 LIMIT 1"
+                                                                   (iso8601 (- (now) 1800)))
+                                                        0)))))
+                  ((equal what "dialogue")
                    (mapcar (lambda (r) (obj "event_id" (first r) "kind" (second r) "text" (clip (third r) 3000)))
                            (reverse (rows "SELECT event_id,kind,rendered FROM working_dialogue WHERE audience=?1 ORDER BY event_id DESC LIMIT ?2" "operator" limit))))
                   ((equal what "calls")
@@ -332,6 +341,34 @@ assets. Returns the compiler's output."
     (when new (%issue-session agent new))
     origin))
 
+(defun %hearing (h)
+  "The avatar page's account of how a spoken turn was heard (bead v3-617), cut
+down to known fields: numbers in range, one alternative of at most 300
+characters, and the page's listening counters. NIL when there is none."
+  (when (hash-table-p h)
+    (let ((out (obj)))
+      (flet ((num (key lo hi)
+               (let ((v (obj-get h key)))
+                 (when (and (realp v) (<= lo v hi)) (setf (gethash key out) v)))))
+        (num "confidence" 0 1)
+        (num "ms_since_interim" 0 600000)
+        (num "ms_since_last_turn" 0 86400000)
+        (num "segments" 0 100))
+      (let ((alt (obj-get h "alternative")))
+        (when (and (stringp alt) (plusp (length alt)))
+          (setf (gethash "alternative" out) (subseq alt 0 (min 300 (length alt))))))
+      (when (member (obj-get h "source") '("asr" "typed") :test #'equal)
+        (setf (gethash "source" out) (obj-get h "source")))
+      (when (member (obj-get h "final") '(t :false))
+        (setf (gethash "final" out) (obj-get h "final")))
+      (let ((stats (obj-get h "listen")) (kept (obj)))
+        (when (hash-table-p stats)
+          (dolist (key '("stops" "falseInterruptions" "missedCorrections" "backchannels" "echoes"))
+            (let ((v (obj-get stats key)))
+              (when (and (integerp v) (<= 0 v 1000000)) (setf (gethash key kept) v))))
+          (when (plusp (hash-table-count kept)) (setf (gethash "listen" out) kept))))
+      (and (plusp (hash-table-count out)) out))))
+
 (defun loopback-request-p ()
   (member (hunchentoot:remote-addr*) '("127.0.0.1" "::1") :test #'string=))
 
@@ -353,8 +390,12 @@ assets. Returns the compiler's output."
              (obj "id" id "ts" ts "type" "notice"
                   "data" (obj "event_id" id "text" text "at" ts
                               "topic" (or (obj-get payload "importance") "general"))))
-            (t (obj "id" id "ts" ts "type" "final"
-                    "data" (if (eq t (obj-get payload "interrupted")) (format nil "~a *[interrupted]*" text) text)))))))
+            (t (let ((ev (obj "id" id "ts" ts "type" "final"
+                              "data" (if (eq t (obj-get payload "interrupted")) (format nil "~a *[interrupted]*" text) text))))
+                 ;; Said between steps, the turn going on (v3-51t): a speaking page
+                 ;; can hold it until the turn is done.
+                 (when (eq t (obj-get payload "interim")) (setf (gethash "interim" ev) t))
+                 ev))))))
 
 (defun terminal-history (kernel &key before (limit 200))
   "Operator dialogue before event id BEFORE, oldest first, and whether more exists."
@@ -406,6 +447,17 @@ assets. Returns the compiler's output."
           ((eq t (obj-get detail "heartbeat")) (format nil "~a provider is still processing" prefix))
           (t (format nil "~a is ~a" prefix activity)))))
 
+(defun %failure-line (reason)
+  "A model failure as the operator reads it live. A dropped connection (a TLS or
+transport error) is said plainly and as retried, since the scheduler retries it;
+the raw text stays in the failure record (operator, 2026-11-22: an SSL library
+message read as alarming)."
+  (let ((r (or reason "")))
+    (if (or (search "transport:" r) (search "SSL" r) (search "connection" r :test #'char-equal)
+            (search "timed out" r :test #'char-equal))
+        "connection to the model dropped · retrying shortly (details in the failure record)"
+        (format nil "model boundary failed · ~a" r))))
+
 (defun activity-text (kind detail)
   "v2's activity wording."
   (cond ((string= kind "model-request")
@@ -421,7 +473,7 @@ assets. Returns the compiler's output."
          (format nil "allowance of ~d model calls reached · answering with what I have"
                  (obj-get detail "model_calls" 0)))
         ((string= kind "model-failed")
-         (format nil "model boundary failed · ~a" (obj-get detail "reason" "unknown provider failure")))
+         (%failure-line (obj-get detail "reason" "unknown provider failure")))
         (t kind)))
 
 (defparameter +toasted-audiences+ '("operator" "coding-agent")
@@ -472,6 +524,8 @@ transcript, all other cognition as toasts that name the kind of thought."
          (last since)
          (last-waits :unseen)
          (operator-thoughts (make-hash-table))
+         (done-announced (make-hash-table))
+         (done-since (now-iso8601))
          (last-failed (or (sql-value (kernel-db k) "SELECT max(id) FROM thoughts WHERE audience=?1 LIMIT 1" "operator") 0)))
     (bt:with-lock-held ((agent-lock agent)) (push box (agent-subscribers agent)))
     (write-sequence (babel:string-to-octets (format nil ": connected~%~%")) out)
@@ -520,6 +574,19 @@ transcript, all other cognition as toasts that name the kind of thought."
                         (let ((ev (%terminal-event k row)))
                           (%sse out ev (first row))
                           (setf last (first row) quiet 0)))
+                      ;; A turn is done when the thought answering it ends, however
+                      ;; it ends: the page may hold working words until then and
+                      ;; voice them only when no answer came (the avatar plugin, v3-51t).
+                      ;; Only to a client that asked for deltas, as with them.
+                      (when deltas
+                        (dolist (row (sql-rows (kernel-db k)
+                                               "SELECT id,status,source_event_id FROM thoughts WHERE audience=?1 AND status IN ('ended','failed','parked') AND updated_at>=?2 ORDER BY updated_at LIMIT 20"
+                                               "operator" done-since))
+                          (unless (gethash (first row) done-announced)
+                            (setf (gethash (first row) done-announced) t)
+                            (%sse out (obj "id" 0 "type" "turn-done"
+                                           "data" (obj "thought_id" (first row) "status" (second row)
+                                                       "source_event_id" (or (third row) :null)))))))
                       (dolist (row (sql-rows (kernel-db k)
                                              "SELECT id,outcome,status FROM thoughts WHERE audience=?1 AND status IN (?2,?3) AND id>?4 ORDER BY id LIMIT 10"
                                              "operator" "failed" "parked" last-failed))
@@ -650,9 +717,18 @@ localhost), the URL to send it to; passkeys only work at the agent's origin."
                (setf row (nreverse next))))
     (car (last row))))
 
+(defun %said-part (text)
+  "What was spoken in TEXT, without a note a page added after it (\"[Note
+from the avatar page ...]\"). The note is the same on every turn, so compared
+whole, two different questions in company mode read as one turn said twice
+(2026-11-18 rehearsal: four different questions dropped as duplicates)."
+  (let ((at (search "[Note from " text)))
+    (string-trim '(#\Space #\Newline #\Return #\Tab) (if at (subseq text 0 at) text))))
+
 (defun voice-turns-alike-p (a b seconds)
-  "True when spoken turn B, SECONDS after A, is A again."
-  (let ((wa (%spoken-words a)) (wb (%spoken-words b)))
+  "True when spoken turn B, SECONDS after A, is A again. Only what was said is
+compared, never a page's note after it."
+  (let ((wa (%spoken-words (%said-part a))) (wb (%spoken-words (%said-part b))))
     (or (and (equal wa wb) (<= seconds *voice-repeat-seconds*))
         ;; A short turn re-recognised a letter apart ("Yup" then "Yep", one
         ;; second later) is the same turn too (bead v3-z1m).
@@ -669,6 +745,27 @@ localhost), the URL to send it to; passkeys only work at the agent's origin."
   (bt:with-lock-held (*voice-sends-lock*)
     (destructuring-bind (&optional said at receipt) (gethash agent *last-voice-sends*)
       (and said (voice-turns-alike-p said text (- (get-universal-time) at)) receipt))))
+
+(defparameter *voice-continuation-seconds* 4
+  "A spoken turn this soon after the last, while that one's reply thought has not
+ended, is taken as the rest of the same sentence.")
+
+(defun %continue-voice-turn (agent kernel)
+  "A spoken sentence the page split at a pause arrives as two turns seconds apart,
+and each answered the whole of it: the same content said twice (operator, Alpha,
+v3-km3, 2026-11-22 21:20Z: 'Hey I was talking to Delta...' then 2 s later 'That
+we have here it's all just voice to voice...'). So when the last spoken turn
+came less than *voice-continuation-seconds* ago and its thought has not ended,
+that thought is interrupted; the new one reads both halves and answers once. A
+turn after a reply has ended is a real follow-up and is left alone."
+  (bt:with-lock-held (*voice-sends-lock*)
+    (destructuring-bind (&optional said at receipt) (gethash agent *last-voice-sends*)
+      (declare (ignore said))
+      (let ((prior (and receipt (< (- (get-universal-time) at) *voice-continuation-seconds*) (obj-get receipt "thought_id"))))
+        (when (and (integerp prior)
+                   (member (getf (thought-row kernel prior) :status) '("queued" "requested" "running") :test #'equal))
+          (interrupt-thought prior)
+          prior)))))
 
 (defun %note-voice-send (agent text receipt)
   (bt:with-lock-held (*voice-sends-lock*)
@@ -1111,20 +1208,40 @@ check ran can be read from inside."
                                        ;; And as they read the last reply, a few seconds after it arrived.
                                        (reaction (let ((f (%given (obj-get b "reaction_frame"))))
                                                    (and frame (stringp f) (ignore-errors (pai-v3.mind::store-image k f)))))
+                                       (urgent (eq t (obj-get b "urgent")))
                                        (turn (receive-turn k :channel "web" :audience "operator" :speaker (setting k "operator.name")
                                                              :text (if (zerop (length text)) "(an image)" text) :images images
                                                              :camera-images (append (and reaction (list reaction)) (and frame (list frame)))
                                                              :origin (progn (setf (gethash "channel" origin) "web")
+                                                                            (when urgent (setf (gethash "urgent" origin) t))
                                                                             ;; Spoken through the avatar: the reply will be spoken too.
                                                                             (when (equal "voice" (obj-get b "mode"))
-                                                                              (setf (gethash "mode" origin) "voice"))
+                                                                              (setf (gethash "mode" origin) "voice")
+                                                                              ;; How it was heard (bead v3-617), kept with the turn so a
+                                                                              ;; mishear found later can be set against it.
+                                                                              (let ((h (%hearing (obj-get b "hearing"))))
+                                                                                (when h (setf (gethash "hearing" origin) h))))
                                                                             origin)))
+                                       (merged (and (equal "voice" (obj-get b "mode")) (null images)
+                                                    (ignore-errors (%continue-voice-turn agent k))))
                                        (thought (request-thought k "responding" "The operator spoke."
-                                                                 :channel "web" :source-event-id (event-id turn))))
+                                                                 :channel "web" :source-event-id (event-id turn)))
+                                       (acute (when urgent
+                                                (pai-v3.mind::raise-acute
+                                                 k "operator_urgent"
+                                                 (format nil "turn:~a:thought:~a" (event-id turn) thought)
+                                                 (format nil "~a: ~a" (setting k "operator.name")
+                                                         (if (zerop (length text)) "(an image)" text))
+                                                 :audience "operator" :defer-fallback t))))
+                                  (declare (ignorable merged))
                                   ;; A turn with pictures is its own turn whatever it says (bead v3-z1m).
                                   (when (and (equal "voice" (obj-get b "mode")) (null images))
                                     (%note-voice-send agent text (obj "turn_id" (event-id turn) "thought_id" thought)))
-                                  (reply 200 (obj "ok" t "receipt" (obj "turn_id" (event-id turn) "thought_id" thought)))))))))))
+                                  (reply 200 (obj "ok" t "receipt"
+                                                  (if urgent
+                                                      (obj "turn_id" (event-id turn) "thought_id" thought
+                                                           "urgent" t "acute" (and acute (string-downcase (symbol-name acute))))
+                                                      (obj "turn_id" (event-id turn) "thought_id" thought))))))))))))
         t))
 
       (t (values nil nil)))))

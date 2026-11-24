@@ -79,6 +79,58 @@
       (signals provider-failure (complete k p (user "hi")))
       (is (= 1 calls) "an empty answer that ended on its own is not asked again"))))
 
+(deftest openrouter-is-told-to-use-only-providers-that-keep-nothing
+  ;; operator, 2026-11-22: a provider OpenRouter routed Alpha to was compromised.
+  (with-temp-kernel (k)
+    (flet ((sent (base-url)
+             (let ((body nil))
+               (complete k (make-provider-profile :name "t" :base-url base-url :model "m1"
+                                                  :transport (lambda (url headers b &key stream-fn timeout)
+                                                               (declare (ignore url headers stream-fn timeout))
+                                                               (setf body (json-parse b))
+                                                               (values 200 nil (ok-body "ok"))))
+                         (user "hi"))
+               body)))
+      (let ((p (obj-get (sent "https://openrouter.ai/api/v1") "provider")))
+        (is (eq t (obj-get p "zdr")) "zero data retention required")
+        (is (equal "deny" (obj-get p "data_collection")) "and data collection denied"))
+      (is (not (nth-value 1 (gethash "provider" (sent "http://host.docker.internal:1234/v1"))))
+          "a local server is sent no provider field"))))
+
+(deftest a-profile-can-pin-its-providers
+  ;; operator, 2026-11-23: Cohere, Cloudflare, DigitalOcean, in order, and no others.
+  (with-temp-kernel (k)
+    (let ((body nil))
+      (complete k (make-provider-profile :name "t" :base-url "https://openrouter.ai/api/v1" :model "m1"
+                                         :providers (list "cohere" "digitalocean")
+                                         :transport (lambda (url headers b &key stream-fn timeout)
+                                                      (declare (ignore url headers stream-fn timeout))
+                                                      (setf body (json-parse b))
+                                                      (values 200 nil (ok-body "ok"))))
+                (user "hi"))
+      (let ((p (obj-get body "provider")))
+        (is (equal '("cohere" "digitalocean") (coerce (obj-get p "order") 'list)) "in order")
+        (is (member (obj-get p "allow_fallbacks") '(nil :false)) "and no others")
+        (is (eq t (obj-get p "zdr")) "zero retention still applies")))
+    (is (equal '("cohere") (pai-v3.mind::provider-profile-providers
+                            (pai-v3.mind::%profile (obj "name" "x" "base_url" "https://openrouter.ai/api/v1" "model" "m" "providers" (list "cohere")))))
+        "read from a settings profile")))
+
+(deftest each-call-records-who-served-it
+  ;; Alpha, v3-ko0: "did my calls go through the compromised provider?" must be
+  ;; answerable from their own record.
+  (with-temp-kernel (k)
+    (let ((body (json-encode (obj "id" "gen-123-abc" "provider" "DeepInfra"
+                                  "choices" (list (obj "message" (obj "content" "ok") "finish_reason" "stop"))
+                                  "usage" (obj "prompt_tokens" 10 "completion_tokens" 2)))))
+      (complete k (profile (fake 200 body)) (user "hi"))
+      (let ((p (event-payload (event-by-id k (first (latest-event-ids k "provider.call.completed" 1))))))
+        (is (equal "DeepInfra" (obj-get p "provider")))
+        (is (equal "gen-123-abc" (obj-get p "generation_id")))))
+    (complete k (profile (fake 200 (ok-body "plain"))) (user "hi"))
+    (let ((p (event-payload (event-by-id k (first (latest-event-ids k "provider.call.completed" 1))))))
+      (is (not (nth-value 1 (gethash "provider" p))) "a server that names none leaves it out"))))
+
 (deftest a-local-server-without-a-key-is-sent-none
   (let ((local (pai-v3.mind::%profile (obj "name" "judge" "base_url" "http://127.0.0.1:1234/v1" "model" "q" "local" t)))
         (remote (pai-v3.mind::%profile (obj "name" "main" "base_url" "https://example.com/v1" "model" "m"))))

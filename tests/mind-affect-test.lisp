@@ -242,4 +242,27 @@
         (is (< (connection) (* before 0.5d0)) "the operator's relieves it more"))
       (is (pai-v3.mind::%last-contact (kernel-db k)) "and social need is measured from any contact"))))
 
+(deftest a-semantic-turn-s-thanks-are-the-appraisal-s-not-the-keyword-path
+  ;; Alpha and Beta, 2026-11-21: the semantic_affect guard is written in the
+  ;; affect reducer, the relations tally and the reliefs reader; the reader's
+  ;; test catches only half a divergence, so the reducer sides are pinned here.
+  (flet ((turn (k text semantic)
+           (append! k "turn.received" (obj "channel" "web" "audience" "operator" "speaker" "operator" "text" text
+                                           "origin" (obj "principal_type" "operator") "semantic_affect" (if semantic t :false))))
+         (appreciated (k) (or (getf (pai-v3.mind::relation-tally k "operator") :appreciation) 0)))
+    (with-temp-kernel (k)
+      (at-time (36000)                                   ; appreciation has risen well above its start
+        (let ((before (want k "appreciation")))
+          (turn k "thanks so much" t)
+          (is (near before (want k "appreciation")) "affect: a semantic turn's thanks relieve nothing on the keyword path")
+          (is (= 0 (appreciated k)) "relations: nor are they tallied as appreciation")
+          (turn k "thanks so much" nil)
+          (is (< (want k "appreciation") before) "affect: the same words on a turn not appraised do relieve it")
+          (is (= 1 (appreciated k)) "relations: and are tallied once"))))
+    (with-temp-kernel (k)
+      (at-time (0)
+        (turn k "hello" t)
+        (is (plusp (or (getf (pai-v3.mind::relation-tally k "operator") :messages) 0))
+            "a semantic turn is still contact: the guard decides affect paths, not whether the turn happened")))))
+
 (run-suite "mind-affect")

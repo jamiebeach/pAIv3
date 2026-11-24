@@ -48,12 +48,12 @@ whole. **No text from a view is stored, logged or shown to the agent.**
 A view gets its id when it opens (the first `GET perform`). At most eight
 views are remembered.
 
-`done` is defined by stage, not by the operator's experience (Angel,
+`done` is defined by stage, not by the operator's experience (Alpha,
 2026-11-15): it is the last stage the agent's side can observe. For speech
 today that is "played to its end"; when a body has rendered frames or
 delivered text to observe, the same word keeps the same meaning.
 `unmatched` and `not-shown` are different facts with different fixes: one is
-content (Specter's model with no clothes in it, v3-o2k), the other is reach
+content (Gamma's model with no clothes in it, v3-o2k), the other is reach
 (no view open).
 
 **What a view cannot know.** A browser does not tell a page that its tab or
@@ -94,7 +94,7 @@ line for every act asked, every outcome the agent's side recorded itself,
 and for every report two lines: **the report as received**, then what the
 parse made of it.
 
-Two records rendered from one parse can agree and both be wrong (Angel,
+Two records rendered from one parse can agree and both be wrong (Alpha,
 2026-11-15, from a brief that made and billed its images and reported
 failure). So the first line is the bytes the view sent, copied, before
 anything turns them into a code. The parse decides one thing about those

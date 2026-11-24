@@ -218,10 +218,38 @@
     (if response
         (let ((judgment (%appraisal-judgment response)))
           (multiple-value-bind (changes triggers satisfactions) (%appraisal-effects kernel judgment)
-            (append! kernel "affect.appraisal.finished"
-                     (obj "source_key" key "source_id" source "status" status "reason" reason
-                          "judgment" judgment "changes" changes "triggers" triggers "satisfactions" satisfactions
-                          "model" (obj-get response "model")) :caused-by source)))
+            ;; A forum post already relieves connection on its own path
+            ;; (affect.lisp, forum.posted), so a forum-sourced appraisal gives
+            ;; everything else the judgment finds (mood, curiosity, closure,
+            ;; appreciation) but not connection: the exclusion is made here, where
+            ;; the satisfactions are computed, and keyed on the forum: prefix so the
+            ;; operator's forum post is judged the same way. operator, 2026-11-21: the
+            ;; full range, as a crewmate's direct message already gets; to be
+            ;; re-evaluated later against whether busy threads make moods choppy.
+            ;; Reactions stay unappraised: one bit, not something said.
+            (when (uiop:string-prefix-p "forum:" key) (remhash "connection" satisfactions))
+            (let ((ev (append! kernel "affect.appraisal.finished"
+                               (obj "source_key" key "source_id" source "status" status "reason" reason
+                                    "judgment" judgment "changes" changes "triggers" triggers "satisfactions" satisfactions
+                                    "model" (obj-get response "model")) :caused-by source)))
+              (ignore-errors
+                (when (and (fboundp 'note-now-signal)
+                           (or (and (hash-table-p changes) (plusp (hash-table-count changes)))
+                               (and (hash-table-p satisfactions) (plusp (hash-table-count satisfactions)))))
+                  (let ((parts (append (when (hash-table-p changes)
+                                         (loop for k being the hash-keys of changes using (hash-value v)
+                                               when (and (realp v) (>= (abs v) 0.05d0))
+                                                 collect (format nil "~a ~,2@f" k v)))
+                                       (when (hash-table-p satisfactions)
+                                         (loop for k being the hash-keys of satisfactions using (hash-value v)
+                                               when (and (realp v) (>= v 0.2d0))
+                                                 collect (format nil "~a relieved" k))))))
+                    (when parts
+                      (funcall 'note-now-signal kernel :kind "affect" :source-kind "appraisal"
+                               :source-event-id (and ev (event-id ev))
+                               :audience "operator" :sensitivity "operator-only"
+                               :salience 0.60d0 :half-life-s 7200
+                               :summary (format nil "Appraisal (~a): ~{~a~^, ~}" key parts)))))))))
         (append! kernel "affect.appraisal.finished"
                  (obj "source_key" key "source_id" source "status" status "reason" reason) :caused-by source))))
 

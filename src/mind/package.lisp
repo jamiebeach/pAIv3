@@ -48,7 +48,11 @@
    #:run-periodic #:*periodic-hooks* #:*quiet-starters* #:request-summaries #:working-summary #:*activity-hook* #:*activity-listeners* #:*progress-hook*
    #:add-schedule #:cancel-schedule #:run-due-schedules #:cron-next #:local-slot #:local-to-universal
    ;; context
-   #:assemble-context #:define-context-profile #:define-slot-source
+   #:assemble-context #:define-context-profile #:define-slot-source #:*task-head-notes*
+   ;; now-window (v3-j2u.4)
+   #:note-now-signal #:now-decayed-salience #:now-visible-signals #:now-window-lines #:now-lane-feeder
+   ;; incubation (v3-okh.8)
+   #:note-incubation-fragment #:open-incubation-promotions #:incubation-for-lane #:settle-incubation #:run-incubation-pass #:*incubation-synthesizer*
    ;; memory
    #:form-memory #:recall #:withheld-topics #:encode-vector #:decode-vector
    #:sensitivities-for #:*embedder* #:embed

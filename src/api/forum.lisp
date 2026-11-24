@@ -291,11 +291,38 @@ fails is skipped for the rest of this round."
                (eq t (obj-get payload "on"))))
           (t nil))))
 
+;;; Appreciation from the forum (v3-1p5, option 2; Sam: no hard-coded
+;;; "thanks"). A crewmate's reply to one of my own posts, and the operator's
+;;; post in a thread I have written in, go to the same semantic appraisal
+;;; that judges the operator's turns; appreciation is relieved only when it
+;;; judges the message appreciative. No word list on this path.
+
+(defun %forum-appraise (kernel payload source)
+  (let* ((db (kernel-db kernel))
+         (me (sql-value db "SELECT value FROM relation_self WHERE k='fleet_id' LIMIT 1"))
+         (author (obj-get payload "author_id")) (text (obj-get payload "text"))
+         (reply-to (obj-get payload "reply_to")) (thread (obj-get payload "thread_id")))
+    (when (and (stringp me) (stringp author) (stringp text) (not (equal author me))
+               (not (eq t (obj-get payload "migrated"))))
+      (let ((audience
+              (cond ((equal author "operator")
+                     (and (stringp thread)
+                          (sql-value db "SELECT 1 FROM forum_messages WHERE thread_id=?1 AND author_id=?2 LIMIT 1" thread me)
+                          "operator"))
+                    ((and (stringp reply-to)
+                          (sql-value db "SELECT 1 FROM forum_messages WHERE msg_id=?1 AND author_id=?2 LIMIT 1" reply-to me))
+                     (format nil "peer:~a" author)))))
+        (when audience
+          (pai-v3.mind::request-affect-appraisal
+           kernel source
+           audience (obj-get payload "author_name" "") text (format nil "forum:~a" (obj-get payload "msg_id"))))))))
+
 (defun %forum-apply (kernel type payload)
   "Append the event here unless it is already applied. Returns T when appended."
   (bt:with-lock-held (*fleet-lock*)
     (unless (%forum-has-p kernel type payload)
-      (append! kernel type payload)
+      (let ((event (append! kernel type payload)))
+        (when (string= type "forum.posted") (ignore-errors (%forum-appraise kernel payload (event-id event)))))
       (when (and (string= type "forum.thread.set") (%given (obj-get payload "change_id")))
         (%journal kernel "forum-change" (obj-get payload "change_id") "self" (obj)))
       t)))

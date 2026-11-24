@@ -105,7 +105,7 @@
             (book (first (first (find-entities k "north wind")))))
         (is (equal book (tenth gamma)) "the character lives in the novel's world")
         (is (equal "real" (tenth (first (find-entities k "north wind")))) "the novel itself is real")
-        (is (= 2 (length (entity-facts k (first gamma)))) "her in-story fact and where she appears"))
+        (is (= 2 (length (entity-facts k (first gamma)))) "them in-story fact and where they appear"))
       (is (= 1 (sql-value (kernel-db k) "SELECT dropped FROM graph_formation_runs WHERE event_id>?1 LIMIT 1" 0))
           "an entity in an unknown world is dropped"))))
 

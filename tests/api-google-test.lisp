@@ -46,7 +46,7 @@
                                                                     "body" (obj "attachmentId" "A2" "size" 90000)))))
                                            ((string= id "html1")
                                             (obj "mimeType" "text/html" "headers" headers
-                                                 "body" (obj "data" (base64url-encode (babel:string-to-octets "<p>Hello <b>there</b></p>" :encoding :utf-8)))))
+                                                 "body" (obj "data" (base64url-encode (babel:string-to-octets "<p>Hello <b>there</b> <a href=\"https://sign.example/doc/abc?t=SECRET1\">Sign</a></p>" :encoding :utf-8)))))
                                            (t (obj "headers" headers))))))))))
 
 (defvar *calendar-cancelled* nil "When true, the fake calendar reports ev1 cancelled.")
@@ -54,7 +54,7 @@
 (hunchentoot:define-easy-handler (fake-calendar :uri (lambda (r) (uiop:string-prefix-p "/calendar/" (hunchentoot:script-name r)))) ()
   (push (list (hunchentoot:script-name*) (hunchentoot:query-string*)) *asked*)
   (setf (hunchentoot:content-type*) "application/json")
-  (json-encode (obj "items" (list (obj "id" "ev1" "summary" "Dentist" "updated" "2026-10-16T09:00:00Z"
+  (json-encode (obj "items" (list (obj "id" "ev1" "summary" "Dentist" "location" "https://zoom.example/j/123?pwd=SECRET2" "updated" "2026-10-16T09:00:00Z"
                                        "status" (if *calendar-cancelled* "cancelled" "confirmed")
                                        "start" (obj "dateTime" "2026-10-17T10:00:00Z") "end" (obj "dateTime" "2026-10-17T11:00:00Z"))))))
 
@@ -126,6 +126,9 @@
         (is (<= (abs (- (parse-iso8601 tmin) (get-universal-time))) 120) "the window starts now, not in the past")
         (is (<= (abs (- (parse-iso8601 tmax) (+ (get-universal-time) (* 48 3600)))) 120) "and ends at the horizon")))
     (is (= 0 (pai-v3.api::poll-calendar k "home")) "an unchanged event is not recorded again")
+    (let ((loc (sql-value (kernel-db k) "SELECT location FROM calendar_events WHERE account=?1 AND id=?2 LIMIT 1" "home" "ev1")))
+      (is (search "https://zoom.example/…#link-" loc) "a meeting link is kept to its host (operator, 2026-11-22)")
+      (is (not (search "SECRET2" loc)) "and its passcode never reaches a model"))
     (setf *calendar-cancelled* t)
     (unwind-protect
      (progn
@@ -251,6 +254,9 @@
         (is (search "[1] headshot.png (image/png, 70 bytes)" said) "the attachments are listed by number")
         (is (search "[2] cv.pdf (application/pdf, 88 KB)" said)))
       (is (search "Hello there" (funcall run (obj "action" "read" "id" "html1"))) "a message of only HTML reads as text")
+      (let ((html (funcall run (obj "action" "read" "id" "html1"))))
+        (is (search "Sign (https://sign.example/…#link-" html) "an HTML link survives, tokenized beyond the domain")
+        (is (not (search "SECRET1" html)) "and nothing beyond the host reaches the model"))
       (let ((said (funcall run (obj "action" "attachment" "id" "att1" "index" 1))))
         (is (search "Kept headshot.png as image" said))
         (let* ((start (+ 10 (search " as image " said)))
@@ -259,8 +265,79 @@
           (is (pai-v3.mind::image-row k image) "kept in the image store")
           (is (sql-value (kernel-db k) "SELECT 1 FROM seen_images WHERE image_id=?1 AND audience=?2 LIMIT 1" image "operator")
               "and among those seen, so look_at can show it")))
-      (is (search "pictures only" (funcall run (obj "action" "attachment" "id" "att1" "index" 2))) "a document is not opened")
+      (let ((r (funcall run (obj "action" "attachment" "id" "att1" "index" 2))))
+        (is (not (search "pictures only" r)) "a PDF is read, not refused as a document (v3-2nw)")
+        (is (or (search "The text of cv.pdf" r) (search "PDF" r) (search "Gmail sent no data" r))
+            (format nil "it goes the PDF way; got ~a" (subseq r 0 (min 160 (length r))))))
       (is (search "is not one of them" (funcall run (obj "action" "attachment" "id" "att1" "index" 9))))
       (is (search "no attachments" (funcall run (obj "action" "attachment" "id" "new1" "index" 1))) "a message with none"))))
+
+(deftest a-message-is-read-from-the-account-that-has-it
+  ;; Beta, 2026-11-21: a message found by search in their second account was read
+  ;; against the first, and Google answered 404.
+  (with-temp-kernel (k)
+    (let ((real (fdefinition 'pai-v3.api::%google-get)) (asked '()))
+      (unwind-protect
+           (progn
+             (setf (fdefinition 'pai-v3.api::%google-get)
+                   (lambda (kernel account url)
+                     (declare (ignore kernel url))
+                     (push account asked)
+                     (if (equal account "work") (obj "id" "m1") (error "Google answered 404"))))
+             (is (equal "work" (first (pai-v3.api::%message-in k '("home" "work") "m1" nil)))
+                 "an unnamed account is found by trying each")
+             (is (equal '("work" "home") asked) "the first account first, then the next")
+             (setf asked '())
+             (append! k "mail.seen" (obj "account" "work" "message_id" "m1" "from" "x" "subject" "s" "snippet" "" "date_ms" 1))
+             (pai-v3.api::%message-in k '("home" "work") "m1" nil)
+             (is (equal '("work") asked) "one I have seen goes straight to its account")
+             (is (search "404" (princ-to-string (nth-value 1 (ignore-errors (pai-v3.api::%message-in k '("home") "m1" "home")))))
+                 "a named account is used as named, and its refusal is reported"))
+        (setf (fdefinition 'pai-v3.api::%google-get) real)))))
+
+(deftest mail-search-flags-sent-and-app-sent-and-caveats-empty-operator-queries
+  ;; Bead v3-hhs: outbound visibility (SENT + Google app-sent) and explicit
+  ;; caveat on zero-result to:/from: queries so absence claims are not forged.
+  (with-temp-kernel (k)
+    (let ((real (fdefinition 'pai-v3.api::%google-get)) (seen-urls '()))
+      (unwind-protect
+           (progn
+             ;; 1. Zero-result to: query emits explicit caveat instead of bare "No message matches."
+             (setf (fdefinition 'pai-v3.api::%google-get)
+                   (lambda (kernel account url)
+                     (declare (ignore kernel account))
+                     (push url seen-urls)
+                     (obj "messages" '())))
+             (let ((res (pai-v3.api::%mail-search k '("work") "to:shara" 10)))
+               (is (search "Caveat: Gmail's to:/from: operators" res) "warns on zero-result to: query")
+               (is (search "calendar-notification@google.com" res) "mentions app-sent gap"))
+             ;; 2. Outbound search scopes to SENT + app-sent senders and flags both in hits & header.
+             (setf seen-urls '())
+             (setf (fdefinition 'pai-v3.api::%google-get)
+                   (lambda (kernel account url)
+                     (declare (ignore kernel account))
+                     (push url seen-urls)
+                     (cond ((search "/messages?q=" url)
+                            (obj "messages" (list (obj "id" "s1") (obj "id" "cal1"))))
+                           ((search "/messages/s1" url)
+                            (obj "id" "s1" "labelIds" (list "SENT") "snippet" "Quick check-in"
+                                 "payload" (obj "headers" (list (obj "name" "From" "value" "operator@example.com")
+                                                                (obj "name" "To" "value" "shara@example.com")
+                                                                (obj "name" "Subject" "value" "Discovery call")
+                                                                (obj "name" "Date" "value" "Mon, 16 Nov 2026")))))
+                           (t
+                            (obj "id" "cal1" "labelIds" (list "INBOX") "snippet" "Invitation: Discovery call"
+                                 "payload" (obj "headers" (list (obj "name" "From" "value" "operator <calendar-notification@google.com>")
+                                                                (obj "name" "To" "value" "shara@example.com")
+                                                                (obj "name" "Subject" "value" "Invitation: Discovery call")
+                                                                (obj "name" "Date" "value" "Mon, 16 Nov 2026"))))))))
+             (let ((res (pai-v3.api::%mail-search k '("work") "shara" 10 :outbound t)))
+               (is (some (lambda (u) (and (search "in%3Asent" u) (search "calendar-notification" u))) seen-urls)
+                   "outbound query includes SENT and calendar-notification@google.com")
+               (is (search "1 in SENT, 1 app-sent on operator's behalf" res) "states exact population counts")
+               (is (search "to shara@example.com" res) "surfaces To: header")
+               (is (search "[SENT]" res) "flags SENT hit")
+               (is (search "[app-sent on operator's behalf]" res) "flags app-sent hit")))
+        (setf (fdefinition 'pai-v3.api::%google-get) real)))))
 
 (run-suite "api-google")

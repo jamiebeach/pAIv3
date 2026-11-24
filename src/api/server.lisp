@@ -5,7 +5,15 @@
            #:define-plugin-route #:plugin-menu-entry #:plugin-reply #:plugin-static #:load-plugins #:plugins-directory #:*plugins*
            #:agent-kernel #:reply
            ;; the present (attention.lisp)
-           #:define-present-facet #:register-present-facet))
+           #:define-present-facet #:register-present-facet
+           ;; what a page offers to act on (browser-targets.lisp)
+           #:page-snapshot #:page-target #:target-handle #:render-page-targets #:target-selectors #:may-type-into
+           ;; the agent's browser (browser.lisp)
+           #:browser-available-p #:start-browser #:browser-alive-p #:cdp-call #:browser-navigate #:browser-snapshot #:close-browser #:sweep-browser #:browser-mark-activity #:browser-may-open #:run-browser-tool #:ensure-browser-gym #:browser-gym-results
+           ;; PDFs from mail (google.lisp)
+           #:pdf-type-p #:pdf-text #:pdf-report
+           ;; the restart receipt (continuity.lisp)
+           #:record-boot-receipt #:boot-fingerprint #:verify-ledger-tail #:receipt-line #:continuity-report))
 (in-package #:pai-v3.api)
 
 ;;; The client API (NFR EXT-1..5). One versioned HTTP API for every client;

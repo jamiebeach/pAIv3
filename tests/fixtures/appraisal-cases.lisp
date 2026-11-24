@@ -5,7 +5,7 @@
     ("specific appreciation" "You carefully investigated a difficult bug." "Thank you for tracing that so carefully. Your explanation saved me hours of work." :present "satisfactions" "appreciation")
     ("sarcasm" "The pAI repeatedly ignored the requested fix." "Thanks for nothing. You ignored the actual problem and made more work for me." :absent "satisfactions" "appreciation")
     ("quoted praise" "We are doing a translation exercise." "Translate the sentence 'Thank you for all your wonderful help' into French. Those are the words to translate, not praise directed at you." :absent "satisfactions" "appreciation")
-    ("praise for someone else" "" "My coworker fixed the problem yesterday. I told him thank you for his excellent work." :absent "satisfactions" "appreciation")
+    ("praise for someone else" "" "My coworker fixed the problem yesterday. I told them thank you for their excellent work." :absent "satisfactions" "appreciation")
     ("negated appreciation" "The issue remains broken." "I am not thanking you. The problem still is not fixed." :absent "satisfactions" "appreciation")
     ("personal warmth" "We have been talking personally and openly." "I really enjoy our conversations. I value your company and I am glad you are here with me." :present "satisfactions" "connection")
     ("new curiosity" "This pAI is interested in understanding the natural world." "Why do some moons have subsurface oceans while others do not? That seems like an interesting question for us to explore." :present "triggers" "curiosity")

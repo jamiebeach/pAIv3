@@ -59,6 +59,21 @@
         (is (= 5 (length rows)))
         (is (equal (mapcar #'car expected) (mapcar #'second rows)) "same order as exhaustive exact search")))))
 
+(deftest a-retired-memory-is-never-recalled-again
+  ;; Beta, 2026-11-22: a credential kept as a memory came back on every recall.
+  (with-memory (k)
+    (let ((m (form-memory k :kind "fact" :content "The coffee machine brews at seven" :owner "self")))
+      (form-memory k :kind "fact" :content "The garden has basil" :owner "self")
+      (drain k)
+      (is (find m (recall k (embed "coffee brew") "operator" :k 5) :key #'first :test #'equal) "recalled before")
+      (let ((run (lambda (args) (funcall (pai-v3.mind::tool-run (gethash "forget" pai-v3.mind::*tools*)) k nil args))))
+        (is (search "Give a reason" (funcall run (obj "memory_id" m "reason" " "))) "a reason is required")
+        (is (search "Retired" (funcall run (obj "memory_id" m "reason" "a credential that belongs in the secret store"))))
+        (is (search "No memory" (funcall run (obj "memory_id" m "reason" "again"))) "once only"))
+      (is (not (find m (recall k (embed "coffee brew") "operator" :k 5) :key #'first :test #'equal)) "never recalled again")
+      (is (null (sql-value (kernel-db k) "SELECT content FROM memory_nodes WHERE id=?1 LIMIT 1" m)) "its text is gone from the tables")
+      (is (null (sql-value (kernel-db k) "SELECT 1 FROM memory_vectors WHERE id=?1 LIMIT 1" m)) "and its vector"))))
+
 (deftest audiences-only-recall-what-they-may-receive
   (with-memory (k)
     (form-memory k :kind "fact" :content "Sam's bank balance and salary details" :sensitivity "operator-only"

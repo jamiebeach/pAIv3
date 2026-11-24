@@ -33,7 +33,7 @@
 (defun setting-change (kernel name)
   "Who last changed setting NAME, and when, as (who at): WHO is \"you\", \"the
 operator\", \"a coding agent\", \"another agent\" or \"the system\"; AT is
-ISO8601. NIL when it has never been changed (bead v3-baw.1.3; Aria and Angel,
+ISO8601. NIL when it has never been changed (bead v3-baw.1.3; Beta and Alpha,
 2026-11-15: a bare \"(changed)\" could not tell \"I chose\" from \"someone
 chose for me\"). Read from the change's own event, so it is the record's
 answer, not a guess."

@@ -59,7 +59,7 @@
         (admit-fact k :subject sam :predicate "lives_at" :object lisbon :text "Sam lives in Lisbon by the river."
                       :evidence (said "I live in Lisbon") :lineage (formed k))
         (admit-fact k :subject samuel :predicate "lives_at" :object lisbon :text "Samuel lives in Lisbon by the river."
-                      :evidence (said "he lives in Lisbon") :lineage (formed k))
+                      :evidence (said "they live in Lisbon") :lineage (formed k))
         (pai-v3.mind::request-missing-embeddings k :every 0)
         (loop repeat 200 until (eq :idle (run-scheduler-step k)))
         (is (equal peer (pai-v3.mind::near-duplicate-fact k "Lee is Sam's peer!" lee sam "assertion" "positive"))

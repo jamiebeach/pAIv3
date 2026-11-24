@@ -8,4 +8,7 @@
   (:export #:census #:census-markdown
            #:rebuild-projection #:verify-projection
            #:model-derived-rebuild-refused #:reform-collided-memories
+           #:stream-measure-rows #:stream-measure-report #:stream-measure-text
+           #:handoff-bench-rows #:handoff-bench-report #:handoff-bench-text #:handoff-contrast-variant
+           #:replay-bench #:bench-variant #:bench-case-p
            #:import-v2-agent #:archive-v2 #:import-conversation #:import-memories #:import-open-work))

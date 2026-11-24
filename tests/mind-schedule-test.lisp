@@ -192,7 +192,7 @@
     (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator"))
     (flet ((loc (text &optional ref) (pai-v3.mind::localize-utc-times k text ref)))
       (is (equal "messaged around 22:38–22:45 EST from bed" (loc "messaged around 03:38–03:45 web time from bed" "2026-11-07T04:00:00Z")))
-      (is (equal "on 2026-11-06 22:38 EST, he wrote" (loc "on 2026-11-07 03:38 UTC, he wrote")) "a date before it is moved too")
+      (is (equal "on 2026-11-06 22:38 EST, they wrote" (loc "on 2026-11-07 03:38 UTC, they wrote")) "a date before it is moved too")
       (is (equal "at 07:00 EDT" (loc "at 11:00 UTC" "2026-07-01T12:00:00Z")) "summer time from the reference date")
       (is (equal "a ratio of 10:30 apples, version 12:34" (loc "a ratio of 10:30 apples, version 12:34")) "a time not said to be UTC is left alone")
       (is (equal "at 11:00 UTCX" (loc "at 11:00 UTCX")) "nor a word that only starts with UTC"))))

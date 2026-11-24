@@ -281,7 +281,8 @@
         (is (= 1 (attend k)))
         (let ((reason (first (first (noticing-thoughts k)))))
           (is (search "agent framework tutorial" reason))
-          (is (search (format nil "carried [~a]" id) reason) "the reason names what it is close to")
+          (is (search (format nil "something I carry [~a]" id) reason) "the reason names what it is close to, by reference")
+          (is (not (search "Check on the certification" reason)) "never by its working text")
           (is (search "carry tool" reason) "and the thought is told it can carry or ask for a look"))))))
 
 (defun ny-time (hours-from-now)
@@ -346,5 +347,44 @@
                (is (= 3 (length (stream-for trial))) "turned off, nothing is left out"))))
       (pai-v3.trust:close-secrets)
       (db-close secrets))))
+
+;;; What an event means, as the operator said it (bead v3-kno): kept by title,
+;;; shown beside every event with that title, in the tool and the present.
+
+(deftest the-operators-meaning-of-an-event-is-shown-wherever-it-is-read
+  (with-watch (k)
+    (seen-event k "ev1" "Pick Jordan Up" 2)
+    (seen-event k "ev2" "Pick Jordan Up" 26)
+    (seen-event k "ev3" "Dentist" 3)
+    (let ((tool (pai-v3.mind::tool-run (gethash "calendar_meaning" pai-v3.mind::*tools*)))
+          (cal (pai-v3.mind::tool-run (gethash "calendar" pai-v3.mind::*tools*))))
+      (is (search "No event on the calendar is titled" (funcall tool k nil (obj "action" "set" "title" "Pickup" "meaning" "x")))
+          "only a title the calendar has")
+      (is (search "Kept." (funcall tool k nil (obj "action" "set" "title" "pick jordan up"
+                                                  "meaning" "they leave then to collect them; they are out at 2:30; not always them"))))
+      (let ((read (funcall cal k nil (obj))))
+        (is (= 2 (count-matches "as the operator said: they leave then" read)) "every event with that title carries it")
+        (is (search "Dentist" read))
+        (is (not (search "Dentist [" read)) "and no other event"))
+      (is (search "not always them" (format nil "~{~a~}" (mapcar #'first (pai-v3.api::upcoming-calendar k '("home") 5))))
+          "the day's present reads the same rows")
+      (is (search "pick jordan up: they leave" (funcall tool k nil (obj "action" "list"))))
+      (is (not (search "no event has this title" (funcall tool k nil (obj "action" "list")))) "a title still on the calendar is not orphaned")
+      (append! k "calendar.cancelled" (obj "account" "home" "event_id" "ev1"))
+      (append! k "calendar.cancelled" (obj "account" "home" "event_id" "ev2"))
+      (is (search "no event has this title any more" (funcall tool k nil (obj "action" "list"))) "an orphaned meaning is flagged")
+      (is (search "No longer" (funcall tool k nil (obj "action" "clear" "title" "Pick Jordan Up" "reason" "test"))))
+      (is (not (search "as the operator said" (funcall cal k nil (obj)))) "cleared, it is gone"))))
+
+(deftest a-concern-is-named-by-its-id-not-its-text
+  (with-watch (k)
+    (let* ((id (pai-v3.mind:raise-concern k "Is the backup drive failing quietly?"))
+           (entry (find-if (lambda (i) (search "Is the backup drive" (cdr i))) (pai-v3.api::attention-interests k))))
+      (is entry "the concern's text is still what is matched")
+      (is (equal (format nil "my concern ~a" id) (car entry)) "but the label written as the reason is its id")
+      (is (not (search "backup drive" (car entry)))))))
+
+(defun count-matches (needle hay)
+  (loop with start = 0 for at = (search needle hay :start2 start) while at count t do (setf start (1+ at))))
 
 (run-suite "api-attention")

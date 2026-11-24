@@ -110,6 +110,9 @@
 (defvar *received-turn-hook* nil
   "Registered post-recording seam for inbound message perception; never paid HTTP here.")
 
+(defvar *operator-turn-hooks* '()
+  "Functions of (kernel event), called for every turn the operator speaks.")
+
 (defun receive-turn (kernel &key channel audience speaker text origin images camera-images)
   "Record a verified inbound turn. ORIGIN is the attestation from the
 channel adapter; it is stored, never inferred from TEXT."
@@ -120,6 +123,8 @@ channel adapter; it is stored, never inferred from TEXT."
                               "origin" (or origin (obj)) "images" images "camera_images" camera-images
                               "semantic_affect" (and semantic t)))))
     (when (and semantic *received-turn-hook*) (funcall *received-turn-hook* kernel event))
+    (when (and (equal audience "operator") (equal "operator" (obj-get origin "principal_type")))
+      (dolist (hook *operator-turn-hooks*) (ignore-errors (funcall hook kernel event))))
     event))
 
 (defun deliver-reply (kernel &key channel audience text in-reply-to interrupted interim canned)
@@ -135,7 +140,30 @@ channel adapter; it is stored, never inferred from TEXT."
 
 ;;; Reading
 
-(defstruct dialogue-row event-id channel speaker text tokens)
+(defstruct dialogue-row event-id channel speaker kind text tokens)
+
+(defun dialogue-row-assistant-text (row)
+  "Their own words from a reply or notice row, without the synthetic
+'[time channel] Me: ' prefix, so an assistant message reads in their own voice
+and never teaches the model to echo timestamps."
+  (let* ((text (dialogue-row-text row))
+         (speaker (dialogue-row-speaker row))
+         (prefix (format nil "] ~a: " speaker))
+         (mark (search prefix text)))
+    (string-trim '(#\Space #\Newline #\Tab)
+                 (if mark (subseq text (+ mark (length prefix))) text))))
+
+(defun dialogue-turn-text (kernel event-id)
+  "Rendered text for turn EVENT-ID, localized and prefixed with its gap marker
+when silence since the previous turn crossed dialogue.gap_marker_hours."
+  (let ((row (sql-row (kernel-db kernel)
+                      "SELECT audience,speaker,rendered,kind,at FROM working_dialogue WHERE event_id=?1 LIMIT 1"
+                      event-id)))
+    (when row
+      (destructuring-bind (audience speaker rendered kind at) row
+        (let ((gap (and (equal kind "turn")
+                        (ignore-errors (%gap-marker kernel audience event-id speaker at)))))
+          (format nil "~@[~a~]~a" gap (localize-dialogue kernel rendered)))))))
 
 (define-setting "dialogue.gap_marker_hours"
   :type :number :min 1 :max 720 :default 6 :group "Context"
@@ -185,7 +213,7 @@ fitted to TOKEN-BUDGET. One indexed read of at most MAX-ROWS rows."
           until (and (not repeat) (> (+ used cost) token-budget))
           unless repeat
           do (incf used cost)
-             (push (make-dialogue-row :event-id id :channel channel :speaker speaker
+             (push (make-dialogue-row :event-id id :channel channel :speaker speaker :kind kind
                                       :text (format nil "~@[~a~]~a" gap (localize-dialogue kernel text)) :tokens cost)
                    kept))
     (values kept used)))

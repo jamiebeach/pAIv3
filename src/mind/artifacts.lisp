@@ -72,16 +72,24 @@
               layout (%artifact-escape title) (%artifact-escape subtitle))
       (dolist (section sections)
         (unless (hash-table-p section) (error "each section must be an object"))
-        (let ((heading (%artifact-text (obj-get section "heading" "") 240 "heading" t))
-              (text (%artifact-text (obj-get section "text" "") 12000 "section text" t))
-              (image (obj-get section "image_id"))
-              (caption (%artifact-text (obj-get section "caption" "") 500 "caption" t)))
+        (let* ((heading (%artifact-text (obj-get section "heading" "") 240 "heading" t))
+               (text (%artifact-text (obj-get section "text" "") 12000 "section text" t))
+               (raw-image (obj-get section "image_id"))
+               ;; Empty/blank image_id means "no image" on this section (Alpha, v3-3qv:
+               ;; passing image_id="" on text-only sections threw "no stored image ",
+               ;; causing the brief to drop its stored images and claim they failed to store).
+               (image (cond ((or (null raw-image) (eq raw-image :null)) nil)
+                            ((stringp raw-image)
+                             (let ((trimmed (string-trim '(#\Space #\Tab #\Newline #\Return) raw-image)))
+                               (and (plusp (length trimmed)) trimmed)))
+                            (t (error "image_id must be a string (in section ~s)" heading))))
+               (caption (%artifact-text (obj-get section "caption" "") 500 "caption" t)))
           (format out "<section>~@[<h2>~a</h2>~]<p>~a</p>"
                   (and (plusp (length heading)) (%artifact-escape heading)) (%artifact-escape text))
           (when image
             (when (> (incf images) 4) (error "a document may include at most 4 images"))
             (let ((url (image-data-url kernel image)))
-              (unless url (error "no stored image ~a" image))
+              (unless url (error "no stored image ~s (in section ~s)" image heading))
               (format out "<figure><img src=~s alt=~s><figcaption>~a</figcaption></figure>"
                       url (%artifact-escape caption) (%artifact-escape caption))))
           (write-string "</section>" out)))
@@ -157,11 +165,21 @@
                             (obj "artifact_id" id "revision" revision "state" state "note" note)))))
       (artifact-json (artifact-row kernel id revision)))))
 
+;; Once per document, not per thought (Alpha: a second document in the same
+;; thought went out unread). Known by its title: delivering the document itself
+;; again saves a new artifact, and keyed on that, a retry would be asked again.
+(defun %absence-asked-p (kernel thought-id artifact-id)
+  (and thought-id (sql-value (kernel-db kernel) "SELECT 1 FROM thought_steps WHERE thought_id=?1 AND kind='check' AND tool='absence-check' AND text=?2 LIMIT 1" thought-id (princ-to-string artifact-id))))
+
+(defun %record-absence-asked (kernel thought-id artifact-id)
+  (when thought-id
+    (%record-text kernel thought-id "check" (princ-to-string artifact-id) "tool" "absence-check")))
+
 (define-tool "document"
   :core '("docket")
   :available :operator-trust
   :summary "Create, revise, read and deliver a polished illustrated document or card."
-  :description "Make useful deliverables, not only a description of work. save creates a private draft or new immutable revision of artifact_id. document has title, subtitle, layout (report/card), theme (paper/night/rose/forest), and 1-24 sections with heading, text, optional image_id and caption. Text is plain, not HTML/Markdown. Up to 4 existing stored images are embedded. list finds recent revisions (optionally work_id); read retrieves document source so work can resume. keep retains privately; deliver requires an introduction in note and sends an operator notice linking the exact revision; abandon sets it aside. Never claim delivery until deliver succeeds. PDF export is not available. Docket runs automatically link saved documents to their work item."
+  :description "Make useful deliverables, not only a description of work. save creates a private draft or new immutable revision of artifact_id. document has title, subtitle, layout (report/card), theme (paper/night/rose/forest), and 1-24 sections with heading, text, optional image_id and caption. Text is plain, not HTML/Markdown. Up to 4 existing stored images are embedded. list finds recent revisions (optionally work_id); read retrieves document source so work can resume. keep retains privately; deliver requires an introduction in note and sends an operator notice linking the exact revision (give artifact_id and revision from a save, or the document itself to save and deliver in one call); abandon sets it aside. Never claim delivery until deliver succeeds. PDF export is not available. Docket runs automatically link saved documents to their work item."
   :parameters (obj "type" "object" "properties"
     (obj "action" (obj "type" "string" "enum" '("save" "list" "read" "keep" "deliver" "abandon"))
          "artifact_id" (obj "type" "string") "revision" (obj "type" "integer")
@@ -185,11 +203,41 @@
                     (let ((row (artifact-row kernel id revision)))
                       (unless row (error "no such artifact"))
                       (obj "artifact" (artifact-json row) "document" (json-parse (first (artifact-content kernel row))))))
-                   (t (unless revision (error "give the exact revision"))
-                      (set-artifact-state kernel thought-id id revision
-                        (cond ((equal action "keep") "kept") ((equal action "deliver") "delivered")
-                              ((equal action "abandon") "abandoned") (t (error "unknown action")))
-                        (obj-get args "note" ""))))))))
+                   ;; keep or deliver with the document itself and no revision saves it
+                   ;; first and acts on that revision, in one call (Alpha, v3-v86: the
+                   ;; morning brief called deliver with the whole document, got "give
+                   ;; the exact revision", and ended thinking it had delivered).
+                   (t (let* ((doc (obj-get args "document"))
+                             (saved (and (null revision) (hash-table-p doc)
+                                         (member action '("keep" "deliver") :test #'equal)
+                                         (save-document kernel thought-id doc id)))
+                             (id (if saved (obj-get saved "artifact_id") id))
+                             (revision (if saved (obj-get saved "revision") revision)))
+                        (unless revision
+                          (error "~a needs the revision a save returned (artifact_id and revision), or the document itself to save and ~a in one call" action action))
+                        ;; A document going out is checked once for an invented
+                        ;; absence (Alpha, Beta, v3-km3: the brief said the
+                        ;; workspace was unreachable when one tool was refused a
+                        ;; different folder, and went out with stale numbers).
+                        (let* ((row (and (member action '("keep" "deliver") :test #'equal) (artifact-row kernel id revision)))
+                               (content (and row (first (artifact-content kernel row))))
+                               (note (let ((n (obj-get args "note" ""))) (if (stringp n) n "")))
+                               ;; Check the delivery note alongside the document body (Alpha, v3-3qv:
+                               ;; a false claim that stored images failed lived in the note, not the body).
+                               (checked (and content
+                                             (if (plusp (length (string-trim '(#\Space #\Tab #\Newline #\Return) note)))
+                                                 (format nil "Delivery note: ~a~%~%Document: ~a" note content)
+                                                 content)))
+                               (title (and content (or (ignore-errors (obj-get (json-parse content) "title")) id))))
+                        (when (and row (not (%absence-asked-p kernel thought-id title))
+                                   (absence-unsupported-p kernel thought-id checked))
+                          (%record-absence-asked kernel thought-id title)
+                          (error "Not ~a yet: the document or its delivery note says something could not be reached, found, stored or read, or is not there, but this thought's own calls do not show that very thing being tried and failing; a different route or thing failing is not evidence about it. Try it now by a route that reaches it, or say plainly what actually failed and that you did not check otherwise; then ~a again (this check is asked once)."
+                                 (if (equal action "keep") "kept" "delivered") action)))
+                        (set-artifact-state kernel thought-id id revision
+                          (cond ((equal action "keep") "kept") ((equal action "deliver") "delivered")
+                                ((equal action "abandon") "abandoned") (t (error "unknown action")))
+                          (obj-get args "note" "")))))))))
 
 ;;; A draft left behind (bead v3-3td). A thought that spends its allowance
 ;;; ends on one last call without tools, so a document it saved cannot be

@@ -339,4 +339,34 @@
   (dolist (id (mapcar #'first (sql-rows (kernel-db k) "SELECT id FROM thoughts WHERE status IN (?1,?2) LIMIT 50" "queued" "running")))
     (append! k "thought.ended" (obj "thought_id" id "outcome" "done" "summary" ""))))
 
+(deftest aged-review-shows-conclusions-and-skips-mechanical-thoughts
+  ;; Bead v3-j2u.9: aged review previously read thoughts.outcome ('concluded')
+  ;; instead of self_activity.conclusion and recycled its own prior review prompts.
+  (with-quiet (k)
+    (dotimes (i 12) (past-thought k (format nil "seed ~d" i) (- 100 i)))
+    (quiet-tick k) ; initialize aged mark
+    (end-running k)
+    (dotimes (i 5)
+      (let ((*clock* (lambda () (- *t* (round (* 3600 (- 10 i)))))))
+        (let ((id (request-thought k "introspection" (format nil "Free time ~d" i) :audience "operator")))
+          (append! k "thought.ended"
+                   (obj "thought_id" id "outcome" "concluded"
+                        "summary" (format nil "Settled finding ~d on the reading." i))))))
+    ;; Add mechanical thoughts that should be skipped from aged review
+    (let ((*clock* (lambda () (- *t* (round (* 3600 4))))))
+      (let ((rev (request-thought k "work" "Check ONE proposed post for the crew forum." :audience "operator"))
+            (prev (request-thought k "introspection" "Quiet time: these thoughts have just left 'What I have been doing'" :audience "operator")))
+        (append! k "thought.ended" (obj "thought_id" rev "outcome" "concluded" "summary" "{\"decision\":\"send\"}"))
+        (append! k "thought.ended" (obj "thought_id" prev "outcome" "concluded" "summary" "Nothing kept."))))
+    (advance 90000)
+    (dotimes (i 11) (past-thought k (format nil "fresh ~d" i) 0))
+    (advance 60)
+    (end-running k)
+    (let ((id (quiet-tick k)))
+      (is id "aged review fired")
+      (let ((reason (getf (thought-row k id) :reason)))
+        (is (search "Settled finding 0 on the reading." reason) "real summary shown instead of bare concluded")
+        (is (not (search "Reviewed a draft before it was sent" reason)) "draft-review skipped")
+        (is (not (search "Nothing kept." reason)) "prior aged-review skipped")))))
+
 (run-suite "mind-concerns")

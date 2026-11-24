@@ -11,7 +11,7 @@
 
 (define-setting "net.egress_proxy"
   :type :string :default "" :group "Web"
-  :description "The egress proxy every public request and shell command leaves through, such as http://specter@host.docker.internal:3128 (the name before @ says who is asking). Empty: direct.")
+  :description "The egress proxy every public request and shell command leaves through, such as http://agent@host.docker.internal:3128 (the name before @ says who is asking). Empty: direct.")
 
 (defvar *http-get*
   (lambda (url headers)
@@ -215,7 +215,7 @@ host's limits first and recorded after."
   :parameters (obj "type" "object"
                    "properties" (obj "url" (obj "type" "string"))
                    "required" (list "url"))
-  :run (lambda (kernel id args) (web-fetch (obj-get args "url" "") kernel id)))
+  :run (lambda (kernel id args) (web-fetch (resolve-link kernel (obj-get args "url" "")) kernel id)))
 
 ;;; Brave search
 

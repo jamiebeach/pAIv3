@@ -129,6 +129,30 @@
         ;; Bead v3-z1m: re-recognised a letter apart, a second later.
         (is (pai-v3.api::voice-turns-alike-p "Yup" "Yep" 1) "a short turn a letter apart is the same turn")
         (is (not (pai-v3.api::voice-turns-alike-p "Yes" "No" 1)) "different short answers are not")
+        ;; 2026-11-18 rehearsal: a page's company note after each turn made
+        ;; different questions read as the same turn.
+        (let ((note (format nil "~%~%[Note from the avatar page, set by the operator for this session, not for reading out: other people can hear your answer, a room of strangers. Say nothing about family, work, home or anyone by name, and use no terms of affection. Hold anything that acts or sends for the operator until they say so.]")))
+          (is (not (pai-v3.api::voice-turns-alike-p (concatenate 'string "what's one thing you spend time thinking about" note)
+                                                    (concatenate 'string "did you get that" note) 10))
+              "two different questions with the same page note are two turns")
+          (is (pai-v3.api::voice-turns-alike-p (concatenate 'string "what else are you thinking about these days" note)
+                                               (concatenate 'string "what else are you thinking about these days" note) 2)
+              "the same question twice is still one turn, note or not"))
+        ;; Bead v3-617: how a spoken turn was heard is kept, cut down to known fields.
+        (let ((h (pai-v3.api::%hearing (obj "source" "asr" "confidence" 0.62 "alternative" "crepes went well"
+                                            "final" t "segments" 2 "ms_since_last_turn" 1800
+                                            "listen" (obj "echoes" 3 "stops" "lots") "evil" "x"))))
+          (is (equal "asr" (obj-get h "source")))
+          (is (= 0.62 (obj-get h "confidence")))
+          (is (equal "crepes went well" (obj-get h "alternative")))
+          (is (= 3 (obj-get (obj-get h "listen") "echoes")) "a counter is kept")
+          (is (null (obj-get (obj-get h "listen") "stops")) "a counter that is not a number is not")
+          (is (null (obj-get h "evil")) "an unknown field is not kept"))
+        (is (null (pai-v3.api::%hearing (obj "confidence" 7))) "out of range, nothing is kept")
+        (is (null (pai-v3.api::%hearing "nonsense")))
+        (is (= 200 (pwa-post "/api/v2/send" (obj "message" "SYNTHETIC heard turn" "mode" "voice"
+                                                 "hearing" (obj "source" "asr" "confidence" 0.5))
+                             :token token)))
         (is (not (pai-v3.api::voice-turns-alike-p "Yup" "Yep" 30)) "nor a letter apart said again later")
         (is (not (pai-v3.api::voice-turns-alike-p "Pick up the wood after school today"
                                                   "Then we start the sauna roof tomorrow" 5))
@@ -225,6 +249,35 @@
           (is (seen "inspect completed · ") "and their result size")
           (is (seen "final reply ready"))
           (is (seen "\"type\":\"final\"") (format nil "the reply lands; got ~s" (reverse lines))))))))
+
+(deftest a-client-that-asks-for-deltas-hears-when-the-turn-is-done
+  ;; the avatar plugin, v3-51t: the page holds working words until the turn ends, so it
+  ;; must be told when it has; an older client is never sent a type it does not know.
+  (setf *budget* (list :daily-microusd 100000000 :operator-reserve 0.2)
+        *thought-provider*
+        (scripted-stream
+         (list (list (delta "content" "Noon.")
+                     (obj "choices" (list (obj "delta" (obj) "finish_reason" "stop"))
+                          "usage" (obj "prompt_tokens" 10 "completion_tokens" 2))))))
+  (with-pwa (k agent)
+    (let ((a (make-software-authenticator)) (with '()) (without '()))
+      (pwa-register a)
+      (let* ((token (pwa-login a))
+             (open (lambda (path)
+                     (uiop:launch-program (list "curl" "-sN" "--max-time" "15"
+                                                "-H" (format nil "Authorization: Bearer ~a" token) (url path))
+                                          :output :stream)))
+             (c1 (funcall open "/api/v2/stream?since=0&deltas=1"))
+             (c2 (funcall open "/api/v2/stream?since=0")))
+        (bt:make-thread (lambda () (loop for line = (read-line (uiop:process-info-output c1) nil) while line do (push line with))))
+        (bt:make-thread (lambda () (loop for line = (read-line (uiop:process-info-output c2) nil) while line do (push line without))))
+        (sleep 1)
+        (pwa-post "/api/v2/send" (obj "message" "What time is it?") :token token)
+        (is (wait-for-line (lambda () (some (lambda (l) (search "\"type\":\"turn-done\"" l)) with)) 12)
+            (format nil "the page that asked hears the turn end; got ~s" (reverse with)))
+        (is (some (lambda (l) (search "\"status\":\"ended\"" l)) with) "with how it ended")
+        (sleep 1)
+        (is (notany (lambda (l) (search "turn-done" l)) without) "a client that did not ask is not sent it")))))
 
 (deftest live-reload-is-off-unless-set
   (with-pwa (k agent)
@@ -720,5 +773,24 @@
                               (latest-event-ids k "voice.heard.judged" 10))))
         (is (= 5 (length outcomes)) "each judgment is recorded")
         (is (= 2 (count "left out, no judgment, short" outcomes :test #'equal)))))))
+
+(deftest a-dropped-connection-reads-plainly
+  ;; operator, 2026-11-22: "A failure in the SSL library occurred on handle ..." as a live line.
+  (is (search "connection to the model dropped" (pai-v3.api::activity-text "model-failed" (obj "reason" "transport: A failure in the SSL library occurred on handle #.(SB-SYS:INT-SAP #X7505) (SSL_get_error: 1)"))))
+  (is (search "model boundary failed · out of room" (pai-v3.api::activity-text "model-failed" (obj "reason" "out of room")))
+      "other failures keep their reason"))
+
+(deftest a-spoken-sentence-split-at-a-pause-is-answered-once
+  ;; v3-km3 (operator, Alpha): two halves of one sentence, 2 s apart, each answered in full.
+  (with-temp-kernel (k)
+    (let ((agent :test-agent)
+          (first-thought (request-thought k "responding" "The operator spoke." :channel "web")))
+      (pai-v3.api::%note-voice-send agent "Hey I was talking to Delta" (obj "turn_id" 1 "thought_id" first-thought))
+      (is (eql first-thought (pai-v3.api::%continue-voice-turn agent k)) "the unfinished reply to the first half is interrupted")
+      (is (pai-v3.mind::%interrupted-p first-thought))
+      (sql-exec (kernel-db k) "UPDATE thoughts SET status='ended' WHERE id=?1" first-thought)
+      (pai-v3.api::%note-voice-send agent "Hey I was talking to Delta" (obj "turn_id" 1 "thought_id" first-thought))
+      (is (null (pai-v3.api::%continue-voice-turn agent k)) "a turn after a finished reply is a follow-up, left alone")
+      (bt:with-lock-held (pai-v3.api::*voice-sends-lock*) (remhash agent pai-v3.api::*last-voice-sends*)))))
 
 (run-suite "api-pwa")

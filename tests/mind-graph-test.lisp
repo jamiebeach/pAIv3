@@ -217,10 +217,10 @@ operator's knowledge, so nothing for another audience."
           "a fact inside the story")
       (signals graph-refused (admit-fact k :subject sam :predicate "related_to" :object mira :text "Sam loves Mira."
                                            :evidence (quote-of "x") :lineage (own k))
-               "a real fact cannot use a character as if she were real")
+               "a real fact cannot use a character as if they were real")
       (is (admit-fact k :subject mira :predicate "appears_in" :object book :evidence (quote-of "Mira, in my book")
                         :lineage (own k))
-          "but it can say which work she is in")
+          "but it can say which work they are in")
       (let ((plain (knowledge-slot k "operator" "How is Sam doing?")))
         (is (search "Sam (person)" (first plain)))
         (is (not (search "Ilsa" (format nil "~{~a~}" plain))) "the story stays shut when nobody names it"))

@@ -23,6 +23,15 @@
 (define-event-type "memory.recalled"
   :schema (("memory_ids" :array) ("thought_id" :integer :optional)))
 
+;;; Un-keeping (Beta, 2026-11-22: a credential once kept as a memory came back
+;;; on every recall, and nothing could remove it). A retired memory leaves the
+;;; memory tables, its text and its vector, so no recall can bring it to mind
+;;; again, and a rebuild replays the retirement. The ledger still records that
+;;; it was formed and retired, as it records everything; only a privileged
+;;; operator tool could rewrite that, and none does.
+(define-event-type "memory.retired"
+  :schema (("memory_id" :string) ("reason" :string)))
+
 (defun %reduce-memory (db e)
   (let ((p (event-payload e)))
     (flet ((f (k) (obj-get p k)))
@@ -40,6 +49,9 @@
                        (f "memory_id") vector (f "model"))
              (sql-exec db "INSERT INTO memory_vectors(id,sensitivity,vec) SELECT id,sensitivity,?2 FROM memory_nodes WHERE id=?1 ON CONFLICT(id) DO UPDATE SET vec=excluded.vec"
                        (f "memory_id") (unit-vector-octets (decode-vector vector)))))
+          ((string= type "memory.retired")
+           (sql-exec db "DELETE FROM memory_vectors WHERE id=?1" (f "memory_id"))
+           (sql-exec db "DELETE FROM memory_nodes WHERE id=?1" (f "memory_id")))
           ((string= type "memory.recalled")
            ;; Revisiting a memory strengthens it a little (§16.7).
            (dolist (id (f "memory_ids"))
@@ -47,7 +59,7 @@
 
 (define-projection "memory"
   :kind :inline
-  :consumes ("memory.formed" "memory.embedded" "memory.recalled")
+  :consumes ("memory.formed" "memory.embedded" "memory.recalled" "memory.retired")
   :tables ("CREATE TABLE IF NOT EXISTS memory_nodes (id TEXT PRIMARY KEY, kind TEXT NOT NULL, content TEXT NOT NULL, sensitivity TEXT NOT NULL, owner TEXT NOT NULL, topic TEXT, strength REAL NOT NULL, recalled INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL, source_event_id INTEGER, retrieval_embedding BLOB, embedding_model TEXT)"
            "CREATE INDEX IF NOT EXISTS memory_nodes_sensitivity_idx ON memory_nodes(sensitivity,created_at)"
            ;; Memories not yet embedded, found cheaply by the backfill.

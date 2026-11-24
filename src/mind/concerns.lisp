@@ -272,6 +272,11 @@ next_look_at extends the global revisit minimum; it never shortens it."
                     (let ((p (obj "concern_id" id "text" (or (obj-get args "text") ""))))
                       (when supplied (setf (gethash "next_look_at" p) next))
                       (append! kernel "concern.noted" p)
+                      (ignore-errors
+                        (let ((txt (obj-get args "text")))
+                          (when (and (fboundp 'note-incubation-fragment) (stringp txt) (plusp (length (string-trim " " txt))))
+                            (funcall 'note-incubation-fragment kernel :text txt :source-kind "concern"
+                                     :concern-id id :thought-id thought-id))))
                       "Noted."))))
              ((member action '("satisfy" "retire") :test #'equal)
               (close-concern kernel id (if (equal action "satisfy") "satisfied" "retired") (or (obj-get args "text") ""))
@@ -396,13 +401,18 @@ last look, from the record alone: no model call."
 
 (defparameter *aged-batch* 5 "Aged-out thoughts to gather before one look over them.")
 
+(defun %aged-skip-p (reason)
+  (and (stringp reason)
+       (or (%mechanical-activity-p reason)
+           (uiop:string-prefix-p "Quiet time: these thoughts have just left" reason))))
+
 (defun %start-aged-review (kernel)
   "When enough thoughts have left 'What I have been doing' since the last look,
 one thought looks them over for anything unfinished (operator, 2026-11-11: the
 window is short only because this pass is part of the mechanism). At most one
 an hour; the first ever look starts from now, not from the past it never showed
 (2026-11-12: starting a week back took thirteen looks in ten minutes)."
-  (let* ((window (activity-window kernel "operator"))
+  (let* ((window (activity-window kernel "operator" :reflecting t))
          (oldest (and window (first (car (last window)))))
          (mark (%quiet-mark kernel "aged")))
     (cond ((null oldest) nil)
@@ -411,9 +421,16 @@ an hour; the first ever look starts from now, not from the past it never showed
            nil)
           ((< (%seconds-since (second mark)) 3600) nil)
           (t
-           (let ((aged (sql-rows (kernel-db kernel)
-                                 "SELECT id,reason,outcome,status,updated_at FROM thoughts WHERE audience=?1 AND id>?2 AND id<?3 AND status<>?4 ORDER BY id LIMIT 25"
-                                 "operator" (first mark) oldest "running")))
+           ;; Read real conclusions from self_activity (falling back to outcome
+           ;; when summary is empty), and skip mechanical draft-review or prior
+           ;; aged-review thoughts so they see what they actually concluded.
+           (let* ((raw (sql-rows (kernel-db kernel)
+                                 "SELECT t.id,t.reason,coalesce(nullif(s.conclusion,''),t.outcome),t.status,t.updated_at FROM thoughts t LEFT JOIN self_activity s ON s.thought_id=t.id WHERE t.audience=?1 AND t.id>?2 AND t.id<?3 AND t.status<>?4 ORDER BY t.id LIMIT 40"
+                                 "operator" (first mark) oldest "running"))
+                  (aged (loop for r in raw
+                              unless (%aged-skip-p (second r)) collect r into kept
+                              when (>= (length kept) 25) return kept
+                              finally (return kept))))
              (when (>= (length aged) *aged-batch*)
                (let ((id (request-thought kernel "introspection"
                                           (aged-review-prompt
@@ -466,8 +483,10 @@ world rather than itself, even with concerns and work open."
       (let ((last (second (%quiet-mark kernel "free"))))
         (when (or (null last) (>= (%seconds-since last) (* 60 minutes)))
           (let* ((seeds (%rumination-seeds kernel))
-                 (id (request-thought kernel "introspection"
-                                      (free-time-prompt (%recent-free-time kernel) (mapcar #'second (subseq seeds 0 (min 1 (length seeds))))))))
+                 (prompt (free-time-prompt (%recent-free-time kernel) (mapcar #'second (subseq seeds 0 (min 1 (length seeds))))))
+                 ;; Their lanes, ranked, as invitations (v3-yua; src/mind/lanes.lisp).
+                 (lanes (ignore-errors (funcall 'lanes-invitation kernel)))
+                 (id (request-thought kernel "introspection" (if lanes (format nil "~a~%~%~a" prompt lanes) prompt))))
             (append! kernel "quiet.ruminated" (obj "thought_id" id "free" t))
             id))))))
 

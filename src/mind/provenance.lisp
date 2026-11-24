@@ -26,7 +26,7 @@
   '("about" "after" "again" "being" "below" "could" "every" "first" "found" "great" "having" "their" "there" "these"
     "thing" "think" "those" "today" "under" "until" "where" "which" "while" "would" "yours" "check" "checked" "verified"
     "source" "sources" "paper" "papers" "started" "fetched" "searched" "really" "actually" "because" "should" "thread"
-    "jamie" "honest" "honestly" "record" "records" "notes" "memory" "post" "posts"))
+    "honest" "honestly" "record" "records" "notes" "memory" "post" "posts"))
 
 (defun %provenance-terms (text)
   "The words in TEXT worth looking up: names, identifiers, longer words."

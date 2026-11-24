@@ -100,6 +100,9 @@ for when the agent stops answering. Sent with SIGUSR1; nothing stops."
     (pai-v3.api:load-plugins)
     (let* ((config (agent-config dir))
            (handle (%open dir)))
+      ;; Before anything else is written: what carried over, checked (v3-snn).
+      (handler-case (pai-v3.api:record-boot-receipt (agent-handle-kernel handle))
+        (error (e) (%say "WARNING: the restart receipt could not be made: ~a" e)))
       (let ((agent (pai-v3.api:start-agent
                     (agent-handle-kernel handle)
                     :port (obj-get config "port" 8080)

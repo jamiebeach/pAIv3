@@ -25,6 +25,22 @@
       (is (= 200 (sql-value (kernel-db k) "SELECT tokens FROM provider_calibration WHERE model=?1 LIMIT 1" "typesafe/jev-1.13")))
       (is (equal raw (pai-v3.mind::decision-receipt k "synthetic:key"))))))
 
+(deftest a-decision-call-records-who-served-it
+  ;; Alpha, v3-ko0: their JEV calls were the ones left unnamed.
+  (with-temp-kernel (k)
+    (let* ((raw (let ((r (json-parse (decision-response :cost 0.0001))))
+                  (setf (gethash "provider" r) "TypeSafe" (gethash "id" r) "gen-dec-1-test")
+                  (json-encode r)))
+           (profile (make-provider-profile :name "typed" :model "typesafe/jev-1.13"
+                       :base-url "https://openrouter.ai/api/v1" :secret "openrouter"
+                       :transport (lambda (url headers body &key timeout)
+                                    (declare (ignore url headers body timeout)) (values 200 nil raw)))))
+      (pai-v3.mind::decide k profile "served:key" (obj "message" "x")
+                           (obj "test" (obj "type" "score" "instructions" "Assess" "criteria" '("absent" "present"))))
+      (let ((p (event-payload (event-by-id k (first (latest-event-ids k "provider.call.completed" 1))))))
+        (is (equal "TypeSafe" (obj-get p "provider")))
+        (is (equal "gen-dec-1-test" (obj-get p "generation_id")))))))
+
 (deftest raw-paid-response-is-durable-even-when-semantic-validation-fails
   (with-temp-kernel (k)
     (let* ((raw (decision-response :cost 0.000123))
