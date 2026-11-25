@@ -97,3 +97,13 @@ work, so every voice on the forum and in beads must be its own:
 - After a gap (a restart, or running out of tokens), read the latest
   commits and the threads before acting, and do not assume your earlier
   plan still stands: the operator or another agent may have moved on.
+
+## Two coding agents (operator, 2026-11-25)
+
+Claude Code ("Dagney") and Gemini (Antigravity) both work here. Before you
+start, read `private/handoff.md`; before you stop, update it. Ownership is on
+beads as `owner:gemini` (avatar and 3D), `owner:joint` (self-experience and
+continuity, and the show) and `owner:dagney` (the rest). On the other's bead,
+comment or hand off instead of building. On joint work, agree the plan in the
+forum thread "Gemini and Claude - Coding Agents Unite" before either of you
+builds a stage.
