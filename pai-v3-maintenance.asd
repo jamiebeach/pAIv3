@@ -14,4 +14,5 @@ Never loaded by the runtime image (engineering spec §4.1)."
                  (:file "import-v2")
                  (:file "stream-measure")
                  (:file "replay-bench")
-                 (:file "handoff-bench")))))
+                 (:file "handoff-bench")
+                 (:file "bleed-probe")))))

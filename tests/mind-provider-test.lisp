@@ -256,4 +256,22 @@
     (is (equal "already — right" (pai-v3.mind::%utf-8-line "already — right")) "a correctly read line is left alone")
     (is (equal "café" (pai-v3.mind::%utf-8-line "café")) "Latin-1 text that is not UTF-8 is left alone")))
 
+(deftest streamed-calls-record-ttft-first-content-and-cached-prompt-tokens
+  ;; Rev 3 Instrumentation Gate: provider.call.completed captures ttft_ms,
+  ;; first_content_ms, and cached_prompt_tokens without breaking old events.
+  (with-temp-kernel (k)
+    (let* ((chunks (list (json-encode (obj "choices" (list (obj "delta" (obj "reasoning" "hmm")))))
+                         (json-encode (obj "choices" (list (obj "delta" (obj "content" "hello")))))
+                         (json-encode (obj "choices" (list (obj "delta" (obj) "finish_reason" "stop"))
+                                           "usage" (obj "prompt_tokens" 500 "completion_tokens" 20
+                                                        "prompt_tokens_details" (obj "cached_tokens" 400)))))))
+      (complete k (profile (fake 200 nil :chunks chunks)) (user "hi")
+                :on-delta (lambda (d) (declare (ignore d))))
+      (let* ((id (first (latest-event-ids k "provider.call.completed" 1)))
+             (p (event-payload (event-by-id k id))))
+        (is (= 400 (obj-get p "cached_prompt_tokens")) "extracts prompt_tokens_details.cached_tokens")
+        (is (and (integerp (obj-get p "ttft_ms")) (>= (obj-get p "ttft_ms") 0)) "records ttft_ms")
+        (is (and (integerp (obj-get p "first_content_ms")) (>= (obj-get p "first_content_ms") (obj-get p "ttft_ms")))
+            "first_content_ms is >= ttft_ms")))))
+
 (run-suite "mind-provider")

@@ -286,7 +286,20 @@ affect_now drive targets showing both live decayed and stored values."
                          (and (hash-table-p p) (equal "applied" (obj-get p "status")))))
                      (%events-since db me "affect.appraisal.finished" since :most 500)))
          (feel-moves (length (%events-since db me "affect.moved" since :most 500)))
-         (admitted (length (%events-since db me "affect.residue.noted" since :most 500))))
+         (residue-events (%events-since db me "affect.residue.noted" since :most 500))
+         (admitted (length residue-events))
+         (admitted-appraisal
+           (count-if (lambda (r)
+                       (let* ((e (ignore-errors (json-parse (first r))))
+                              (p (and (hash-table-p e) (obj-get e "payload"))))
+                         (and (hash-table-p p) (equal "substrate-appraisal" (obj-get p "origin_kind")))))
+                     residue-events))
+         (admitted-feel
+           (count-if (lambda (r)
+                       (let* ((e (ignore-errors (json-parse (first r))))
+                              (p (and (hash-table-p e) (obj-get e "payload"))))
+                         (and (hash-table-p p) (equal "agent-feel" (obj-get p "origin_kind")))))
+                     residue-events)))
     (with-output-to-string (out)
       (format out "Affect residue for ~a (~d active row~:p):~%" aud (length items))
       (if (null items)
@@ -296,15 +309,66 @@ affect_now drive targets showing both live decayed and stored values."
                     (getf it :event-id) (or (getf it :source-event-id) "none")
                     (getf it :origin-kind) (getf it :at) (getf it :intensity)
                     (getf it :direction) (getf it :cause))))
-      (format out "Last 24h evaluation tally (since ~a): ~d applied appraisal~:p, ~d feel move~:p, ~d admitted to affect_residue.~%"
-              since applied-appraisals feel-moves admitted)
+      (format out "Last 24h evaluation tally (since ~a): ~d applied appraisal~:p (~d admitted); ~d feel move~:p (~d admitted); ~d total admitted to affect_residue.~%"
+              since applied-appraisals admitted-appraisal feel-moves admitted-feel admitted)
       (format out "Live drive targets audit: ~:[clean (0 bare message IDs)~;~:*~d legacy bare ID(s) in affect_now (values shown as now/stored; dereferenced at render): ~{~{~a now=~,2f stored=~,2f (~a -> ~a)~}~^; ~}~]."
               (and bare-ids (length bare-ids)) bare-ids))))
 
+(defun %percentile (sorted p)
+  "Nearest-rank percentile P (0..1) of non-empty ascending numeric list SORTED."
+  (when sorted
+    (let* ((n (length sorted))
+           (idx (min (1- n) (max 0 (1- (ceiling (* p n)))))))
+      (nth idx sorted))))
+
+(defun %inspect-latency (kernel since)
+  "Instrumentation gate (Rev 3): report prompt tokens, cached prefix tokens,
+TTFT (first token), first-content ms, and total call ms separately per profile
+so thinking latency never hides behind fast voice audio latency."
+  (let* ((db (kernel-db kernel)) (me (kernel-agent-id kernel))
+         (from (if (and (stringp since) (>= (length since) 10)) since (iso8601 (- (now) 86400))))
+         (by-profile (make-hash-table :test 'equal)))
+    (dolist (r (%events-since db me "provider.call.completed" from :most 2000))
+      (let* ((e (ignore-errors (json-parse (first r))))
+             (p (and (hash-table-p e) (obj-get e "payload")))
+             (prof (and (hash-table-p p) (or (obj-get p "profile") (obj-get p "model") "unknown"))))
+        (when prof
+          (let ((bucket (or (gethash prof by-profile)
+                            (setf (gethash prof by-profile)
+                                  (list :prompt '() :cached '() :ttft '() :content '() :total '() :n 0)))))
+            (incf (getf bucket :n))
+            (when (integerp (obj-get p "prompt_tokens")) (push (obj-get p "prompt_tokens") (getf bucket :prompt)))
+            (when (integerp (obj-get p "cached_prompt_tokens")) (push (obj-get p "cached_prompt_tokens") (getf bucket :cached)))
+            (when (integerp (obj-get p "ttft_ms")) (push (obj-get p "ttft_ms") (getf bucket :ttft)))
+            (when (integerp (obj-get p "first_content_ms")) (push (obj-get p "first_content_ms") (getf bucket :content)))
+            (when (integerp (obj-get p "milliseconds")) (push (obj-get p "milliseconds") (getf bucket :total)))))))
+    (with-output-to-string (out)
+      (format out "Model latency & prompt-size baseline since ~a (thinking latency kept separate from voice audio):~%" from)
+      (if (zerop (hash-table-count by-profile))
+          (format out "  no completed model calls in span~%")
+          (dolist (prof (sort (loop for k being the hash-keys of by-profile collect k) #'string<))
+            (let* ((b (gethash prof by-profile))
+                   (prompts (sort (copy-list (getf b :prompt)) #'<))
+                   (cached (sort (copy-list (getf b :cached)) #'<))
+                   (ttfts (sort (copy-list (getf b :ttft)) #'<))
+                   (contents (sort (copy-list (getf b :content)) #'<))
+                   (totals (sort (copy-list (getf b :total)) #'<))
+                   (sum-p (reduce #'+ prompts :initial-value 0))
+                   (sum-c (reduce #'+ cached :initial-value 0)))
+              (format out "  ~a (~d call~:p): prompt_tok p50=~a p95=~a~@[, cached=~d% (~d/~d)~]; ttft_ms p50=~a p95=~a; first_content_ms p50=~a p95=~a; total_ms p50=~a p95=~a~%"
+                      prof (getf b :n)
+                      (or (%percentile prompts 0.5) "-") (or (%percentile prompts 0.95) "-")
+                      (when (and cached (plusp sum-p)) (round (* 100 (/ sum-c sum-p))))
+                      (when (and cached (plusp sum-p)) sum-c)
+                      (when (and cached (plusp sum-p)) sum-p)
+                      (or (%percentile ttfts 0.5) "-") (or (%percentile ttfts 0.95) "-")
+                      (or (%percentile contents 0.5) "-") (or (%percentile contents 0.95) "-")
+                      (or (%percentile totals 0.5) "-") (or (%percentile totals 0.95) "-"))))))))
+
 (define-tool "inspect"
-  :description "Look at my own derived state, read-only. what: overview (every projection's status, cursor and problems), failures (recent failed model calls and what the provider sent back, opening with a tally by profile and kind against calls that worked; since, a day like 2026-11-13, fixes the tally's span so a before and an after compare fairly), flags (how often the provenance check flagged a claim of what I read, checked or saw without naming the record, by site; since as for failures), rows (a projection's rows; give name, and optionally table, column and value), quarantine (events a projection could not apply; optionally name), live_changes (code I defined or repaired in myself with lisp_eval: skills and repairs, and which were lost on restart; not recent ledger events), digest (row counts and a digest of a projection, for verification; give name), events (how many of my own events of one type, name, since a time (default the last day), counted by one payload field, by: counts only, never their content), reliefs (where my drives were relieved since a time (default the last week), counted per drive by path: appraisal, feel, operator turn, thanks-words, forum; and each drive value now), residue (active slow affective residue rows with event_id, source_event_id, origin_kind, decayed intensity and quoted cause, plus bare message-ID audit on drive targets), continuity (my latest restart receipts: what I booted with, what changed, whether my record checks out against its hashes), handoff (what became of what I carried since a time (default two weeks): acted, dropped, lapsed, recited or waiting, by who asked)."
+  :description "Look at my own derived state, read-only. what: overview (every projection's status, cursor and problems), failures (recent failed model calls and what the provider sent back, opening with a tally by profile and kind against calls that worked; since, a day like 2026-11-13, fixes the tally's span so a before and an after compare fairly), flags (how often the provenance check flagged a claim of what I read, checked or saw without naming the record, by site; since as for failures), rows (a projection's rows; give name, and optionally table, column and value), quarantine (events a projection could not apply; optionally name), live_changes (code I defined or repaired in myself with lisp_eval: skills and repairs, and which were lost on restart; not recent ledger events), digest (row counts and a digest of a projection, for verification; give name), events (how many of my own events of one type, name, since a time (default the last day), counted by one payload field, by: counts only, never their content), reliefs (where my drives were relieved since a time (default the last week), counted per drive by path: appraisal, feel, operator turn, thanks-words, forum; and each drive value now), residue (active slow affective residue rows with event_id, source_event_id, origin_kind, decayed intensity and quoted cause, split 24h appraisal/feel admission tally, plus bare message-ID audit on drive targets), latency (prompt tokens, cached prefix %, TTFT ms, first-content ms, and total call ms per profile, kept separate from voice audio latency), continuity (my latest restart receipts: what I booted with, what changed, whether my record checks out against its hashes), handoff (what became of what I carried since a time (default two weeks): acted, dropped, lapsed, recited or waiting, by who asked)."
   :parameters (obj "type" "object"
-                   "properties" (obj "what" (obj "type" "string" "enum" (list "overview" "failures" "flags" "rows" "quarantine" "live_changes" "digest" "events" "reliefs" "residue" "continuity" "handoff"))
+                   "properties" (obj "what" (obj "type" "string" "enum" (list "overview" "failures" "flags" "rows" "quarantine" "live_changes" "digest" "events" "reliefs" "residue" "latency" "continuity" "handoff"))
                                      "name" (obj "type" "string" "description" "A projection name, from the overview.")
                                      "table" (obj "type" "string")
                                      "column" (obj "type" "string")
@@ -335,6 +399,7 @@ affect_now drive targets showing both live decayed and stored values."
                        ((string= what "reliefs") (%inspect-reliefs kernel (obj-get args "since")))
                        ((string= what "residue")
                         (%inspect-residue kernel (or (and id (ignore-errors (pai-v3.mind::thought-reading-audience (pai-v3.mind:thought-row kernel id)))) "operator")))
+                       ((string= what "latency") (%inspect-latency kernel (obj-get args "since")))
                        ((string= what "continuity") (funcall (find-symbol "CONTINUITY-REPORT" "PAI-V3.API") kernel))
                        ((string= what "handoff") (%inspect-handoff kernel (obj-get args "since")
                                                                   :names (equal "operator" (getf (and id (pai-v3.mind::thought-row kernel id)) :audience))))

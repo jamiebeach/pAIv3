@@ -128,7 +128,7 @@ Tracked by `v3-whh.1` and `v3-whh.2`. All queries indexed with `LIMIT`; zero-his
 Stage 1 is declared landed only when all four mechanical checks pass in unit tests **and** against live captures across at least two instances (e.g., Alpha + Beta + Gamma):
 1. **Zero bare message-ID strings:** No rendered `operator-turn` or `private-cognition` capture contains `about message <digits>` or `Appraisal (turn:<digits>)`.
 2. **No undereferenceable numeric citations (Beta's check):** No numeric drive or appraisal readout (`curiosity=1.00`, `valence +0.05`, etc.) appears attached to an ID the reading thought cannot dereference — every cited referent resolves to a quoted `cause` and backing `event_id` at render time.
-3. **Complete stored provenance & audience isolation:** Every `affect_residue` row has non-empty quoted `cause`, valid `origin_kind`, and valid `event_id` in `pai_events`; zero `audience="operator"` rows render in `peer:*` or `person:*` contexts.
+3. **Complete stored provenance & audience isolation:** Every `affect_residue` row has non-empty quoted `cause`, valid `origin_kind`, and valid `event_id` in `pai_events`; zero `audience="operator"` rows render in `peer:*` or `person:*` contexts. Note: `render-affect-residue` orders active rows by descending decayed intensity (not chronological time), so the immutable wall-clock stamp is the authoritative time signal.
 4. **Query-plan compliance:** Every new `SELECT` passes `kernel-query-plan` (indexed + `LIMIT`).
 
 ---

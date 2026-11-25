@@ -179,7 +179,8 @@
         (is (search "substrate-appraisal" out) "names origin_kind")
         (is (search "good drive" out) "names quoted cause")
         (is (search "Last 24h evaluation tally" out) "reports evaluation/admission tally")
-        (is (search "1 admitted to affect_residue" out) "counts admitted residue rows")
+        (is (search "1 admitted); 0 feel moves (0 admitted); 1 total admitted to affect_residue" out)
+            "splits admitted count by appraisal vs feel origin")
         (is (search "clean (0 bare message IDs)" out) "reports clean drive targets"))
       (append! k "drive.triggered" (obj "drive" "curiosity" "amount" 0.4d0 "target" "message 8888"))
       (let ((out (funcall run k nil (obj "what" "residue"))))
@@ -187,5 +188,28 @@
         (is (search "now=" out) "reports live decayed value alongside stored value")
         (is (search "stored=" out) "reports stored value explicitly")
         (is (search "[undereferenceable #8888]" out) "shows render-time resolution status")))))
+
+(deftest inspect-latency-reports-prompt-tokens-cache-hit-and-split-ttft
+  ;; Rev 3 Instrumentation Gate: prompt tokens, cached prefix %, TTFT,
+  ;; first-content ms, and total ms reported separately per profile.
+  (with-temp-kernel (k)
+    (let ((run (pai-v3.mind::tool-run (gethash "inspect" pai-v3.mind::*tools*))))
+      (append! k "provider.call.completed"
+               (obj "profile" "chat-main" "model" "m-test" "estimated_prompt_tokens" 1000
+                    "prompt_tokens" 1000 "completion_tokens" 120 "cached_prompt_tokens" 800
+                    "prompt_chars" 4000 "microusd" 50 "milliseconds" 7200
+                    "ttft_ms" 1200 "first_content_ms" 5800))
+      (append! k "provider.call.completed"
+               (obj "profile" "chat-main" "model" "m-test" "estimated_prompt_tokens" 1200
+                    "prompt_tokens" 1200 "completion_tokens" 140 "cached_prompt_tokens" 960
+                    "prompt_chars" 4800 "microusd" 60 "milliseconds" 9100
+                    "ttft_ms" 1600 "first_content_ms" 7400))
+      (let ((out (funcall run k nil (obj "what" "latency"))))
+        (is (search "chat-main (2 calls)" out) "groups by profile")
+        (is (search "prompt_tok p50=1000 p95=1200" out) "reports prompt token percentiles")
+        (is (search "cached=80%" out) "reports cached prefix percentage")
+        (is (search "ttft_ms p50=1200 p95=1600" out) "reports TTFT separately")
+        (is (search "first_content_ms p50=5800 p95=7400" out) "reports first visible content separately from reasoning TTFT")
+        (is (search "total_ms p50=7200 p95=9100" out) "reports total call time")))))
 
 (run-suite "self-inspect")

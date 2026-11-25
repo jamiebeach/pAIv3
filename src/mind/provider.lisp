@@ -27,8 +27,10 @@
   :schema (("profile" :string) ("model" :string)
            ("estimated_prompt_tokens" :integer)
            ("prompt_tokens" :integer) ("completion_tokens" :integer)
+           ("cached_prompt_tokens" :integer :optional)
            ("prompt_chars" :integer)
            ("microusd" :integer) ("milliseconds" :integer)
+           ("ttft_ms" :integer :optional) ("first_content_ms" :integer :optional)
            ("work_id" :integer :optional)
            ;; Who served it, as the gateway says (Alpha, v3-ko0: after a compromised
            ;; provider, "did my calls go through it?" could not be answered from them
@@ -252,6 +254,7 @@ once with more room (GROWN marks that second ask)."
          (raw '()) (raw-count 0)          ; the last chunks as sent, kept for a failure
          (generation (incf *progress-generation*))
          (output-chars 0) (reasoning-chars 0) (argument-chars 0)
+         (first-token-ms nil) (first-content-ms nil)
          (served-by nil) (gen-id nil))
     (labels ((ms () (round (* 1000 (- (get-internal-real-time) start))
                            internal-time-units-per-second))
@@ -294,14 +297,19 @@ once with more room (GROWN marks that second ask)."
                  (when choice
                    (let ((text (obj-get delta "content")))
                      (when (and (stringp text) (plusp (length text)))
+                       (unless first-token-ms (setf first-token-ms (ms)))
+                       (unless first-content-ms (setf first-content-ms (ms)))
                        (write-string text content)
                        (incf output-chars (length text))
                        (when on-delta (funcall on-delta text))))
                    ;; Reasoning is counted, never kept or shown (the terminal shows sizes only).
                    (let ((thinking (or (obj-get delta "reasoning") (obj-get delta "reasoning_content"))))
-                     (when (stringp thinking) (incf reasoning-chars (length thinking))))
+                     (when (and (stringp thinking) (plusp (length thinking)))
+                       (unless first-token-ms (setf first-token-ms (ms)))
+                       (incf reasoning-chars (length thinking))))
                    (let ((calls (obj-get delta "tool_calls")))
                      (when (consp calls)
+                       (unless first-token-ms (setf first-token-ms (ms)))
                        (dolist (c calls)
                          (let ((args (obj-get (obj-get c "function") "arguments")))
                            (when (stringp args) (incf argument-chars (length args)))))
@@ -369,14 +377,24 @@ once with more room (GROWN marks that second ask)."
                   (fail :model status why))))
           (let* ((prompt (or (obj-get usage "prompt_tokens") 0))
                  (completion (or (obj-get usage "completion_tokens") 0))
-                 (microusd (%microusd profile usage prompt completion)))
-            (let ((call (append! kernel "provider.call.completed"
-                                 (%with-served-by served-by gen-id (obj "profile" (provider-profile-name profile)
-                                      "model" (provider-profile-model profile)
-                                      "estimated_prompt_tokens" estimate
-                                      "prompt_tokens" prompt "completion_tokens" completion
-                                      "prompt_chars" chars "microusd" microusd
-                                      "milliseconds" (ms) "work_id" work-id)))))
+                 (cached (let* ((details (obj-get usage "prompt_tokens_details"))
+                                (c (or (and (hash-table-p details) (obj-get details "cached_tokens"))
+                                       (obj-get usage "cache_read_input_tokens")
+                                       (obj-get usage "cached_tokens"))))
+                           (and (integerp c) (>= c 0) c)))
+                 (total-ms (ms))
+                 (microusd (%microusd profile usage prompt completion))
+                 (call-payload (%with-served-by served-by gen-id
+                                                (obj "profile" (provider-profile-name profile)
+                                                     "model" (provider-profile-model profile)
+                                                     "estimated_prompt_tokens" estimate
+                                                     "prompt_tokens" prompt "completion_tokens" completion
+                                                     "prompt_chars" chars "microusd" microusd
+                                                     "milliseconds" total-ms "work_id" work-id))))
+            (when cached (setf (gethash "cached_prompt_tokens" call-payload) cached))
+            (when first-token-ms (setf (gethash "ttft_ms" call-payload) first-token-ms))
+            (when first-content-ms (setf (gethash "first_content_ms" call-payload) first-content-ms))
+            (let ((call (append! kernel "provider.call.completed" call-payload)))
               (when *capture-hook*
                 (funcall *capture-hook* kernel call body
                          (json-encode (obj "content" text "tool_calls" tool-calls
