@@ -95,7 +95,8 @@
                  (:file "eval")
                  (:file "inspect")
                  (:file "source")
-                 (:file "shell")))
+                 (:file "shell")
+                 (:file "jobs")))
    (:module "src/host"
     :serial t
     :components ((:file "host")

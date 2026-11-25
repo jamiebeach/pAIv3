@@ -257,6 +257,11 @@ keeps only calls whose request contains it."
                   ((equal what "self")
                    (mapcar (lambda (r) (obj "name" (first r) "scope" (second r) "form" (clip (third r) 1500)))
                            (ignore-errors (pai-v3.self::live-changes kernel :limit limit))))
+                  ;; Each agent's own jobs, which a thought that read mail may still run (v3-3uk).
+                  ((equal what "jobs")
+                   (mapcar (lambda (r) (obj "name" (first r) "description" (second r) "saved_at" (third r) "script" (clip (fourth r) 2000)
+                                            "retired_at" (or (fifth r) :null)))
+                           (rows "SELECT name,description,saved_at,script,retired_at FROM agent_jobs ORDER BY name LIMIT ?1" limit)))
                   ((equal what "spend") (list (pai-v3.mind::spend-report kernel :days (max 1 (min 30 limit)))))
                   ;; One stored image as a data URL (?id=), for looking at a reference image.
                   ((equal what "image")
