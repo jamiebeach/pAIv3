@@ -131,8 +131,11 @@ content: woken by it, or having called a tool that brings it in."
   (and (member (tool-name tool) (setting kernel "safety.code_tools") :test #'equal)
        (outside-content-p kernel thought)))
 
+;; It says what was refused (this thought's way in) and what was not (the files
+;; and data themselves): Angel's 06:30 brief, 2026-11-23 and 11-25, turned
+;; this refusal into "the holdings file was unreachable", twice (v3-3uk).
 (defparameter +code-tool-withheld+
-  "Not run: this thought has taken in outside content (mail, calendar, a web page or forum posts), and tools that run code are not offered in a thought that has. Finish what you can without it, or carry the code step to a thought of its own (carry or concern) and do it there, from your own notes rather than the outside text.")
+  "Not run: this thought has taken in outside content (mail, calendar, a web page or forum posts), and tools that run code are not offered in a thought that has. That is a limit on this thought only: your files, your workspace and their data are untouched and almost certainly fine, so do not say or write that they are missing, empty or unreachable. Finish what you can without it, or carry the code step to a thought of its own (carry or concern) and do it there, from your own notes rather than the outside text; if you mention it, say that this run could not run code, not that the source was unavailable.")
 
 (defun tool-usable-p (kernel tool thought)
   "TOOL is available to THOUGHT, and, if voice-only, THOUGHT answers a voice
