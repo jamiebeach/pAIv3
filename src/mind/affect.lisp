@@ -156,17 +156,20 @@ is the point.")
         built)))
 
 (defun %resolve-drive-target (db target)
-  "Never emit an undereferenceable legacy 'message <digits>' drive target:
-dereference via affect_appraisals when available, else omit."
+  "Never emit a bare legacy 'message <digits>' drive target: dereference via
+affect_appraisals when available, else mark visibly as [undereferenceable #<id>]
+so missing lookups are never mistaken for a settled drive."
   (cond ((not (and (stringp target) (plusp (length target)))) nil)
         ((not (%bare-message-id-p target)) target)
-        (t (let* ((sid (ignore-errors (parse-integer (subseq target 8))))
+        (t (let* ((digits (subseq target 8))
+                  (sid (ignore-errors (parse-integer digits)))
                   (row (and sid
                             (ignore-errors
                               (sql-row db "SELECT speaker,text,source_key FROM affect_appraisals WHERE source_id=?1 LIMIT 1" sid)))))
-             (when row
-               (let ((cause (%format-cause-snippet (first row) (second row) (third row))))
-                 (and (plusp (length cause)) cause)))))))
+             (let ((cause (and row (%format-cause-snippet (first row) (second row) (third row)))))
+               (if (and cause (plusp (length cause)))
+                   cause
+                   (format nil "[undereferenceable #~a]" digits)))))))
 
 ;;; Dynamics: pure functions of a value, the elapsed seconds and the dials.
 
@@ -454,7 +457,7 @@ own contact relieves the drive's full satisfaction_drop.")
                clean-dir (plusp (length clean-dir)))
       (let* ((aud (if (and (stringp audience) (plusp (length audience))) audience "operator"))
              (sens (if (and (stringp sensitivity) (valid-sensitivity-p sensitivity)) sensitivity
-                       (if (equal aud "operator") "operator-only" "peer")))
+                       (if (equal aud "operator") "operator-only" "peers")))
              (okind (if (member origin-kind +residue-origin-kinds+ :test #'equal) origin-kind "substrate-appraisal"))
              (val (max 0.10d0 (min 1.0d0 (coerce (if (realp intensity) intensity 0.5d0) 'double-float))))
              (hl (max 3600 (min 86400 (if (integerp half-life-s) half-life-s 28800))))
@@ -470,7 +473,7 @@ own contact relieves the drive's full satisfaction_drop.")
   (let* ((aud (if (and (stringp audience) (plusp (length audience))) audience "operator"))
          (allowed (if (fboundp 'sensitivities-for)
                       (funcall 'sensitivities-for kernel aud)
-                      (if (equal aud "operator") '("operator-only" "peer" "public") '("peer" "public"))))
+                      (if (equal aud "operator") '("operator-only" "peers" "public") '("peers" "public"))))
          (rows (sql-rows (kernel-db kernel)
                          "SELECT event_id,source_event_id,audience,sensitivity,origin_kind,direction,intensity,half_life_s,cause,at FROM affect_residue WHERE audience=?1 ORDER BY event_id DESC LIMIT 16"
                          aud))
@@ -489,12 +492,13 @@ own contact relieves the drive's full satisfaction_drop.")
       (subseq sorted 0 (min limit (length sorted))))))
 
 (defun render-affect-residue (kernel audience &key (at (now)) (limit 3))
-  "Fixed mechanical record format for active lingering residue (one header,
-immutable wall-clock stamp, origin_kind, backing event_id, quoted cause)."
+  "Fixed mechanical record format for active lingering residue (one concise
+header, immutable wall-clock stamp, origin_kind, backing event_id, verbatim
+stored cause)."
   (let ((items (visible-affect-residue kernel audience :at at :limit limit)))
     (when items
       (with-output-to-string (out)
-        (format out "Lingering residue (stored records by origin & event_id; decays over hours):")
+        (format out "Lingering residue:")
         (dolist (item items)
           (let* ((stamp (or (ignore-errors (funcall 'local-stamp kernel (getf item :at))) (getf item :at)))
                  (ref (or (getf item :source-event-id) (getf item :event-id))))
@@ -579,8 +583,8 @@ without NUMBERS, the meaning and direction alone (for prose written from it)."
               (mapcar (lambda (p)
                         (let ((target (and include-targets (%resolve-drive-target db (gethash (car p) targets)))))
                           (format nil "~a~:[~*~;=~,2f~]~@[ (about ~a)~] (~a unmet desire; ~a)"
-                                  (car p) numbers (cdr p) (and target (if (> (length target) 110)
-                                                                          (concatenate 'string (subseq target 0 107) "...")
+                                  (car p) numbers (cdr p) (and target (if (> (length target) 80)
+                                                                          (concatenate 'string (subseq target 0 77) "...")
                                                                           target))
                                   (%level-word (cdr p))
                                   (%affect-trend (cdr p) (drive-drift (cdr p) 60 (car p) dd)))))
@@ -628,7 +632,7 @@ without NUMBERS, the meaning and direction alone (for prose written from it)."
          (let* ((changes (obj-get args "changes")) (said '())
                 (trow (and id (ignore-errors (thought-row kernel id))))
                 (aud (or (and trow (thought-reading-audience trow)) "operator"))
-                (sens (if (equal aud "operator") "operator-only" "peer")))
+                (sens (if (equal aud "operator") "operator-only" "peers")))
            (when (hash-table-p changes)
              (let ((kept (obj)))
                (maphash (lambda (k v)

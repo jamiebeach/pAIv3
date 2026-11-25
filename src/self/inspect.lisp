@@ -264,14 +264,29 @@ than FROM, so the cost follows the window, not my whole history (Gemini)."
 
 (defun %inspect-residue (kernel audience)
   "Mechanical provenance check for Stage 1 (v3-whh.1): lists active affect_residue
-rows with event_id, source_event_id, origin_kind, decayed intensity and quoted
-cause, and audits live affect_now drive targets for bare 'message <id>' leaks."
-  (let* ((aud (if (and (stringp audience) (plusp (length audience))) audience "operator"))
+rows with event_id, source_event_id, origin_kind, decayed intensity and verbatim
+stored cause; reports a 24h evaluation/admission tally so 'nothing crossed
+threshold' is distinguishable from a broken write path; and audits live
+affect_now drive targets showing both live decayed and stored values."
+  (let* ((db (kernel-db kernel))
+         (me (kernel-agent-id kernel))
+         (aud (if (and (stringp audience) (plusp (length audience))) audience "operator"))
          (items (pai-v3.mind:visible-affect-residue kernel aud :limit 16 :min-intensity 0.08d0))
-         (drive-rows (sql-rows (kernel-db kernel) "SELECT name,value,target FROM affect_now WHERE kind=?1 ORDER BY name LIMIT 20" "drive"))
-         (bare-ids (loop for (name val target) in drive-rows
+         (live-drives (nth-value 1 (pai-v3.mind:affect-now kernel)))
+         (drive-rows (sql-rows db "SELECT name,value,target FROM affect_now WHERE kind=?1 ORDER BY name LIMIT 20" "drive"))
+         (bare-ids (loop for (name stored target) in drive-rows
                          when (pai-v3.mind::%bare-message-id-p target)
-                           collect (list name val target))))
+                           collect (list name (or (gethash name live-drives) stored) stored target
+                                         (pai-v3.mind::%resolve-drive-target db target))))
+         (since (iso8601 (- (now) 86400)))
+         (applied-appraisals
+           (count-if (lambda (r)
+                       (let* ((e (ignore-errors (json-parse (first r))))
+                              (p (and (hash-table-p e) (obj-get e "payload"))))
+                         (and (hash-table-p p) (equal "applied" (obj-get p "status")))))
+                     (%events-since db me "affect.appraisal.finished" since :most 500)))
+         (feel-moves (length (%events-since db me "affect.moved" since :most 500)))
+         (admitted (length (%events-since db me "affect.residue.noted" since :most 500))))
     (with-output-to-string (out)
       (format out "Affect residue for ~a (~d active row~:p):~%" aud (length items))
       (if (null items)
@@ -281,7 +296,9 @@ cause, and audits live affect_now drive targets for bare 'message <id>' leaks."
                     (getf it :event-id) (or (getf it :source-event-id) "none")
                     (getf it :origin-kind) (getf it :at) (getf it :intensity)
                     (getf it :direction) (getf it :cause))))
-      (format out "Live drive targets audit: ~:[clean (0 bare message IDs)~;~:*~d legacy bare ID(s) in affect_now (dereferenced or omitted at render): ~{~{~a=~,2f (~a)~}~^; ~}~]."
+      (format out "Last 24h evaluation tally (since ~a): ~d applied appraisal~:p, ~d feel move~:p, ~d admitted to affect_residue.~%"
+              since applied-appraisals feel-moves admitted)
+      (format out "Live drive targets audit: ~:[clean (0 bare message IDs)~;~:*~d legacy bare ID(s) in affect_now (values shown as now/stored; dereferenced at render): ~{~{~a now=~,2f stored=~,2f (~a -> ~a)~}~^; ~}~]."
               (and bare-ids (length bare-ids)) bare-ids))))
 
 (define-tool "inspect"

@@ -285,23 +285,34 @@
                              :cause (format nil "Sam: \"moment ~d\"" i)))
       (is (= 16 (sql-value (kernel-db k) "SELECT count(*) FROM affect_residue WHERE audience=?1 LIMIT 1" "operator"))
           "bounded to 16 active rows per audience")
-      ;; Audience isolation: peer never sees operator residue.
+      ;; Audience isolation: peer never sees operator residue, but DOES see its own peers-scoped residue.
       (is (null (visible-affect-residue k "peer:beta" :at (now)))
           "operator-only residue is withheld from peer audiences")
+      (note-affect-residue k :audience "peer:beta" :sensitivity "peers"
+                           :origin-kind "substrate-appraisal" :direction "curiosity=stirred"
+                           :intensity 0.6d0 :half-life-s 28800
+                           :cause "forum (Beta): \"how does decay look?\"")
+      (is (= 1 (length (visible-affect-residue k "peer:beta" :at (now))))
+          "peers-scoped residue is visible to its peer audience")
       (let ((rendered (render-affect-residue k "operator" :at (now) :limit 3)))
-        (is (search "Lingering residue" rendered) "one structural provenance header")
+        (is (search "Lingering residue:" rendered) "one concise structural header")
         (is (search "substrate-appraisal · #" rendered) "includes origin_kind and backing event_id")
-        (is (search "Sam: \"moment 19\"" rendered) "strongest row surfaces first")))
+        (is (search "Sam: \"moment 19\"" rendered) "strongest row surfaces first")
+        ;; Alpha Check 2: rendering the same residue set 1 hour later keeps the
+        ;; immutable wall-clock stamp and verbatim cause byte-identical.
+        (let ((later (render-affect-residue k "operator" :at (+ (now) 3600) :limit 3)))
+          (is (equal rendered later) "immutable wall-clock stamp stays identical one hour later"))))
     ;; Decay over 48 hours prunes old rows below 0.12 floor.
     (at-time ((* 48 3600))
       (is (null (visible-affect-residue k "operator" :at (now)))
           "residue decays below visibility floor over days"))
     ;; Legacy bare 'message <id>' target in affect_now: dereferenced when in
-    ;; affect_appraisals, omitted when undereferenceable (never 'about message <id>').
+    ;; affect_appraisals, visibly marked [undereferenceable #<id>] when missing.
     (at-time (100)
       (append! k "drive.triggered" (obj "drive" "curiosity" "amount" 0.5d0 "target" "message 999999"))
       (let ((rendered (render-affect k :include-targets t)))
-        (is (not (search "about message 999999" rendered)) "undereferenceable bare message ID is omitted"))
+        (is (not (search "about message 999999" rendered)) "no bare 'about message <id>'")
+        (is (search "[undereferenceable #999999]" rendered) "missing legacy ID is marked visibly"))
       (append! k "affect.appraisal.requested"
                (obj "source_key" "turn:777" "source_id" 777 "audience" "operator" "speaker" "Sam"
                     "text" "Why do ocean tides lag the moon?" "truncated" :false "context" ""))

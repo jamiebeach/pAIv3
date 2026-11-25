@@ -231,7 +231,7 @@
             (when (uiop:string-prefix-p "forum:" key) (remhash "connection" satisfactions))
             (let* ((cause (%format-cause-snippet (getf row :speaker) (getf row :text) key))
                    (aud (or (getf row :audience) "operator"))
-                   (sens (if (equal aud "operator") "operator-only" "peer"))
+                   (sens (if (equal aud "operator") "operator-only" "peers"))
                    (payload (obj "source_key" key "source_id" source "status" status "reason" reason
                                  "judgment" judgment "changes" changes "triggers" triggers "satisfactions" satisfactions
                                  "model" (obj-get response "model"))))
