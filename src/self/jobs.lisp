@@ -48,11 +48,58 @@
   (let ((th (and thought-id (pai-v3.mind:thought-row kernel thought-id))))
     (or (null th) (not (pai-v3.mind::outside-content-p kernel th)))))
 
+;;; Pictures a job makes (Angel, 2026-11-25: the brief's chart is a picture,
+;;; and the document tool takes a stored image id). A job that prints a line
+;;;   IMAGE: chart.png
+;;; has that file from its workspace stored as an image, and its id given back,
+;;; so any job can hand back pictures, not only text. Only files inside the
+;;; workspace, only PNG, JPEG or WebP, at most 10 MB each, at most 8 a run.
+
+(defparameter *job-image-most-bytes* (* 10 1024 1024))
+(defparameter *job-images-most* 8)
+
+(defun %image-mime (path)
+  (let ((type (string-downcase (or (pathname-type path) ""))))
+    (cond ((string= type "png") "image/png")
+          ((member type '("jpg" "jpeg") :test #'string=) "image/jpeg")
+          ((string= type "webp") "image/webp"))))
+
+(defun %octets-data-url (mime octets)
+  (let ((b (substitute #\+ #\- (substitute #\/ #\_ (pai-v3.kernel:base64url-encode octets)))))
+    (format nil "data:~a;base64,~a~a" mime b (make-string (mod (- 4 (mod (length b) 4)) 4) :initial-element #\=))))
+
+(defun %job-image (kernel root rel)
+  "REL, a path a job printed, stored as an image: a line saying its id or why not."
+  (let* ((path (ignore-errors (probe-file (merge-pathnames rel root))))
+         (mime (and path (%image-mime path))))
+    (cond ((null path) (format nil "~a: not found in the workspace" rel))
+          ((not (uiop:subpathp path (truename root))) (format nil "~a: outside the workspace, not kept" rel))
+          ((null mime) (format nil "~a: not a PNG, JPEG or WebP" rel))
+          (t (let ((octets (with-open-file (in path :element-type '(unsigned-byte 8))
+                             (when (<= (file-length in) *job-image-most-bytes*)
+                               (let ((v (make-array (file-length in) :element-type '(unsigned-byte 8))))
+                                 (read-sequence v in)
+                                 v)))))
+               (if octets
+                   (format nil "~a: image_id ~a" rel (pai-v3.mind:store-image kernel (%octets-data-url mime octets)))
+                   (format nil "~a: over 10 MB, not kept" rel)))))))
+
+(defun %job-images (kernel output)
+  "For each IMAGE: line in OUTPUT, the stored image id or why it was not kept."
+  (let ((root (%shell-root kernel)))
+    (when root
+      (let ((found (loop for line in (uiop:split-string output :separator (list #\Newline))
+                         for trimmed = (string-trim '(#\Space #\Return #\Tab) line)
+                         when (and (> (length trimmed) 6) (string-equal "IMAGE:" trimmed :end2 6))
+                           collect (string-trim " " (subseq trimmed 6)))))
+        (mapcar (lambda (rel) (%job-image kernel root rel))
+                (subseq found 0 (min *job-images-most* (length found))))))))
+
 (defparameter +job-not-clean+
   "Not saved: this thought has taken in outside content (mail, calendar, a web page or forum posts), so it may run your jobs but not write or change one. Save or change a job in a thought of your own that has read no outside text (your quiet time, or a docket or concern step), from your own notes.")
 
 (pai-v3.mind:define-tool "job"
-  :description "Your own saved jobs: scripts you write once and run by name, even in a thought that has read mail or the web, where shell is not offered. action save (name: lowercase letters, digits and dashes; description: what it does, in a line; script: the bash it runs in your workspace, exactly as you would give shell) only in a thought that has taken in no outside content; run (name) any time, with no arguments, so outside text can only start what you wrote while clean; list; show (name): its script; retire (name, reason). Use it for a step a recurring run needs, such as reading your holdings file and drawing the chart for the brief."
+  :description "Your own saved jobs: scripts you write once and run by name, even in a thought that has read mail or the web, where shell is not offered. action save (name: lowercase letters, digits and dashes; description: what it does, in a line; script: the bash it runs in your workspace, exactly as you would give shell) only in a thought that has taken in no outside content; run (name) any time, with no arguments, so outside text can only start what you wrote while clean; list; show (name): its script; retire (name, reason). Use it for a step a recurring run needs, such as reading your holdings file and drawing the chart for the brief. A job that prints a line IMAGE: path (a PNG, JPEG or WebP in your workspace) has that picture stored and its image_id given back, for a document."
   :summary "Save a script as a named job, and run it by name anywhere."
   :parameters (pai-v3.kernel:obj "type" "object"
                                  "properties" (pai-v3.kernel:obj "action" (pai-v3.kernel:obj "type" "string" "enum" (list "save" "run" "list" "show" "retire"))
@@ -78,7 +125,9 @@
               (if row (format nil "~a: ~a~%~a" name (second row) (first row)) (format nil "No job named ~a." name)))
              ((equal action "run")
               (cond ((null row) (format nil "No job named ~a. Your jobs: ~{~a~^, ~}." name (or (mapcar #'first (agent-jobs kernel)) '("none"))))
-                    (t (format nil "Job ~a: ~a" name (run-shell kernel (first row))))))
+                    (t (let* ((out (run-shell kernel (first row)))
+                              (images (ignore-errors (%job-images kernel out))))
+                         (format nil "Job ~a: ~a~@[~%Images kept (use the image_id in a document or look_at): ~{~a~^; ~}~]" name out images)))))
              ((member action '("save" "retire") :test #'equal)
               (cond ((not (%clean-thought-p kernel thought-id)) +job-not-clean+)
                     ((not (%job-name-p name)) "Give a name of lowercase letters, digits and dashes, starting with a letter, at most 40 characters.")
