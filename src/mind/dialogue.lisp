@@ -127,7 +127,27 @@ channel adapter; it is stored, never inferred from TEXT."
       (dolist (hook *operator-turn-hooks*) (ignore-errors (funcall hook kernel event))))
     event))
 
+;; Her own past replies carry a trailing local time ("… · Wed 21:01 EST") when
+;; the conversation is sent as messages (the operator, 2026-11-26: stripping the whole
+;; stamp from her turns left her "nine o'clock" timeless beside a 24-hour clock,
+;; and she reused it 80 minutes later). Trailing, so it teaches no opening habit
+;; (Angel); if a reply copies it, exactly that shape is taken off here, and
+;; nothing wider, so a reply's own words are never cut (Aria).
+(defparameter +turn-time-echo+
+  "\\s*·\\s*(Sun|Mon|Tue|Wed|Thu|Fri|Sat) [0-2][0-9]:[0-5][0-9]( [A-Z]{2,5})?\\s*$")
+
+(defun strip-turn-time-echo (text)
+  (if (stringp text) (cl-ppcre:regex-replace +turn-time-echo+ text "") text))
+
+(defun turn-time (kernel iso)
+  "ISO as a short operator-local stamp: Wed 21:01 EST."
+  (local-time:format-timestring
+   nil (local-time:parse-timestring iso)
+   :format '(:short-weekday " " (:hour 2) ":" (:min 2) " " :timezone)
+   :timezone (%zone kernel nil)))
+
 (defun deliver-reply (kernel &key channel audience text in-reply-to interrupted interim canned)
+  (setf text (strip-turn-time-echo text))
   (append! kernel "reply.delivered"
            (obj "channel" channel "audience" audience "text" text
                 "in_reply_to" in-reply-to "interrupted" (and interrupted t) "interim" (and interim t)
@@ -140,7 +160,7 @@ channel adapter; it is stored, never inferred from TEXT."
 
 ;;; Reading
 
-(defstruct dialogue-row event-id channel speaker kind text tokens)
+(defstruct dialogue-row event-id channel speaker kind text tokens at)
 
 (defun dialogue-row-assistant-text (row)
   "Their own words from a reply or notice row, without the synthetic
@@ -215,7 +235,7 @@ fitted to TOKEN-BUDGET. One indexed read of at most MAX-ROWS rows."
           until (and (not repeat) (> (+ used cost) token-budget))
           unless repeat
           do (incf used cost)
-             (push (make-dialogue-row :event-id id :channel channel :speaker speaker :kind kind
+             (push (make-dialogue-row :event-id id :channel channel :speaker speaker :kind kind :at at
                                       :text (format nil "~@[~a~]~a" gap (localize-dialogue kernel text)) :tokens cost)
                    kept))
     (values kept used)))

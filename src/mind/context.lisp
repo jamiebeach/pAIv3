@@ -179,7 +179,12 @@ animations it can perform.")
     (if as-messages
         (loop for row in rows
               for assistant-p = (member (dialogue-row-kind row) '("reply" "notice") :test #'equal)
-              for text = (if assistant-p (dialogue-row-assistant-text row) (dialogue-row-text row))
+              for text = (if assistant-p
+                             (let ((said (dialogue-row-assistant-text row)))
+                               (if (and (plusp (length said)) (dialogue-row-at row))
+                                   (format nil "~a · ~a" said (or (ignore-errors (turn-time kernel (dialogue-row-at row))) ""))
+                                   said))
+                             (dialogue-row-text row))
               when (plusp (length text))
                 collect (list text (dialogue-row-tokens row) (if assistant-p "assistant" "user")))
         (mapcar (lambda (row) (list (dialogue-row-text row) (dialogue-row-tokens row))) rows))))

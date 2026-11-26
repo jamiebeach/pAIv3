@@ -90,4 +90,24 @@
     (is (= 2 (count-if (lambda (x) (search "SYNTHETIC same" x)) (mapcar #'dialogue-row-text (recent-dialogue k "operator"))))
         "copies 40 s apart: the one 80 s from the kept row is kept")))
 
+(deftest her-past-replies-carry-a-trailing-local-time
+  ;; the operator, 2026-11-26: her own turns had lost their time; the restored stamp is
+  ;; local, trailing, and a copied one never reaches what is said (Angel, Aria).
+  (with-temp-kernel (k)
+    (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator" "auth_method" "passkey"))
+    (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "guess where I am" :origin (obj "principal_type" "operator"))
+    (deliver-reply k :channel "web" :audience "operator" :text "Nine o'clock, just off the weights.")
+    (let* ((rows (funcall (gethash :dialogue pai-v3.mind::*slot-sources*) k (list :audience "operator" :as-messages t) 4000))
+           (mine (find "assistant" rows :key #'third :test #'equal)))
+      (is (cl-ppcre:scan "^Nine o'clock, just off the weights\. · (Sun|Mon|Tue|Wed|Thu|Fri|Sat) [0-2][0-9]:[0-5][0-9]" (first mine)) (first mine))
+      (is (not (search "UTC" (first mine))) "local, never UTC"))
+    (is (equal "On my way." (pai-v3.mind::strip-turn-time-echo "On my way. · Thu 12:05 EST")) "a copied stamp is taken off")
+    (is (equal "(21:01 was when the probe ran) and it held."
+               (pai-v3.mind::strip-turn-time-echo "(21:01 was when the probe ran) and it held."))
+        "a reply's own parenthetical time is left alone")
+    (deliver-reply k :channel "web" :audience "operator" :text "See you soon. · Thu 12:05 EST")
+    (is (search "See you soon." (sql-value (kernel-db k) "SELECT rendered FROM working_dialogue WHERE kind='reply' ORDER BY event_id DESC LIMIT 1")))
+    (is (not (search "12:05 EST" (sql-value (kernel-db k) "SELECT rendered FROM working_dialogue WHERE kind='reply' ORDER BY event_id DESC LIMIT 1")))
+        "and never stored")))
+
 (run-suite "mind-dialogue")

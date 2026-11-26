@@ -106,7 +106,7 @@
       ;; Alternating user -> assistant -> user, with no duplicate current turn and pure assistant voice (v3-yh2).
       (is (equal '("user" "assistant" "user") (mapcar (lambda (m) (obj-get m "role")) chat)))
       (is (search "first message" (obj-get (first chat) "content")))
-      (is (equal "first answer" (obj-get (second chat) "content")) "assistant turn carries their own words without synthetic Me: prefix")
+      (is (uiop:string-prefix-p "first answer · " (obj-get (second chat) "content")) "assistant turn carries their own words without synthetic Me: prefix, and its local time trailing")
       (is (equal "user" (obj-get last "role")))
       (is (search "Do you see my kids in your graph?" (obj-get last "content")) "the task is the operator's words")
       (is (not (search "Do you see my kids" (obj-get (first chat) "content"))) "current turn is not duplicated in prior dialogue"))))
@@ -351,7 +351,7 @@
              (chat1 (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id1) nil))))
         (is (equal '("user" "assistant" "user") (mapcar (lambda (m) (obj-get m "role")) chat1)))
         (is (search "Conversation continued" (obj-get (first chat1) "content")))
-        (is (equal "Your morning brief is ready." (obj-get (second chat1) "content")))
+        (is (uiop:string-prefix-p "Your morning brief is ready. · " (obj-get (second chat1) "content")))
         (is (search "Thanks!" (obj-get (third chat1) "content"))))
       ;; 2. Consecutive replies/notices coalesce into one assistant turn; consecutive
       ;;    user turns coalesce; gap marker appears on the incoming turn after silence.
