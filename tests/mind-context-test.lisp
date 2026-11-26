@@ -353,10 +353,18 @@
         (is (search "Conversation continued" (obj-get (first chat1) "content")))
         (is (uiop:string-prefix-p "Your morning brief is ready. · " (obj-get (second chat1) "content")))
         (is (search "Thanks!" (obj-get (third chat1) "content"))))
-      ;; 2. Consecutive replies/notices coalesce into one assistant turn; consecutive
-      ;;    user turns coalesce; gap marker appears on the incoming turn after silence.
+      ;; 2. Consecutive replies/notices coalesce into one assistant turn within a scene.
       (deliver-reply k :channel "web" :audience "operator" :text "You're welcome.")
       (post-notice k :channel "web" :audience "operator" :text "One more update.")
+      (let* ((t-same (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Got both!"
+                                   :origin (obj "principal_type" "operator")))
+             (id-same (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-same)))
+             (chat-same (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-same) nil)))
+             (last-asst (find "assistant" (reverse chat-same) :key (lambda (m) (obj-get m "role")) :test #'equal)))
+        (is (search "You're welcome." (obj-get last-asst "content")))
+        (is (search "One more update." (obj-get last-asst "content")) "consecutive assistant messages coalesce"))
+      ;; 3. After an 8-hour silence, the earlier scene closes into a doorway card,
+      ;;    consecutive unanswered user turns coalesce, and the gap marker survives.
       (advance (* 8 3600))
       (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Back again."
                     :origin (obj "principal_type" "operator"))
@@ -369,16 +377,130 @@
         (is (equal "user" (first roles)) "never starts with assistant")
         (is (equal "user" (car (last roles))) "always ends with user")
         (is (loop for (a b) on roles while b never (equal a b)) "strictly alternating roles")
-        (let ((last-asst (find "assistant" (reverse chat2) :key (lambda (m) (obj-get m "role")) :test #'equal)))
-          (is (search "You're welcome." (obj-get last-asst "content")))
-          (is (search "One more update." (obj-get last-asst "content")) "consecutive assistant messages coalesce"))
         (let ((last-user (obj-get (car (last chat2)) "content")))
+          (is (search "[Earlier scene closed" last-user) "8h silence closes earlier scene into doorway card")
           (is (search "it's been 8 hours since Sam's last message" last-user) "gap marker kept")
           (is (search "Back again." last-user) "unanswered prior user turn coalesces with current turn")
           (is (search "How did the night go?" last-user))))
-      ;; 3. Private cognition keeps Recent conversation inside the system prompt.
+      ;; 4. Private cognition keeps Recent conversation inside the system prompt.
       (let ((priv (assemble-context k "private-cognition" (list :audience "operator" :task "Reflect."))))
         (is (= 3 (length priv)))
         (is (search "## Recent conversation" (obj-get (second priv) "content")))))))
+
+(deftest doorway-card-collapses-closed-scene-and-interleaves-gap-doings
+  ;; Stage 2 Baseline (v3-whh / Rev 3 §0.2): silence >= dialogue.scene_break_minutes
+  ;; with at least one non-mechanical ended thought in the gap collapses earlier turns
+  ;; into a light role=user doorway card carrying concrete recorded substance (zero
+  ;; hollow stubs, zero UTC, zero live assistant turns from the closed scene).
+  (with-clock
+    (with-temp-kernel (k)
+      (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator"))
+      (receive-turn k :channel "web" :audience "operator" :speaker "Sam"
+                    :text "Thinking about taking a hot bath, my shoulders are sore."
+                    :origin (obj "principal_type" "operator"))
+      (deliver-reply k :channel "web" :audience "operator"
+                     :text "Nine o'clock — plenty of evening left, go enjoy the soak!")
+      ;; 20 min later: one real quiet-time thought (with concrete outcome) and one mechanical review.
+      (advance (* 20 60))
+      (let ((real-tid (request-thought k "introspection" "Free time. Read acoustics notes." :audience "operator"))
+            (mech-tid (request-thought k "work" "Check ONE proposed post for the crew forum." :audience "operator")))
+        (append! k "thought.ended" (obj "thought_id" real-tid "outcome" "concluded"
+                                        "summary" "Compared oak vs pine echo times in the timber-frame acoustics notes."))
+        (append! k "thought.ended" (obj "thought_id" mech-tid "outcome" "concluded"
+                                        "summary" "{\"decision\":\"send\"}")))
+      ;; 55 min later (75 min total >= 45 min default, < 6h gap marker): Scene 2 opens.
+      (advance (* 55 60))
+      (let* ((t2 (receive-turn k :channel "web" :audience "operator" :speaker "Sam"
+                               :text "Back from the bath — how are things?"
+                               :origin (obj "principal_type" "operator")))
+             (id2 (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t2)))
+             (chat (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id2) nil)))
+             (user-text (obj-get (first chat) "content")))
+        (is (equal '("user") (mapcar (lambda (m) (obj-get m "role")) chat))
+            "closed prior scene leaves zero live assistant turns before the new scene")
+        (is (search "[Earlier scene closed" user-text))
+        (is (search "ledger-replay, not live turns]" user-text))
+        (is (search "Closed 1h 15m before the next message." user-text))
+        (is (search "I replied (then):" user-text))
+        (is (search "[In the meantime" user-text))
+        (is (search "recollection, not live tool output]" user-text))
+        (is (search "Compared oak vs pine echo times" user-text) "concrete recorded outcome preserved")
+        (is (not (search "Reviewed a draft" user-text)) "mechanical draft-review thought omitted")
+        (is (not (search "UTC" user-text)) "operator-local time only, never UTC")
+        (is (search "Back from the bath" user-text)))
+      ;; Continuing inside Scene 2 keeps live alternating turns with the doorway card ahead of Scene 2.
+      (deliver-reply k :channel "web" :audience "operator" :text "Welcome back! Quiet evening here.")
+      (advance (* 3 60))
+      (let* ((t3 (receive-turn k :channel "web" :audience "operator" :speaker "Sam"
+                               :text "Glad to hear it."
+                               :origin (obj "principal_type" "operator")))
+             (id3 (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t3)))
+             (chat3 (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id3) nil))))
+        (is (equal '("user" "assistant" "user") (mapcar (lambda (m) (obj-get m "role")) chat3)))
+        (is (search "[Earlier scene closed" (obj-get (first chat3) "content")))
+        (is (search "Back from the bath" (obj-get (first chat3) "content")))
+        (is (search "Welcome back!" (obj-get (second chat3) "content")))
+        (is (not (search "Nine o'clock" (obj-get (second chat3) "content"))) "closed scene stays out of live assistant")))))
+
+(deftest doorway-card-guards-activity-requirement-overheard-audience-and-multi-day-gaps
+  (with-clock
+    (with-temp-kernel (k)
+      (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator"))
+      (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Heading out for a drive."
+                    :origin (obj "principal_type" "operator"))
+      (deliver-reply k :channel "web" :audience "operator" :text "Drive safe!")
+      ;; 1. 70 min gap with ZERO ended thoughts (< 6h): stays one continuous scene (time + activity required).
+      (advance (* 70 60))
+      (let* ((t-drive (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Still on the road."
+                                    :origin (obj "principal_type" "operator")))
+             (id-drive (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-drive)))
+             (chat-drive (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-drive) nil))))
+        (is (equal '("user" "assistant" "user") (mapcar (lambda (m) (obj-get m "role")) chat-drive))
+            "gap without intervening ended thought does not close the scene"))
+      ;; 2. Overheard speech in the gap does not reset the gap anchor, peer thoughts never leak,
+      ;;    and a multi-day gap (> 24h context.activity_hours) still surfaces its gap doings directly.
+      (deliver-reply k :channel "web" :audience "operator" :text "Talk when you arrive.")
+      (advance (* 30 3600)) ; 30 hours later (beyond 24h :activity window)
+      (let ((op-tid (request-thought k "introspection" "Free time. Workshop notes." :audience "operator"))
+            (empty-tid (request-thought k "introspection" "Quiet time, with nothing in hand." :audience "operator"))
+            (peer-tid (request-thought k "work" "Private peer coordination." :audience "peer:beta"))
+            (oh (receive-turn k :channel "voice" :audience "operator" :speaker "Sam" :text "background meeting chatter"
+                              :origin (obj "principal_type" "operator"))))
+        (append! k "thought.ended" (obj "thought_id" op-tid "outcome" "concluded"
+                                        "summary" "Sorted the weekend timber measurements."))
+        (append! k "thought.ended" (obj "thought_id" empty-tid "outcome" "concluded" "summary" ""))
+        (append! k "thought.ended" (obj "thought_id" peer-tid "outcome" "concluded"
+                                        "summary" "SYNTHETIC_PEER_SECRET"))
+        (append! k "dialogue.overheard" (obj "audience" "operator" "event_ids" (list (event-id oh))
+                                             "from" (now-iso8601) "to" (now-iso8601) "note" "meeting")))
+      (advance (* 10 60)) ; only 10 min after overheard, but >30h after last directed turn!
+      (let* ((t-back (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Made it back."
+                                   :origin (obj "principal_type" "operator")))
+             (id-back (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-back)))
+             (chat-back (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-back) nil)))
+             (card (obj-get (first chat-back) "content")))
+        (is (search "[Earlier scene closed" card) "overheard turn did not reset the gap anchor")
+        (is (search "Sorted the weekend timber measurements." card) "multi-day gap doing found independent of :activity")
+        (is (search "(no conclusion recorded)" card) "empty outcome states so plainly instead of a hollow stub")
+        (is (not (search "SYNTHETIC_PEER_SECRET" card)) "peer audience thoughts never leak into operator doorway card"))
+      ;; 3. Setting dialogue.scene_break_minutes=0 disables doorway cards cleanly.
+      (change-setting k "dialogue.scene_break_minutes" 0 :origin (obj "principal_type" "operator"))
+      (let* ((t-off (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Check toggle."
+                                  :origin (obj "principal_type" "operator")))
+             (id-off (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-off)))
+             (chat-off (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-off) nil))))
+        (is (notany (lambda (m) (search "[Earlier scene closed" (or (obj-get m "content") ""))) chat-off)
+            "scene_break_minutes=0 disables doorway cards")))))
+
+(deftest doorway-gap-query-uses-index-and-limit
+  ;; Query-plan compliance: %scene-gap-doings scans thoughts via thoughts_status_idx, never full table scan.
+  (with-temp-kernel (k)
+    (let ((plan (format nil "~{~a~^ | ~}"
+                        (mapcar (lambda (r) (fourth r))
+                                (sql-rows (kernel-db k)
+                                          "EXPLAIN QUERY PLAN SELECT t.id,t.reason,coalesce(nullif(s.conclusion,''),t.outcome),t.status,t.updated_at FROM thoughts t LEFT JOIN self_activity s ON s.thought_id=t.id WHERE t.status='ended' AND t.updated_at>?1 AND t.updated_at<?2 AND t.audience=?3 AND t.id<>?4 AND t.parent_id IS NULL ORDER BY t.updated_at ASC LIMIT 24"
+                                          "2026-01-01T00:00:00Z" "2026-12-31T00:00:00Z" "operator" 0)))))
+      (is (search "thoughts_status_idx" plan) (format nil "expected thoughts_status_idx in ~a" plan))
+      (is (not (search "SCAN t" plan)) (format nil "unexpected full scan in ~a" plan)))))
 
 (run-suite "mind-context")
