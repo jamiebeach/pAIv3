@@ -155,6 +155,8 @@ channel adapter; it is stored, never inferred from TEXT."
            :caused-by in-reply-to))
 
 (defun post-notice (kernel &key channel audience text (importance "normal"))
+  ;; A notice is an assistant row too, stamped when read (Angel).
+  (setf text (strip-turn-time-echo text))
   (append! kernel "notice.posted"
            (obj "channel" channel "audience" audience "text" text "importance" importance)))
 

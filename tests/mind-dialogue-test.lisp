@@ -108,6 +108,9 @@
     (deliver-reply k :channel "web" :audience "operator" :text "See you soon. · Thu 12:05 EST")
     (is (search "See you soon." (sql-value (kernel-db k) "SELECT rendered FROM working_dialogue WHERE kind='reply' ORDER BY event_id DESC LIMIT 1")))
     (is (not (search "12:05 EST" (sql-value (kernel-db k) "SELECT rendered FROM working_dialogue WHERE kind='reply' ORDER BY event_id DESC LIMIT 1")))
-        "and never stored")))
+        "and never stored")
+    (post-notice k :channel "web" :audience "operator" :text "Brief is ready. · Thu 06:31 EST")
+    (is (not (search "06:31 EST" (sql-value (kernel-db k) "SELECT rendered FROM working_dialogue WHERE kind='notice' ORDER BY event_id DESC LIMIT 1")))
+        "a notice is guarded too (Angel)")))
 
 (run-suite "mind-dialogue")
