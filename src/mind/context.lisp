@@ -187,6 +187,7 @@ animations it can perform.")
 
 (defparameter *doorway-max-doings* 6 "Maximum between-scenes ended thoughts shown in one doorway card.")
 (defparameter *doorway-max-exchanges* 3 "Maximum operator-anchored exchanges shown in a closed-scene card.")
+(defparameter *doorway-max-older-scenes* 3 "Maximum earlier closed scenes shown as 1-line cues before the just-closed scene.")
 
 (defun %format-gap-duration (seconds)
   "Human-readable elapsed gap duration for SECONDS (e.g. \"48m\", \"1h 17m\", \"2d 3h\")."
@@ -297,9 +298,34 @@ tail never crowds out what was said to the agent."
                   (push (fmt (aref vec idx)) lines)
                   (setf prev idx)))))))))
 
-(defun %render-doorway-card (kernel prior-rows gap-seconds next-at doings total-doings)
+(defun %doorway-older-scene-line (kernel scene-rows)
+  "One self-contained closed-scene cue line for an older closed scene in operator-local time."
+  (let* ((first-row (first scene-rows))
+         (last-row (car (last scene-rows)))
+         (first-id (dialogue-row-event-id first-row))
+         (last-id (dialogue-row-event-id last-row))
+         (first-stamp (or (and (dialogue-row-at first-row) (ignore-errors (turn-time kernel (dialogue-row-at first-row)))) "earlier"))
+         (last-stamp (or (and (dialogue-row-at last-row) (ignore-errors (turn-time kernel (dialogue-row-at last-row)))) "earlier"))
+         (spoken (remove-if (lambda (r) (equal (dialogue-row-speaker r) +overheard-speaker+)) scene-rows))
+         (first-op (find-if-not (lambda (r) (member (dialogue-row-kind r) '("reply" "notice") :test #'equal)) spoken))
+         (cue (cond (first-op
+                     (format nil "~a opened: ~s"
+                             (dialogue-row-speaker first-op)
+                             (%first-part (%doorway-turn-snippet first-op) 120)))
+                    (spoken
+                     (format nil "I noted (then): ~s"
+                             (%first-part (%doorway-turn-snippet (first spoken)) 120)))
+                    (t "overheard speech only"))))
+    (format nil "- Closed scene · ~a~:[–~a~;~*~] · ~d turn~:p · events #~d~:[–#~d~;~*~] — ~a"
+            first-stamp (equal first-stamp last-stamp) last-stamp
+            (length scene-rows)
+            first-id (= first-id last-id) last-id
+            cue)))
+
+(defun %render-doorway-card (kernel prior-rows gap-seconds next-at doings total-doings &optional older-scenes)
   "Render a light, provenance-stamped role=user doorway card collapsing PRIOR-ROWS
-plus any substantive between-scenes DOINGS into chronological turn position."
+plus optional 1-line cues for OLDER-SCENES and substantive between-scenes DOINGS
+into chronological turn position."
   (let* ((first-row (first prior-rows))
          (last-row (car (last prior-rows)))
          (first-id (dialogue-row-event-id first-row))
@@ -309,20 +335,25 @@ plus any substantive between-scenes DOINGS into chronological turn position."
          (next-stamp (or (and next-at (ignore-errors (turn-time kernel next-at))) "now"))
          (gap-label (%format-gap-duration gap-seconds))
          (cues (%doorway-scene-cues kernel prior-rows))
+         (older-block
+           (when older-scenes
+             (format nil "[Earlier closed scenes · ledger-replay, not a transcript]~%~{~a~^~%~}"
+                     (mapcar (lambda (s) (%doorway-older-scene-line kernel s)) older-scenes))))
          (scene-block
            (format nil "[Earlier scene closed · ~a~:[–~a~;~*~] · ~d turn~:p · events #~d~:[–#~d~;~*~] · ledger-replay, not live turns]~%Closed ~a before the next message.~%~{~a~^~%~}"
                    first-stamp (equal first-stamp last-stamp) last-stamp
                    (length prior-rows)
                    first-id (= first-id last-id) last-id
-                   gap-label cues)))
+                   gap-label cues))
+         (base (if older-block (format nil "~a~%~%~a" older-block scene-block) scene-block)))
     (if (null doings)
-        scene-block
+        base
         (let* ((first-tid (first (first doings)))
                (last-tid (first (car (last doings))))
                (shown (length doings))
                (doing-lines (mapcar (lambda (r) (%doorway-doing-line kernel r)) doings)))
           (format nil "~a~%~%[In the meantime · ~a–~a (~a) · thoughts #~d~:[..#~d~;~*~]~a · recollection, not live tool output]~%~{~a~^~%~}"
-                  scene-block last-stamp next-stamp gap-label
+                  base last-stamp next-stamp gap-label
                   first-tid (= first-tid last-tid) last-tid
                   (if (> total-doings shown) (format nil " (latest ~d of ~d)" shown total-doings) "")
                   doing-lines)))))
@@ -336,16 +367,17 @@ plus any substantive between-scenes DOINGS into chronological turn position."
 
 (defun %find-latest-doorway (kernel audience chron current-at exclude-thought-id)
   "Find the most recent scene break across CHRON (oldest-first dialogue rows) and
-CURRENT-AT. Returns (values closed-scene current gap-seconds next-at doings total-doings),
-where CLOSED-SCENE contains only the single scene that just closed (since the previous
-break, never swallowing older already-separated scenes), or NIL when continuous."
+CURRENT-AT. Returns (values closed-scene current gap-seconds next-at doings
+total-doings older-scenes), where CLOSED-SCENE is the single scene that just
+closed and OLDER-SCENES lists up to *doorway-max-older-scenes* earlier closed
+scenes (oldest first), or NIL when continuous."
   (let ((break-min (setting kernel "dialogue.scene_break_minutes"))
         (gap-hours (setting kernel "dialogue.gap_marker_hours")))
     (when (and (plusp break-min) chron)
       (let ((break-sec (* break-min 60))
             (long-sec (* gap-hours 3600))
             (anchor-at nil)
-            (prev-split 0)
+            (splits '())
             (best nil))
         (flet ((check-gap (split-idx prev-at next-at)
                  (when (and prev-at next-at)
@@ -356,8 +388,8 @@ break, never swallowing older already-separated scenes), or NIL when continuous.
                        (multiple-value-bind (doings total any-ended)
                            (%scene-gap-doings kernel audience prev-at next-at :exclude exclude-thought-id)
                          (when (or any-ended (>= gap long-sec))
-                           (when best (setf prev-split (first best)))
-                           (setf best (list split-idx prev-split gap next-at doings total)))))))))
+                           (push split-idx splits)
+                           (setf best (list split-idx gap next-at doings total)))))))))
           (loop for row in chron
                 for idx from 0
                 for at = (dialogue-row-at row)
@@ -370,9 +402,23 @@ break, never swallowing older already-separated scenes), or NIL when continuous.
           (when (and anchor-at current-at)
             (check-gap (length chron) anchor-at current-at)))
         (when best
-          (destructuring-bind (split-idx scene-start gap next-at doings total) best
-            (when (> split-idx scene-start)
-              (values (subseq chron scene-start split-idx) (subseq chron split-idx) gap next-at doings total))))))))
+          (destructuring-bind (split-idx gap next-at doings total) best
+            (let* ((ordered (nreverse splits))
+                   (prior-splits (butlast ordered))
+                   (scene-start (or (car (last prior-splits)) 0)))
+              (when (> split-idx scene-start)
+                (let* ((all-older
+                         (loop for start = 0 then end
+                               for end in prior-splits
+                               when (> end start)
+                               collect (subseq chron start end)))
+                       (older-scenes
+                         (if (> (length all-older) *doorway-max-older-scenes*)
+                             (last all-older *doorway-max-older-scenes*)
+                             all-older)))
+                  (values (subseq chron scene-start split-idx)
+                          (subseq chron split-idx)
+                          gap next-at doings total older-scenes))))))))))
 
 (defun %format-as-message-row (kernel row)
   "Render one dialogue ROW as (text tokens role) for :as-messages t, or NIL if empty."
@@ -398,11 +444,11 @@ break, never swallowing older already-separated scenes), or NIL when continuous.
                                  :token-budget (if as-messages (* 2 max) max)
                                  :before-id before)))
     (if as-messages
-        (multiple-value-bind (closed-scene current gap-seconds next-at doings total-doings)
+        (multiple-value-bind (closed-scene current gap-seconds next-at doings total-doings older-scenes)
             (%find-latest-doorway kernel audience chron (%dialogue-source-at kernel request)
                                   (or (getf request :thought-id) 0))
           (if closed-scene
-              (let* ((card (%render-doorway-card kernel closed-scene gap-seconds next-at doings total-doings))
+              (let* ((card (%render-doorway-card kernel closed-scene gap-seconds next-at doings total-doings older-scenes))
                      (card-tokens (estimate-tokens card))
                      (card-item (list card card-tokens "user"))
                      (live-newest (nreverse (loop for row in current

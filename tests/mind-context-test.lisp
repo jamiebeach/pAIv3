@@ -494,14 +494,15 @@
             "scene_break_minutes=0 disables doorway cards")))))
 
 (deftest doorway-card-scopes-to-just-closed-scene-pairs-operator-turns-and-survives-budget
-  ;; Dagney #85 review fixes:
-  ;; 1. Multi-scene history: card covers ONLY the single scene that just closed, not older scenes.
+  ;; Stage 2 Baseline (v3-whh):
+  ;; 1. Multi-scene history: just-closed card covers ONLY Scene 2 (5 turns), while Scene 1
+  ;;    renders ahead of it as a compact 1-line older-scene cue (never merged into Scene 2).
   ;; 2. Reply-heavy tail: cues anchor on operator turns paired with replies so operator turns are never crowded out.
   ;; 3. Budget reservation: card survives even when the current scene approaches the slot token budget.
   (with-clock
     (with-temp-kernel (k)
       (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator"))
-      ;; Scene 1 (older scene — must NOT be swallowed into Scene 2's closed card)
+      ;; Scene 1 (older scene — rendered as 1-line cue ahead of Scene 2, not merged into Scene 2)
       (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "OLD_SCENE_1_MARKER about Tuesday errands."
                     :origin (obj "principal_type" "operator"))
       (deliver-reply k :channel "web" :audience "operator" :text "Got Tuesday errands noted.")
@@ -527,12 +528,71 @@
                                   :origin (obj "principal_type" "operator")))
              (id-now (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-now)))
              (chat (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-now) nil)))
-             (first-msg (obj-get (first chat) "content")))
-        (is (search "[Earlier scene closed" first-msg) "doorway card survives long current scene via budget reservation")
+             (first-msg (obj-get (first chat) "content"))
+             (pos-older (search "[Earlier closed scenes · ledger-replay, not a transcript]" first-msg))
+             (pos-s1 (search "OLD_SCENE_1_MARKER" first-msg))
+             (pos-closed (search "[Earlier scene closed" first-msg)))
+        (is pos-older "older closed scene header present")
+        (is pos-closed "doorway card survives long current scene via budget reservation")
+        (is (and pos-older pos-s1 pos-closed (< pos-older pos-s1 pos-closed))
+            "Scene 1 stays in the older-scenes 1-line section ahead of Scene 2's card")
+        (is (search "- Closed scene · " first-msg) "older scene carries self-contained closed tag")
+        (is (search "Sam opened: \"OLD_SCENE_1_MARKER about Tuesday errands.\"" first-msg))
         (is (search "SCENE_2_OPERATOR_ASK" first-msg) "operator turn preserved despite 4 trailing replies/notices")
         (is (search "Wednesday dinner reply one." first-msg) "operator turn paired with its reply")
-        (is (not (search "OLD_SCENE_1_MARKER" first-msg)) "older already-separated scene not swallowed into card")
-        (is (search "5 turns" first-msg) "turn count reflects only Scene 2 (5 turns), not Scene 1 + Scene 2")))))
+        (is (search "5 turns" (subseq first-msg pos-closed))
+            "just-closed card turn count reflects only Scene 2 (5 turns), not Scene 1 + Scene 2")))))
+
+(deftest doorway-card-caps-older-scenes-and-keeps-prior-chat-across-proactive-notices
+  ;; Stage 2 Baseline Option (b) (v3-whh): up to 3 older closed scenes render as
+  ;; self-contained 1-line cues (oldest beyond 3 dropped), so proactive morning notices
+  ;; never evict the last real operator conversation from the doorway card.
+  (with-clock
+    (with-temp-kernel (k)
+      (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator"))
+      ;; Scene 1 (4th older scene — beyond the 3-scene cap, must be dropped)
+      (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "SCENE_1_DROPPED_MARKER from Monday."
+                    :origin (obj "principal_type" "operator"))
+      (deliver-reply k :channel "web" :audience "operator" :text "Monday reply.")
+      (advance (* 8 3600))
+      ;; Scene 2 (older #1: real operator conversation)
+      (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "SCENE_2_EVENING_CHAT about workshop shelves."
+                    :origin (obj "principal_type" "operator"))
+      (deliver-reply k :channel "web" :audience "operator" :text "Measured the shelf brackets.")
+      (advance (* 8 3600))
+      ;; Scene 3 (older #2: proactive notice only)
+      (post-notice k :channel "web" :audience "operator" :text "SCENE_3_MORNING_BRIEF ready for review.")
+      (advance (* 8 3600))
+      ;; Scene 4 (older #3: real operator conversation)
+      (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "SCENE_4_MIDDAY_CHECK on lumber delivery."
+                    :origin (obj "principal_type" "operator"))
+      (deliver-reply k :channel "web" :audience "operator" :text "Delivery is slated for Friday.")
+      (advance (* 8 3600))
+      ;; Scene 5 (just-closed scene: proactive notice only)
+      (post-notice k :channel "web" :audience "operator" :text "SCENE_5_LATEST_NOTICE reminder before lunch.")
+      (advance (* 8 3600))
+      ;; Scene 6 (live incoming operator turn)
+      (let* ((t-live (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Picking up where we left off."
+                                   :origin (obj "principal_type" "operator")))
+             (id-live (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-live)))
+             (chat (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-live) nil)))
+             (card (obj-get (first chat) "content"))
+             (p2 (search "SCENE_2_EVENING_CHAT" card))
+             (p3 (search "SCENE_3_MORNING_BRIEF" card))
+             (p4 (search "SCENE_4_MIDDAY_CHECK" card))
+             (p-closed (search "[Earlier scene closed" card))
+             (p5 (search "SCENE_5_LATEST_NOTICE" card)))
+        (is (equal '("user") (mapcar (lambda (m) (obj-get m "role")) chat))
+            "all closed and older scenes stay inside role=user")
+        (is (not (search "SCENE_1_DROPPED_MARKER" card)) "oldest scene beyond 3-scene cap dropped")
+        (is (and p2 p3 p4 p-closed p5 (< p2 p3 p4 p-closed p5))
+            "older scenes render in chronological order ahead of the just-closed scene")
+        (is (search "I noted (then): \"SCENE_3_MORNING_BRIEF ready for review.\"" card)
+            "proactive-notice-only older scene labelled with I noted (then)")
+        (is (search "Sam opened: \"SCENE_2_EVENING_CHAT about workshop shelves.\"" card)
+            "earlier operator chat survives proactive notices")
+        (is (search "Sam opened: \"SCENE_4_MIDDAY_CHECK on lumber delivery.\"" card))
+        (is (not (search "UTC" card)) "operator-local timestamps only, zero UTC")))))
 
 (deftest doorway-gap-query-uses-index-and-limit
   ;; Query-plan compliance: %scene-gap-doings scans thoughts via thoughts_status_idx, never full table scan.
