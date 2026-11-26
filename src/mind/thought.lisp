@@ -809,8 +809,11 @@ as evidence for the announce judge (Alpha, v3-akg)."
   (declare (ignore mind))
   nil)
 
+;; It opens "Tool error:" so it is told from a real result in what the model
+;; reads, and by %result-failed-p: the failed flag on its step never reaches the
+;; replayed message (Angel, 2026-11-26: only an English sentence marked it).
 (defparameter +lost-result+
-  "Interrupted: this call was recorded but its result never was (the agent stopped or restarted while it ran). It may or may not have taken effect; check before repeating it.")
+  "Tool error: interrupted. This call was recorded but no result ever came back (the agent stopped or restarted while it ran), so this is not the tool's answer. It may or may not have taken effect; check before repeating it.")
 
 (defun %lost-calls (kernel thought messages)
   "Of the calls MESSAGES still await, those no sub-thought is alive to answer,

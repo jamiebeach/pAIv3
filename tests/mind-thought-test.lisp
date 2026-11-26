@@ -910,6 +910,11 @@ unsupported unless a call tried the workspace by its own path and failed."
                    (format nil "src/mind/thought.lisp lines 650-680: ~a \"not found\" \"denied\"" (make-string 400 :initial-element #\x))))
     (is (not (pai-v3.mind::%result-failed-p r)) r)))
 
+(deftest an-interrupted-call-reads-as-an-error
+  ;; Angel: a lost call's stand-in result was told from a real one only by prose.
+  (is (search "Tool error:" pai-v3.mind::+lost-result+))
+  (is (pai-v3.mind::%result-failed-p pai-v3.mind::+lost-result+) "counted as failed, so it is kept as a receipt"))
+
 (deftest the-failed-call-is-kept-however-many-follow
   ;; Alpha: cut to the newest forty, the call that answered could fall off.
   (with-temp-kernel (k)
