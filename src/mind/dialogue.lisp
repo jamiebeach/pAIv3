@@ -171,8 +171,10 @@ when silence since the previous turn crossed dialogue.gap_marker_hours."
 
 (defun %gap-marker (kernel audience id speaker at)
   "\"[it's been N hours since SPEAKER's last message]\" when the previous turn in AUDIENCE is long enough ago, or NIL."
-  (let* ((before (sql-value (kernel-db kernel) "SELECT at FROM working_dialogue WHERE audience=?1 AND event_id<?2 AND kind=?3 ORDER BY event_id DESC LIMIT 1"
-                            audience id "turn"))
+  ;; Overheard speech is not a message to her (Angel, 2026-11-26: a meeting
+  ;; marked overheard became the base of the gap, and the gap came out short).
+  (let* ((before (sql-value (kernel-db kernel) "SELECT at FROM working_dialogue WHERE audience=?1 AND event_id<?2 AND kind=?3 AND speaker<>?4 ORDER BY event_id DESC LIMIT 1"
+                            audience id "turn" +overheard-speaker+))
          (hours (and before (/ (- (parse-iso8601 at) (parse-iso8601 before)) 3600))))
     (when (and hours (>= hours (setting kernel "dialogue.gap_marker_hours")))
       (format nil "[it's been ~a since ~a's last message]~%"
