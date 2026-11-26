@@ -42,6 +42,7 @@
                  (:file "schedule")
                  (:file "notes")
                  (:file "summary")
+                 (:file "scenes")
                  (:file "consolidation")
                  (:file "grants")
                  (:file "vectors")

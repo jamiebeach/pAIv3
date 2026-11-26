@@ -48,6 +48,8 @@
    ;; images (images.lisp)
    #:store-image
    #:run-periodic #:*periodic-hooks* #:*quiet-starters* #:request-summaries #:working-summary #:*activity-hook* #:*activity-listeners* #:*progress-hook*
+   ;; scenes (scenes.lisp)
+   #:request-scene-summaries #:scene-summary-for #:scene-summary-between #:latest-scene-summary #:recent-scene-summaries
    #:add-schedule #:cancel-schedule #:run-due-schedules #:cron-next #:local-slot #:local-to-universal
    ;; context
    #:assemble-context #:define-context-profile #:define-slot-source #:*task-head-notes*

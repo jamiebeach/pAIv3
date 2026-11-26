@@ -363,8 +363,8 @@
              (last-asst (find "assistant" (reverse chat-same) :key (lambda (m) (obj-get m "role")) :test #'equal)))
         (is (search "You're welcome." (obj-get last-asst "content")))
         (is (search "One more update." (obj-get last-asst "content")) "consecutive assistant messages coalesce"))
-      ;; 3. After an 8-hour silence, the earlier scene closes into a doorway card,
-      ;;    consecutive unanswered user turns coalesce, and the gap marker survives.
+      ;; 3. After an 8-hour silence with no LLM scene summary yet, turns stay intact
+      ;;    (no partial-string card fabricated), unanswered user turns coalesce, and gap marker survives.
       (advance (* 8 3600))
       (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Back again."
                     :origin (obj "principal_type" "operator"))
@@ -378,7 +378,7 @@
         (is (equal "user" (car (last roles))) "always ends with user")
         (is (loop for (a b) on roles while b never (equal a b)) "strictly alternating roles")
         (let ((last-user (obj-get (car (last chat2)) "content")))
-          (is (search "[Earlier scene closed" last-user) "8h silence closes earlier scene into doorway card")
+          (is (not (search "[Since we last talked" last-user)) "never fabricates partial-string card before LLM summary")
           (is (search "it's been 8 hours since Sam's last message" last-user) "gap marker kept")
           (is (search "Back again." last-user) "unanswered prior user turn coalesces with current turn")
           (is (search "How did the night go?" last-user))))
@@ -387,226 +387,268 @@
         (is (= 3 (length priv)))
         (is (search "## Recent conversation" (obj-get (second priv) "content")))))))
 
-(deftest doorway-card-collapses-closed-scene-and-interleaves-gap-doings
-  ;; Stage 2 Baseline (v3-whh / Rev 3 §0.2): silence >= dialogue.scene_break_minutes
-  ;; with at least one non-mechanical ended thought in the gap collapses earlier turns
-  ;; into a light role=user doorway card carrying concrete recorded substance (zero
-  ;; hollow stubs, zero UTC, zero live assistant turns from the closed scene).
-  (with-clock
-    (with-temp-kernel (k)
-      (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator"))
-      (receive-turn k :channel "web" :audience "operator" :speaker "Sam"
-                    :text "Thinking about taking a hot bath, my shoulders are sore."
-                    :origin (obj "principal_type" "operator"))
-      (deliver-reply k :channel "web" :audience "operator"
-                     :text "Nine o'clock — plenty of evening left, go enjoy the soak!")
-      ;; 20 min later: one real quiet-time thought (with concrete outcome) and one mechanical review.
-      (advance (* 20 60))
-      (let ((real-tid (request-thought k "introspection" "Free time. Read acoustics notes." :audience "operator"))
-            (mech-tid (request-thought k "work" "Check ONE proposed post for the crew forum." :audience "operator")))
-        (append! k "thought.ended" (obj "thought_id" real-tid "outcome" "concluded"
-                                        "summary" "Compared oak vs pine echo times in the timber-frame acoustics notes."))
-        (append! k "thought.ended" (obj "thought_id" mech-tid "outcome" "concluded"
-                                        "summary" "{\"decision\":\"send\"}")))
-      ;; 55 min later (75 min total >= 45 min default, < 6h gap marker): Scene 2 opens.
-      (advance (* 55 60))
-      (let* ((t2 (receive-turn k :channel "web" :audience "operator" :speaker "Sam"
-                               :text "Back from the bath — how are things?"
-                               :origin (obj "principal_type" "operator")))
-             (id2 (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t2)))
-             (chat (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id2) nil)))
-             (user-text (obj-get (first chat) "content")))
-        (is (equal '("user") (mapcar (lambda (m) (obj-get m "role")) chat))
-            "closed prior scene leaves zero live assistant turns before the new scene")
-        (is (search "[Earlier scene closed" user-text))
-        (is (search "ledger-replay, not live turns]" user-text))
-        (is (search "Closed 1h 15m before the next message." user-text))
-        (is (search "I replied (then):" user-text))
-        (is (search "[In the meantime" user-text))
-        (is (search "recollection, not live tool output]" user-text))
-        (is (search "Compared oak vs pine echo times" user-text) "concrete recorded outcome preserved")
-        (is (not (search "Reviewed a draft" user-text)) "mechanical draft-review thought omitted")
-        (is (not (search "UTC" user-text)) "operator-local time only, never UTC")
-        (is (search "Back from the bath" user-text)))
-      ;; Continuing inside Scene 2 keeps live alternating turns with the doorway card ahead of Scene 2.
-      (deliver-reply k :channel "web" :audience "operator" :text "Welcome back! Quiet evening here.")
-      (advance (* 3 60))
-      (let* ((t3 (receive-turn k :channel "web" :audience "operator" :speaker "Sam"
-                               :text "Glad to hear it."
-                               :origin (obj "principal_type" "operator")))
-             (id3 (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t3)))
-             (chat3 (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id3) nil))))
-        (is (equal '("user" "assistant" "user") (mapcar (lambda (m) (obj-get m "role")) chat3)))
-        (is (search "[Earlier scene closed" (obj-get (first chat3) "content")))
-        (is (search "Back from the bath" (obj-get (first chat3) "content")))
-        (is (search "Welcome back!" (obj-get (second chat3) "content")))
-        (is (not (search "Nine o'clock" (obj-get (second chat3) "content"))) "closed scene stays out of live assistant")))))
+(defun %fake-scene-transport (fn)
+  "Mock LLM transport calling FN with parsed messages and returning its reply string."
+  (lambda (url headers body &key stream-fn timeout)
+    (declare (ignore url headers stream-fn timeout))
+    (let ((reply (funcall fn (obj-get (json-parse body) "messages"))))
+      (values 200 nil (json-encode (obj "choices" (list (obj "message" (obj "role" "assistant" "content" reply)
+                                                             "finish_reason" "stop"))
+                                        "usage" (obj "prompt_tokens" 120 "completion_tokens" 45 "cost" 0.0001)))))))
 
-(deftest doorway-card-guards-activity-requirement-overheard-audience-and-multi-day-gaps
-  (with-clock
-    (with-temp-kernel (k)
-      (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator"))
-      (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Heading out for a drive."
-                    :origin (obj "principal_type" "operator"))
-      (deliver-reply k :channel "web" :audience "operator" :text "Drive safe!")
-      ;; 1. 70 min gap with ZERO ended thoughts (< 6h): stays one continuous scene (time + activity required).
-      (advance (* 70 60))
-      (let* ((t-drive (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Still on the road."
-                                    :origin (obj "principal_type" "operator")))
-             (id-drive (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-drive)))
-             (chat-drive (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-drive) nil))))
-        (is (equal '("user" "assistant" "user") (mapcar (lambda (m) (obj-get m "role")) chat-drive))
-            "gap without intervening ended thought does not close the scene"))
-      ;; 2. Overheard speech in the gap does not reset the gap anchor, peer thoughts never leak,
-      ;;    and a multi-day gap (> 24h context.activity_hours) still surfaces its gap doings directly.
-      (deliver-reply k :channel "web" :audience "operator" :text "Talk when you arrive.")
-      (advance (* 30 3600)) ; 30 hours later (beyond 24h :activity window)
-      (let ((op-tid (request-thought k "introspection" "Free time. Workshop notes." :audience "operator"))
-            (empty-tid (request-thought k "introspection" "Quiet time, with nothing in hand." :audience "operator"))
-            (peer-tid (request-thought k "work" "Private peer coordination." :audience "peer:beta"))
-            (oh (receive-turn k :channel "voice" :audience "operator" :speaker "Sam" :text "background meeting chatter"
-                              :origin (obj "principal_type" "operator"))))
-        (append! k "thought.ended" (obj "thought_id" op-tid "outcome" "concluded"
-                                        "summary" "Sorted the weekend timber measurements."))
-        (append! k "thought.ended" (obj "thought_id" empty-tid "outcome" "concluded" "summary" ""))
-        (append! k "thought.ended" (obj "thought_id" peer-tid "outcome" "concluded"
-                                        "summary" "SYNTHETIC_PEER_SECRET"))
-        (append! k "dialogue.overheard" (obj "audience" "operator" "event_ids" (list (event-id oh))
-                                             "from" (now-iso8601) "to" (now-iso8601) "note" "meeting")))
-      (advance (* 10 60)) ; only 10 min after overheard, but >30h after last directed turn!
-      (let* ((t-back (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Made it back."
-                                   :origin (obj "principal_type" "operator")))
-             (id-back (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-back)))
-             (chat-back (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-back) nil)))
-             (card (obj-get (first chat-back) "content")))
-        (is (search "[Earlier scene closed" card) "overheard turn did not reset the gap anchor")
-        (is (search "Sorted the weekend timber measurements." card) "multi-day gap doing found independent of :activity")
-        (is (not (search "(no conclusion recorded)" card)) "empty-outcome thoughts dropped instead of hollow stubs")
-        (is (not (search "Quiet time, letting my mind wander" card)) "zero-substance thought omitted from recollection lines")
-        (is (not (search "SYNTHETIC_PEER_SECRET" card)) "peer audience thoughts never leak into operator doorway card"))
-      ;; 3. Setting dialogue.scene_break_minutes=0 disables doorway cards cleanly.
-      (change-setting k "dialogue.scene_break_minutes" 0 :origin (obj "principal_type" "operator"))
-      (let* ((t-off (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Check toggle."
-                                  :origin (obj "principal_type" "operator")))
-             (id-off (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-off)))
-             (chat-off (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-off) nil))))
-        (is (notany (lambda (m) (search "[Earlier scene closed" (or (obj-get m "content") ""))) chat-off)
-            "scene_break_minutes=0 disables doorway cards")))))
+(defun %drain-scene-work (k)
+  (loop repeat 20 until (eq :idle (run-scheduler-step k))))
 
-(deftest doorway-card-scopes-to-just-closed-scene-pairs-operator-turns-and-survives-budget
-  ;; Stage 2 Baseline (v3-whh):
-  ;; 1. Multi-scene history: just-closed card covers ONLY Scene 2 (5 turns), while Scene 1
-  ;;    renders ahead of it as a compact 1-line older-scene cue (never merged into Scene 2).
-  ;; 2. Reply-heavy tail: cues anchor on operator turns paired with replies so operator turns are never crowded out.
-  ;; 3. Budget reservation: card survives even when the current scene approaches the slot token budget.
+(deftest doorway-card-renders-llm-scene-summaries-with-ephemeral-bridge
+  ;; Stage 2 (v3-whh): off-hot-path LLM scene summaries power the doorway card with
+  ;; zero partial-string concatenation, zero machinery IDs, zero raw prompt reasons,
+  ;; and a render-time-only "(continuing)" bridge keeping the incoming turn separate.
   (with-clock
     (with-temp-kernel (k)
-      (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator"))
-      ;; Scene 1 (older scene — rendered as 1-line cue ahead of Scene 2, not merged into Scene 2)
-      (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "OLD_SCENE_1_MARKER about Tuesday errands."
-                    :origin (obj "principal_type" "operator"))
-      (deliver-reply k :channel "web" :audience "operator" :text "Got Tuesday errands noted.")
-      ;; Break 1 (8 hours)
-      (advance (* 8 3600))
-      ;; Scene 2 (the scene that just closed, with a reply/notice-heavy tail!)
-      (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "SCENE_2_OPERATOR_ASK about Wednesday dinner."
-                    :origin (obj "principal_type" "operator"))
-      (deliver-reply k :channel "web" :audience "operator" :text "Wednesday dinner reply one.")
-      (post-notice k :channel "web" :audience "operator" :text "Proactive notice two.")
-      (post-notice k :channel "web" :audience "operator" :text "Proactive notice three.")
-      (post-notice k :channel "web" :audience "operator" :text "Proactive notice four.")
-      ;; Break 2 (8 hours)
-      (advance (* 8 3600))
-      ;; Scene 3 (long current scene that fills ~3800+ tokens so naive oldest-first trim would drop the card!)
-      (dotimes (i 18)
+      (let* ((calls '())
+             (*thought-provider*
+               (make-provider-profile
+                :name "test" :base-url "http://fake" :model "small-summary-m"
+                :transport (%fake-scene-transport
+                            (lambda (msgs)
+                              (push msgs calls)
+                              (let ((prompt (obj-get (second msgs) "content")))
+                                (if (search "Finished conversation:" prompt)
+                                    "Sam mentioned heading for a hot bath because their shoulders were sore, and I wished them a good soak."
+                                    "On my own while Sam soaked, I compared oak and pine echo times in the timber-frame acoustics notes."))))))
+             (*budget* (list :daily-microusd 100000000 :operator-reserve 0.2)))
+        (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator"))
         (receive-turn k :channel "web" :audience "operator" :speaker "Sam"
-                      :text (format nil "Long current-scene turn ~d: ~a" i (make-string 380 :initial-element #\a))
+                      :text "Thinking about taking a hot bath, my shoulders are sore."
                       :origin (obj "principal_type" "operator"))
         (deliver-reply k :channel "web" :audience "operator"
-                       :text (format nil "Long current-scene reply ~d: ~a" i (make-string 380 :initial-element #\b))))
-      (let* ((t-now (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Still in Scene 3."
-                                  :origin (obj "principal_type" "operator")))
-             (id-now (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-now)))
-             (chat (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-now) nil)))
-             (first-msg (obj-get (first chat) "content"))
-             (pos-older (search "[Earlier closed scenes · ledger-replay, not a transcript]" first-msg))
-             (pos-s1 (search "OLD_SCENE_1_MARKER" first-msg))
-             (pos-closed (search "[Earlier scene closed" first-msg)))
-        (is pos-older "older closed scene header present")
-        (is pos-closed "doorway card survives long current scene via budget reservation")
-        (is (and pos-older pos-s1 pos-closed (< pos-older pos-s1 pos-closed))
-            "Scene 1 stays in the older-scenes 1-line section ahead of Scene 2's card")
-        (is (search "- Closed scene · " first-msg) "older scene carries self-contained closed tag")
-        (is (search "Sam opened: \"OLD_SCENE_1_MARKER about Tuesday errands.\"" first-msg))
-        (is (search "SCENE_2_OPERATOR_ASK" first-msg) "operator turn preserved despite 4 trailing replies/notices")
-        (is (search "Wednesday dinner reply one." first-msg) "operator turn paired with its reply")
-        (is (search "5 turns" (subseq first-msg pos-closed))
-            "just-closed card turn count reflects only Scene 2 (5 turns), not Scene 1 + Scene 2")))))
+                       :text "Nine o'clock — plenty of evening left, go enjoy the soak!")
+        ;; 20 min later: one substantive quiet-time thought + one mechanical review.
+        (advance (* 20 60))
+        (let ((real-tid (request-thought k "introspection" "Free time. Read acoustics notes." :audience "operator"))
+              (mech-tid (request-thought k "work" "Check ONE proposed post for the crew forum." :audience "operator")))
+          (append! k "thought.ended" (obj "thought_id" real-tid "outcome" "concluded"
+                                          "summary" "Compared oak vs pine echo times in the timber-frame acoustics notes."))
+          (append! k "thought.ended" (obj "thought_id" mech-tid "outcome" "concluded"
+                                          "summary" "{\"decision\":\"send\"}")))
+        ;; 55 min later (75 min total >= 45 min break): run off-hot-path scene summarization.
+        (advance (* 55 60))
+        (request-scene-summaries k)
+        (%drain-scene-work k)
+        (is (= 2 (length calls)) "one conversation summary + one between-scenes summary")
+        ;; Incoming turn in Scene 2 sees the clean LLM doorway card + ephemeral bridge + separate user turn.
+        (let* ((t2 (receive-turn k :channel "web" :audience "operator" :speaker "Sam"
+                                 :text "Back from the bath — how are things?"
+                                 :origin (obj "principal_type" "operator")))
+               (id2 (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t2)))
+               (chat (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id2) nil)))
+               (roles (mapcar (lambda (m) (obj-get m "role")) chat))
+               (card (obj-get (first chat) "content"))
+               (bridge (obj-get (second chat) "content"))
+               (live-turn (obj-get (third chat) "content")))
+          (is (equal '("user" "assistant" "user") roles)
+              "doorway card, ephemeral assistant bridge, and operator's live turn stay 3 distinct messages")
+          (is (cl-ppcre:scan "^\\[Since we last talked — [A-Z][a-z]{2} [0-9]{4}-[0-9]{2}-[0-9]{2} " card)
+              "header carries full operator-local calendar date")
+          (is (search "1h 15m ago]" card))
+          (is (search "Our last conversation (summary): Sam mentioned heading for a hot bath" card))
+          (is (search "Since then (summary): On my own while Sam soaked, I compared oak and pine echo times" card))
+          (is (not (search "events #" card)) "no machinery event IDs")
+          (is (not (search "thoughts #" card)) "no machinery thought IDs")
+          (is (not (search "ledger-replay" card)) "no ledger-replay jargon")
+          (is (not (search "UTC" card)) "operator-local time only")
+          (is (equal "(continuing)" bridge) "minimal assistant bridge separates card from live greeting")
+          (is (search "Back from the bath" live-turn) "operator's live turn stands as its own message")
+          (is (not (search "Since we last talked" live-turn)) "operator's turn is not glued onto the card")
+          ;; Bridge is strictly render-time: never written to working_dialogue.
+          (is (null (sql-rows (kernel-db k)
+                              "SELECT event_id FROM working_dialogue WHERE audience='operator' AND rendered LIKE '%(continuing)%' LIMIT 1"))
+              "ephemeral bridge never enters working_dialogue"))
+        ;; Continuing inside Scene 2 preserves [user:card, assistant:(continuing), user:turn1, assistant:reply1, user:turn2].
+        (deliver-reply k :channel "web" :audience "operator" :text "Welcome back! Quiet evening here.")
+        (advance (* 3 60))
+        (let* ((t3 (receive-turn k :channel "web" :audience "operator" :speaker "Sam"
+                                 :text "Glad to hear it."
+                                 :origin (obj "principal_type" "operator")))
+               (id3 (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t3)))
+               (chat3 (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id3) nil))))
+          (is (equal '("user" "assistant" "user" "assistant" "user")
+                     (mapcar (lambda (m) (obj-get m "role")) chat3)))
+          (is (search "[Since we last talked" (obj-get (first chat3) "content")))
+          (is (equal "(continuing)" (obj-get (second chat3) "content")))
+          (is (search "Back from the bath" (obj-get (third chat3) "content")))
+          (is (search "Welcome back!" (obj-get (fourth chat3) "content")))
+          (is (search "Glad to hear it." (obj-get (fifth chat3) "content"))))))))
 
-(deftest doorway-card-caps-older-scenes-and-keeps-prior-chat-across-proactive-notices
-  ;; Stage 2 Baseline Option (b) (v3-whh): up to 3 older closed scenes render as
-  ;; self-contained 1-line cues (oldest beyond 3 dropped), so proactive morning notices
-  ;; never evict the last real operator conversation from the doorway card.
+(deftest doorway-card-groups-proactive-notices-and-never-leaks-raw-reasons-or-peers
+  ;; 40-hour gap with 3 proactive notices, an aging-out-of-view raw-prompt thought,
+  ;; an empty-outcome thought, overheard speech, and a peer thought:
+  ;; - notices never evict or masquerade as the last real conversation;
+  ;; - full un-truncated notices (past the salutation) and concrete outcomes reach the between prompt;
+  ;; - raw prompt reasons, bare status words, and peer secrets never enter the prompt or card.
   (with-clock
     (with-temp-kernel (k)
-      (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator"))
-      ;; Scene 1 (4th older scene — beyond the 3-scene cap, must be dropped)
-      (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "SCENE_1_DROPPED_MARKER from Monday."
-                    :origin (obj "principal_type" "operator"))
-      (deliver-reply k :channel "web" :audience "operator" :text "Monday reply.")
-      (advance (* 8 3600))
-      ;; Scene 2 (older #1: real operator conversation)
-      (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "SCENE_2_EVENING_CHAT about workshop shelves."
-                    :origin (obj "principal_type" "operator"))
-      (deliver-reply k :channel "web" :audience "operator" :text "Measured the shelf brackets.")
-      (advance (* 8 3600))
-      ;; Scene 3 (older #2: proactive notice only)
-      (post-notice k :channel "web" :audience "operator" :text "SCENE_3_MORNING_BRIEF ready for review.")
-      (advance (* 8 3600))
-      ;; Scene 4 (older #3: real operator conversation)
-      (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "SCENE_4_MIDDAY_CHECK on lumber delivery."
-                    :origin (obj "principal_type" "operator"))
-      (deliver-reply k :channel "web" :audience "operator" :text "Delivery is slated for Friday.")
-      (advance (* 8 3600))
-      ;; Scene 5 (just-closed scene: proactive notice only)
-      (post-notice k :channel "web" :audience "operator" :text "SCENE_5_LATEST_NOTICE reminder before lunch.")
-      (advance (* 8 3600))
-      ;; Scene 6 (live incoming operator turn)
-      (let* ((t-live (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Picking up where we left off."
-                                   :origin (obj "principal_type" "operator")))
-             (id-live (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-live)))
-             (chat (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-live) nil)))
-             (card (obj-get (first chat) "content"))
-             (p2 (search "SCENE_2_EVENING_CHAT" card))
-             (p3 (search "SCENE_3_MORNING_BRIEF" card))
-             (p4 (search "SCENE_4_MIDDAY_CHECK" card))
-             (p-closed (search "[Earlier scene closed" card))
-             (p5 (search "SCENE_5_LATEST_NOTICE" card)))
-        (is (equal '("user") (mapcar (lambda (m) (obj-get m "role")) chat))
-            "all closed and older scenes stay inside role=user")
-        (is (not (search "SCENE_1_DROPPED_MARKER" card)) "oldest scene beyond 3-scene cap dropped")
-        (is (and p2 p3 p4 p-closed p5 (< p2 p3 p4 p-closed p5))
-            "older scenes render in chronological order ahead of the just-closed scene")
-        (is (search "I noted (then): \"SCENE_3_MORNING_BRIEF ready for review.\"" card)
-            "proactive-notice-only older scene labelled with I noted (then)")
-        (is (search "Sam opened: \"SCENE_2_EVENING_CHAT about workshop shelves.\"" card)
-            "earlier operator chat survives proactive notices")
-        (is (search "Sam opened: \"SCENE_4_MIDDAY_CHECK on lumber delivery.\"" card))
-        (is (cl-ppcre:scan "Closed scene · [A-Z][a-z]{2} [0-9]{4}-[0-9]{2}-[0-9]{2} " card)
-            "older closed-scene cues carry full local calendar dates (no same-weekday collapse)")
-        (is (cl-ppcre:scan "\\[Earlier scene closed · [A-Z][a-z]{2} [0-9]{4}-[0-9]{2}-[0-9]{2} " card)
-            "just-closed scene header carries full local calendar date")
-        (is (not (search "UTC" card)) "operator-local timestamps only, zero UTC")))))
+      (let* ((conv-prompt nil)
+             (between-prompt nil)
+             (*thought-provider*
+               (make-provider-profile
+                :name "test" :base-url "http://fake" :model "small-summary-m"
+                :transport (%fake-scene-transport
+                            (lambda (msgs)
+                              (let ((u (obj-get (second msgs) "content")))
+                                (if (search "Finished conversation:" u)
+                                    (progn (setf conv-prompt u)
+                                           "Sam and I reviewed the workshop roof measurements on Tuesday afternoon.")
+                                    (progn (setf between-prompt u)
+                                           "I sent Sam 3 notes covering the archive scan, the release schedule, and the mirror check. On my own, I sorted the weekend timber measurements.")))))))
+             (*budget* (list :daily-microusd 100000000 :operator-reserve 0.2)))
+        (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator"))
+        ;; Real conversation with Sam
+        (receive-turn k :channel "web" :audience "operator" :speaker "Sam"
+                      :text "Let's review the workshop roof measurements before Thursday."
+                      :origin (obj "principal_type" "operator"))
+        (deliver-reply k :channel "web" :audience "operator"
+                       :text "The span and pitch numbers look solid.")
+        ;; 12h later: Notice 1 (opens with a >40 char salutation — substance is in sentence 2!)
+        (advance (* 12 3600))
+        (post-notice k :channel "web" :audience "operator"
+                     :text "Evening, friend — one find, no reply needed. Found the 1830 acoustics scan in the public archive.")
+        ;; 14h later: Notice 2 + quiet thoughts (aging-out prompt, empty outcome, peer secret, overheard)
+        (advance (* 14 3600))
+        (post-notice k :channel "web" :audience "operator"
+                     :text "Morning note: the library release schedule shifted to next Friday.")
+        (let ((aging-tid (request-thought k "introspection"
+                                          "Quiet time: these thoughts have just left 'What I have been doing', so from now on they are out of view: - [Tue]"
+                                          :audience "operator"))
+              (empty-tid (request-thought k "introspection" "Quiet time, with nothing in hand." :audience "operator"))
+              (peer-tid (request-thought k "work" "Private peer coordination." :audience "peer:beta"))
+              (oh (receive-turn k :channel "voice" :audience "operator" :speaker "Sam"
+                                :text "background meeting chatter" :origin (obj "principal_type" "operator"))))
+          (append! k "thought.ended" (obj "thought_id" aging-tid "outcome" "concluded"
+                                          "summary" "Sorted the weekend timber measurements."))
+          (append! k "thought.ended" (obj "thought_id" empty-tid "outcome" "concluded" "summary" ""))
+          (append! k "thought.ended" (obj "thought_id" peer-tid "outcome" "concluded"
+                                          "summary" "SYNTHETIC_PEER_SECRET"))
+          (append! k "dialogue.overheard" (obj "audience" "operator" "event_ids" (list (event-id oh))
+                                               "from" (now-iso8601) "to" (now-iso8601) "note" "meeting")))
+        ;; 14h later (40h total since last conversation): Notice 3
+        (advance (* 14 3600))
+        (post-notice k :channel "web" :audience "operator"
+                     :text "Quick status: mirror check passed after restart.")
+        (request-scene-summaries k)
+        (%drain-scene-work k)
+        ;; Verify conversation prompt got ONLY the real conversation (never notices or overheard).
+        (is (and conv-prompt (search "workshop roof measurements" conv-prompt)))
+        (is (not (search "1830 acoustics scan" conv-prompt)) "proactive notices excluded from conversation summary")
+        (is (not (search "background meeting chatter" conv-prompt)) "overheard speech excluded")
+        ;; Verify between prompt got full un-truncated notices + concrete outcomes, ZERO raw reasons or peer secrets.
+        (is (and between-prompt (search "Notes I actually sent (3):" between-prompt)))
+        (is (search "Found the 1830 acoustics scan in the public archive." between-prompt)
+            "full notice body preserved past the salutation (not 40-char chopped)")
+        (is (search "Sorted the weekend timber measurements." between-prompt))
+        (is (not (search "these thoughts have just left" between-prompt))
+            "raw internal prompt reason never leaks into between-scenes summary input")
+        (is (not (search "SYNTHETIC_PEER_SECRET" between-prompt)) "peer thoughts never leak")
+        ;; Also verify :activity slot uses the clean +activity-kinds+ label for aging-out thoughts.
+        (let ((act-line (pai-v3.mind::%activity-line
+                         k "Quiet time: these thoughts have just left 'What I have been doing', so from now on they are out of view: - [Tue]"
+                         "Sorted the weekend timber measurements." "ended" (now-iso8601))))
+          (is (search "Looked over thoughts aging out of view" act-line))
+          (is (not (search "these thoughts have just left" act-line))))
+        ;; Incoming greeting after 40h sees clean card + (continuing) + greeting as its own turn.
+        (let* ((t-now (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Hey there!"
+                                    :origin (obj "principal_type" "operator")))
+               (id-now (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-now)))
+               (chat (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-now) nil))))
+          (is (equal '("user" "assistant" "user") (mapcar (lambda (m) (obj-get m "role")) chat)))
+          (is (search "40h ago]" (obj-get (first chat) "content")))
+          (is (search "workshop roof measurements" (obj-get (first chat) "content")))
+          (is (search "I sent Sam 3 notes" (obj-get (first chat) "content")))
+          (is (equal "(continuing)" (obj-get (second chat) "content")))
+          (is (search "Hey there!" (obj-get (third chat) "content"))))
+        ;; Setting dialogue.scene_break_minutes=0 disables doorway cards cleanly.
+        (change-setting k "dialogue.scene_break_minutes" 0 :origin (obj "principal_type" "operator"))
+        (let* ((t-off (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Toggle check."
+                                    :origin (obj "principal_type" "operator")))
+               (id-off (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-off)))
+               (chat-off (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-off) nil))))
+          (is (notany (lambda (m) (search "[Since we last talked" (or (obj-get m "content") ""))) chat-off)))))))
 
-(deftest doorway-gap-query-uses-index-and-limit
-  ;; Query-plan compliance: %scene-gap-doings scans thoughts via thoughts_status_idx, never full table scan.
+(deftest scene-summaries-are-audience-general-and-cover-independent-stretches-and-budget
+  ;; Scenes apply across operator chats, peer chats (strictly isolated), pure independent
+  ;; work/research/rumination stretches with zero prior conversation, and survive long
+  ;; current-scene budgets via budget reservation.
+  (with-clock
+    (with-temp-kernel (k)
+      (let* ((*thought-provider*
+               (make-provider-profile
+                :name "test" :base-url "http://fake" :model "small-summary-m"
+                :transport (%fake-scene-transport
+                            (lambda (msgs)
+                              (let ((u (obj-get (second msgs) "content")))
+                                (cond ((search "PEER_DESIGN_NOTE" u)
+                                       "Alpha and I aligned on the peer protocol schema.")
+                                      ((search "INDEPENDENT_RESEARCH_FIND" u)
+                                       "On my own, I researched acoustic damping ratios and drafted notes.")
+                                      (t "Sam and I planned the Wednesday workshop session.")))))))
+             (*budget* (list :daily-microusd 100000000 :operator-reserve 0.2)))
+        (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator"))
+        (at-hour 10)
+        ;; 1. Pure independent stretch (zero prior conversation in working_dialogue)
+        (let ((tid (request-thought k "introspection" "Free time. Research acoustics." :audience "operator")))
+          (append! k "thought.ended" (obj "thought_id" tid "outcome" "concluded"
+                                          "summary" "INDEPENDENT_RESEARCH_FIND on cedar damping ratios.")))
+        (request-scene-summaries k)
+        (%drain-scene-work k)
+        (let ((indep (scene-summary-between k "operator" 0)))
+          (is indep "pure independent work stretch summarized with first_event_id=0")
+          (is (search "acoustic damping ratios" (first indep))))
+        ;; 2. Peer audience conversation summarizes independently of operator
+        (receive-turn k :channel "fleet" :audience "peer:alpha" :speaker "Alpha"
+                      :text "PEER_DESIGN_NOTE on the schema." :origin (obj "principal_type" "peer"))
+        (deliver-reply k :channel "fleet" :audience "peer:alpha" :text "Schema looks clean.")
+        (advance (* 8 3600))
+        (request-scene-summaries k)
+        (%drain-scene-work k)
+        (is (latest-scene-summary k "peer:alpha" "conversation") "peer conversation summarized")
+        (is (null (latest-scene-summary k "operator" "conversation")) "peer summary never leaks to operator")
+        ;; 3. Budget reservation: doorway card + bridge survive a long current scene (~3800+ tokens)
+        (receive-turn k :channel "web" :audience "operator" :speaker "Sam"
+                      :text "Let's plan Wednesday's workshop session." :origin (obj "principal_type" "operator"))
+        (deliver-reply k :channel "web" :audience "operator" :text "Sounds good, Wednesday afternoon works.")
+        (advance (* 8 3600))
+        (request-scene-summaries k)
+        (%drain-scene-work k)
+        (dotimes (i 18)
+          (receive-turn k :channel "web" :audience "operator" :speaker "Sam"
+                        :text (format nil "Long current-scene turn ~d: ~a" i (make-string 380 :initial-element #\a))
+                        :origin (obj "principal_type" "operator"))
+          (deliver-reply k :channel "web" :audience "operator"
+                         :text (format nil "Long current-scene reply ~d: ~a" i (make-string 380 :initial-element #\b))))
+        (let* ((t-now (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Still in Scene 2."
+                                    :origin (obj "principal_type" "operator")))
+               (id-now (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-now)))
+               (chat (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-now) nil))))
+          (is (search "[Since we last talked" (obj-get (first chat) "content"))
+              "LLM doorway card survives long current scene via budget reservation")
+          (is (equal "(continuing)" (obj-get (second chat) "content"))))))))
+
+(deftest doorway-queries-use-indexes-and-limit
+  ;; Query-plan compliance: both scene_summaries and thoughts gap queries use indexes, never full table scans.
   (with-temp-kernel (k)
-    (let ((plan (format nil "~{~a~^ | ~}"
-                        (mapcar (lambda (r) (fourth r))
-                                (sql-rows (kernel-db k)
-                                          "EXPLAIN QUERY PLAN SELECT t.id,t.reason,coalesce(nullif(s.conclusion,''),t.outcome),t.status,t.updated_at FROM thoughts t LEFT JOIN self_activity s ON s.thought_id=t.id WHERE t.status='ended' AND t.updated_at>?1 AND t.updated_at<?2 AND t.audience=?3 AND t.id<>?4 AND t.parent_id IS NULL ORDER BY t.updated_at ASC LIMIT 24"
-                                          "2026-01-01T00:00:00Z" "2026-12-31T00:00:00Z" "operator" 0)))))
-      (is (search "thoughts_status_idx" plan) (format nil "expected thoughts_status_idx in ~a" plan))
-      (is (not (search "SCAN t" plan)) (format nil "unexpected full scan in ~a" plan)))))
+    (let ((tplan (format nil "~{~a~^ | ~}"
+                         (mapcar (lambda (r) (fourth r))
+                                 (sql-rows (kernel-db k)
+                                           "EXPLAIN QUERY PLAN SELECT t.id,t.reason,coalesce(nullif(s.conclusion,''),t.outcome),t.status,t.updated_at FROM thoughts t LEFT JOIN self_activity s ON s.thought_id=t.id WHERE t.status='ended' AND t.updated_at>?1 AND t.updated_at<=?2 AND t.audience=?3 AND t.id<>?4 AND t.parent_id IS NULL ORDER BY t.updated_at ASC LIMIT 24"
+                                           "2026-01-01T00:00:00Z" "2026-12-31T00:00:00Z" "operator" 0))))
+          (splan (format nil "~{~a~^ | ~}"
+                         (mapcar (lambda (r) (fourth r))
+                                 (sql-rows (kernel-db k)
+                                           "EXPLAIN QUERY PLAN SELECT text,from_at,to_at,turns,first_event_id,last_event_id,at FROM scene_summaries WHERE audience=?1 AND kind=?2 AND last_event_id>=?3 AND first_event_id<=?4 ORDER BY last_event_id DESC LIMIT 1"
+                                           "operator" "conversation" 1 10)))))
+      (is (search "thoughts_status_idx" tplan) (format nil "expected thoughts_status_idx in ~a" tplan))
+      (is (not (search "SCAN t" tplan)) (format nil "unexpected full scan in ~a" tplan))
+      (is (search "scene_summaries_lookup_idx" splan) (format nil "expected scene_summaries_lookup_idx in ~a" splan))
+      (is (not (search "SCAN scene_summaries" splan)) (format nil "unexpected full scan in ~a" splan)))))
 
 (run-suite "mind-context")
