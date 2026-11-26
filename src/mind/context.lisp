@@ -214,23 +214,33 @@ or NIL when empty or only a bare status word (preventing hollow-stub confabulati
              (sql-value (kernel-db kernel) "SELECT at FROM working_dialogue WHERE event_id=?1 LIMIT 1" sid))
         (now-iso8601))))
 
-(defun %render-llm-doorway-card (kernel convo-end-at gap-seconds convo-summary between-summary)
-  "Render a clean, first-person role=user doorway card from LLM scene summaries.
-Zero partial-string concatenation, zero event/thought IDs, zero raw prompt reasons."
+(defun %strip-leading-gap-marker (text)
+  "Strip a synthetic \"[it's been ...]\\n\" gap-marker line when a doorway card
+already names the gap, preserving any preceding task-head note (e.g. restart receipt)."
+  (if (stringp text)
+      (cl-ppcre:regex-replace "(^|\\n)\\[it's been [^\\n]+\\]\\n" text "\\1")
+      text))
+
+(defun %render-llm-doorway-card (kernel convo-end-at next-at gap-seconds convo-summary between-summary)
+  "Render a clean, first-person role=user doorway card from LLM scene summaries,
+explicitly anchoring both ends of the gap so wording never goes stale across turns."
   (let* ((end-stamp (or (and convo-end-at (ignore-errors (local-stamp kernel convo-end-at))) "earlier"))
+         (next-stamp (and next-at (ignore-errors (local-stamp kernel next-at))))
          (gap-label (%format-gap-duration gap-seconds))
          (header (if convo-summary
-                     (format nil "[Since we last talked — ~a, ~a ago]" end-stamp gap-label)
-                     (format nil "[Since earlier — ~a, ~a ago]" end-stamp gap-label)))
+                     (format nil "[Before this conversation — earlier chat ended ~a, followed by a ~a gap~@[ until ~a~]]"
+                             end-stamp gap-label next-stamp)
+                     (format nil "[Before this conversation — earlier notes ended ~a, followed by a ~a gap~@[ until ~a~]]"
+                             end-stamp gap-label next-stamp)))
          (parts (remove nil
                         (list (when convo-summary
-                                (format nil "Our last conversation (summary): ~a" (first convo-summary)))
+                                (format nil "Earlier conversation (summary): ~a" (first convo-summary)))
                               (when between-summary
-                                (format nil "Since then (summary): ~a" (first between-summary)))))))
+                                (format nil "During that ~a gap (summary): ~a" gap-label (first between-summary)))))))
     (when parts
       (format nil "~a~%~{~a~^~%~%~}" header parts))))
 
-(defun %format-as-message-row (kernel row)
+(defun %format-as-message-row (kernel row &key strip-gap-marker)
   "Render one dialogue ROW as (text tokens role) for :as-messages t, or NIL if empty."
   (let* ((assistant-p (member (dialogue-row-kind row) '("reply" "notice") :test #'equal))
          (text (if assistant-p
@@ -242,7 +252,8 @@ Zero partial-string concatenation, zero event/thought IDs, zero raw prompt reaso
                        (if (and (stringp stamp) (plusp (length stamp)))
                            (format nil "~a · ~a" said stamp)
                            said)))
-                   (dialogue-row-text row))))
+                   (let ((raw (dialogue-row-text row)))
+                     (if strip-gap-marker (%strip-leading-gap-marker raw) raw)))))
     (when (plusp (length text))
       (list text (dialogue-row-tokens row) (if assistant-p "assistant" "user")))))
 
@@ -268,7 +279,7 @@ Zero partial-string concatenation, zero event/thought IDs, zero raw prompt reaso
                    (when (or closed gap-seconds)
                      (scene-summary-between kernel audience after-id next-at)))
                  (card (when (and gap-seconds (or convo-summary between-summary))
-                         (%render-llm-doorway-card kernel convo-end-at gap-seconds
+                         (%render-llm-doorway-card kernel convo-end-at next-at gap-seconds
                                                    convo-summary between-summary))))
             (if card
                 (let* ((card-tokens (estimate-tokens card))
@@ -276,8 +287,12 @@ Zero partial-string concatenation, zero event/thought IDs, zero raw prompt reaso
                        ;; Ephemeral render-time bridge (never persisted to working_dialogue)
                        ;; so the incoming operator turn stands as its own role=user message.
                        (bridge-item (list "(continuing)" 3 "assistant"))
+                       ;; Strip duplicate [it's been ...] only on the first live turn, and
+                       ;; only because the doorway card actually rendered (v3-whh).
                        (live-newest (nreverse (loop for row in current
-                                                    for item = (%format-as-message-row kernel row)
+                                                    for idx from 0
+                                                    for item = (%format-as-message-row kernel row
+                                                                                       :strip-gap-marker (zerop idx))
                                                     when item collect item)))
                        (reserve (+ card-tokens 3))
                        (live-budget (max 0 (- max reserve)))
@@ -429,7 +444,14 @@ the final message is always role=user carrying TASK."
     (if (and turns (equal "user" (car (car (last turns)))))
         (let ((last-pair (car (last turns))))
           (setf (cdr last-pair) (format nil "~a~%~%~a" (cdr last-pair) task)))
-        (setf turns (append turns (list (cons "user" task)))))
+        ;; When the doorway card + (continuing) bridge directly precede the first
+        ;; live turn, drop the duplicate [it's been ...] gap-marker line from TASK.
+        (let ((final-task (if (and turns
+                                   (equal "assistant" (car (car (last turns))))
+                                   (equal "(continuing)" (cdr (car (last turns)))))
+                              (%strip-leading-gap-marker task)
+                              task)))
+          (setf turns (append turns (list (cons "user" final-task))))))
     (append messages (mapcar (lambda (p) (obj "role" (car p) "content" (cdr p))) turns))))
 
 (defun assemble-context (kernel profile-name request)

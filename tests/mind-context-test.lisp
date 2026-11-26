@@ -378,8 +378,8 @@
         (is (equal "user" (car (last roles))) "always ends with user")
         (is (loop for (a b) on roles while b never (equal a b)) "strictly alternating roles")
         (let ((last-user (obj-get (car (last chat2)) "content")))
-          (is (not (search "[Since we last talked" last-user)) "never fabricates partial-string card before LLM summary")
-          (is (search "it's been 8 hours since Sam's last message" last-user) "gap marker kept")
+          (is (not (search "[Before this conversation" last-user)) "never fabricates partial-string card before LLM summary")
+          (is (search "it's been 8 hours since Sam's last message" last-user) "gap marker kept when no doorway card rendered")
           (is (search "Back again." last-user) "unanswered prior user turn coalesces with current turn")
           (is (search "How did the night go?" last-user))))
       ;; 4. Private cognition keeps Recent conversation inside the system prompt.
@@ -436,6 +436,8 @@
         (request-scene-summaries k)
         (%drain-scene-work k)
         (is (= 2 (length calls)) "one conversation summary + one between-scenes summary")
+        (is (every (lambda (m) (search "strictly in past tense throughout" (obj-get (first m) "content"))) calls)
+            "both conversation and between-scenes prompts require past tense throughout")
         ;; Incoming turn in Scene 2 sees the clean LLM doorway card + ephemeral bridge + separate user turn.
         (let* ((t2 (receive-turn k :channel "web" :audience "operator" :speaker "Sam"
                                  :text "Back from the bath — how are things?"
@@ -448,18 +450,18 @@
                (live-turn (obj-get (third chat) "content")))
           (is (equal '("user" "assistant" "user") roles)
               "doorway card, ephemeral assistant bridge, and operator's live turn stay 3 distinct messages")
-          (is (cl-ppcre:scan "^\\[Since we last talked — [A-Z][a-z]{2} [0-9]{4}-[0-9]{2}-[0-9]{2} " card)
-              "header carries full operator-local calendar date")
-          (is (search "1h 15m ago]" card))
-          (is (search "Our last conversation (summary): Sam mentioned heading for a hot bath" card))
-          (is (search "Since then (summary): On my own while Sam soaked, I compared oak and pine echo times" card))
+          (is (cl-ppcre:scan "^\\[Before this conversation — earlier chat ended [A-Z][a-z]{2} [0-9]{4}-[0-9]{2}-[0-9]{2} " card)
+              "header anchors both ends with full operator-local calendar dates")
+          (is (search "followed by a 1h 15m gap until " card))
+          (is (search "Earlier conversation (summary): Sam mentioned heading for a hot bath" card))
+          (is (search "During that 1h 15m gap (summary): On my own while Sam soaked, I compared oak and pine echo times" card))
           (is (not (search "events #" card)) "no machinery event IDs")
           (is (not (search "thoughts #" card)) "no machinery thought IDs")
           (is (not (search "ledger-replay" card)) "no ledger-replay jargon")
           (is (not (search "UTC" card)) "operator-local time only")
           (is (equal "(continuing)" bridge) "minimal assistant bridge separates card from live greeting")
           (is (search "Back from the bath" live-turn) "operator's live turn stands as its own message")
-          (is (not (search "Since we last talked" live-turn)) "operator's turn is not glued onto the card")
+          (is (not (search "Before this conversation" live-turn)) "operator's turn is not glued onto the card")
           ;; Bridge is strictly render-time: never written to working_dialogue.
           (is (null (sql-rows (kernel-db k)
                               "SELECT event_id FROM working_dialogue WHERE audience='operator' AND rendered LIKE '%(continuing)%' LIMIT 1"))
@@ -474,7 +476,7 @@
                (chat3 (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id3) nil))))
           (is (equal '("user" "assistant" "user" "assistant" "user")
                      (mapcar (lambda (m) (obj-get m "role")) chat3)))
-          (is (search "[Since we last talked" (obj-get (first chat3) "content")))
+          (is (search "[Before this conversation — " (obj-get (first chat3) "content")))
           (is (equal "(continuing)" (obj-get (second chat3) "content")))
           (is (search "Back from the bath" (obj-get (third chat3) "content")))
           (is (search "Welcome back!" (obj-get (fourth chat3) "content")))
@@ -555,24 +557,41 @@
                          "Sorted the weekend timber measurements." "ended" (now-iso8601))))
           (is (search "Looked over thoughts aging out of view" act-line))
           (is (not (search "these thoughts have just left" act-line))))
-        ;; Incoming greeting after 40h sees clean card + (continuing) + greeting as its own turn.
+        ;; Incoming greeting after 40h sees clean card + (continuing) + greeting without duplicate gap marker.
         (let* ((t-now (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Hey there!"
                                     :origin (obj "principal_type" "operator")))
                (id-now (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-now)))
                (chat (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-now) nil))))
           (is (equal '("user" "assistant" "user") (mapcar (lambda (m) (obj-get m "role")) chat)))
-          (is (search "40h ago]" (obj-get (first chat) "content")))
+          (is (search "followed by a 40h gap until " (obj-get (first chat) "content")))
           (is (search "workshop roof measurements" (obj-get (first chat) "content")))
           (is (search "I sent Sam 3 notes" (obj-get (first chat) "content")))
           (is (equal "(continuing)" (obj-get (second chat) "content")))
-          (is (search "Hey there!" (obj-get (third chat) "content"))))
+          (is (search "Hey there!" (obj-get (third chat) "content")))
+          (is (not (search "[it's been " (obj-get (third chat) "content")))
+              "duplicate [it's been ...] gap marker stripped on Turn 1 when doorway card renders"))
+        ;; Turn 2 in the new conversation also strips the duplicate [it's been ...] on Turn 1's live row.
+        (deliver-reply k :channel "web" :audience "operator" :text "Hey Sam!")
+        (advance (* 2 60))
+        (let* ((t-two (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "How's today?"
+                                    :origin (obj "principal_type" "operator")))
+               (id-two (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-two)))
+               (chat2 (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-two) nil))))
+          (is (not (search "[it's been " (obj-get (third chat2) "content")))
+              "duplicate [it's been ...] stripped on live first turn when doorway card renders"))
+        ;; Task-head notes (e.g. restart receipt) above a gap marker survive stripping intact.
+        (let ((stripped (pai-v3.mind::%strip-leading-gap-marker
+                         (format nil "Restart receipt (b-1).~%~%[it's been 40 hours since Sam's last message]~%[Thu] Sam: Hi"))))
+          (is (search "Restart receipt (b-1)." stripped))
+          (is (not (search "[it's been " stripped)))
+          (is (search "[Thu] Sam: Hi" stripped)))
         ;; Setting dialogue.scene_break_minutes=0 disables doorway cards cleanly.
         (change-setting k "dialogue.scene_break_minutes" 0 :origin (obj "principal_type" "operator"))
         (let* ((t-off (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Toggle check."
                                     :origin (obj "principal_type" "operator")))
                (id-off (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-off)))
                (chat-off (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-off) nil))))
-          (is (notany (lambda (m) (search "[Since we last talked" (or (obj-get m "content") ""))) chat-off)))))))
+          (is (notany (lambda (m) (search "[Before this conversation" (or (obj-get m "content") ""))) chat-off)))))))
 
 (deftest scene-summaries-are-audience-general-and-cover-independent-stretches-and-budget
   ;; Scenes apply across operator chats, peer chats (strictly isolated), pure independent
@@ -640,7 +659,7 @@
                                     :origin (obj "principal_type" "operator")))
                (id-now (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-now)))
                (chat (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-now) nil))))
-          (is (search "[Since we last talked" (obj-get (first chat) "content"))
+          (is (search "[Before this conversation — " (obj-get (first chat) "content"))
               "LLM doorway card survives long current scene via budget reservation")
           (is (equal "(continuing)" (obj-get (second chat) "content"))))))))
 
@@ -676,7 +695,7 @@
                (chat (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id2) nil))))
           (is (equal '("user" "assistant" "user" "assistant" "user")
                      (mapcar (lambda (m) (obj-get m "role")) chat)))
-          (is (search "[Since earlier — " (obj-get (first chat) "content")))
+          (is (search "[Before this conversation — earlier notes ended " (obj-get (first chat) "content")))
           (is (search "I sent Sam 2 morning notes" (obj-get (first chat) "content")))
           (is (equal "(continuing)" (obj-get (second chat) "content")))
           (is (search "Good afternoon." (obj-get (third chat) "content")))

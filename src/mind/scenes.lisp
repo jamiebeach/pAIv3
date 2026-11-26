@@ -213,7 +213,7 @@ first-person sentences recapping a finished conversation."
             (incf used toks)
             (push line lines)))))
     (list (obj "role" "system"
-               "content" (format nil "You write a brief first-person recap of a finished conversation (~:[with ~a~;with the operator~]) so you can pick up naturally when you next talk. Write 2 to 4 plain sentences of coherent prose in the first person ('I', naming the other person). Keep the concrete topics, decisions, commitments, and anything left open. Never invent details that were not in the conversation, and never include event IDs or raw timestamps."
+               "content" (format nil "You write a brief first-person recap of a finished conversation (~:[with ~a~;with the operator~]) so you can pick up naturally when you next talk. Write 2 to 4 plain sentences of coherent prose in the first person ('I', naming the other person), strictly in past tense throughout — any intention or plan you held then is past too (e.g. 'I meant to greet them in the morning', never present-tense 'I want to'). Keep the concrete topics, decisions, commitments, and anything left open. Never invent details that were not in the conversation, and never include event IDs or raw timestamps."
                                  (equal audience "operator") audience))
           (obj "role" "user"
                "content" (format nil "Finished conversation:~%~{~a~^~%~}~%~%Write the brief first-person recap."
@@ -238,7 +238,7 @@ during a quiet stretch (never raw prompt reasons)."
                 collect (format nil "- [~a]~@[ (~a)~] ~a"
                                 stamp kind (localize-utc-times kernel substance (fifth r))))))
     (list (obj "role" "system"
-               "content" (format nil "You write a brief first-person recap of what happened during a quiet stretch (~:[regarding ~a~;between conversations with the operator~]): notes you actually sent them, and independent work you did on your own (research, coding, writing, rumination, or observations). Write 2 to 4 plain sentences of coherent prose in the first person. Clearly separate notes you actually sent them (including how many and their real substance) from work you did on your own (which you did NOT tell them out loud unless a note says so). Stick strictly to the recorded facts; never invent specifics, and never include thought or event IDs."
+               "content" (format nil "You write a brief first-person recap of what happened during a quiet stretch (~:[regarding ~a~;between conversations with the operator~]): notes you actually sent them, and independent work you did on your own (research, coding, writing, rumination, or observations). Write 2 to 4 plain sentences of coherent prose in the first person, strictly in past tense throughout — any intention or plan you held then is past too. Clearly separate notes you actually sent them (including how many and their real substance) from work you did on your own (which you did NOT tell them out loud unless a note says so). Stick strictly to the recorded facts; never invent specifics, and never include thought or event IDs."
                                  (equal audience "operator") audience))
           (obj "role" "user"
                "content" (with-output-to-string (s)
