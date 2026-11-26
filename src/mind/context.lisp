@@ -359,7 +359,9 @@ thoughts are omitted so recent real thoughts stay in view."
     ("Quiet time, with nothing in hand" . "Quiet time, letting my mind wander")
     ("Quiet time, after a conversation" . "Looked back over a conversation")
     ("Quiet time: what has been posted in the crew forum" . "Caught up on the crew forum")
-    ("Quiet time: these thoughts have just left" . "Looked over thoughts aging out of view"))
+    ("Quiet time: these thoughts have just left" . "Looked over thoughts aging out of view")
+    ("Something I am carrying for the operator has come up" . "Checked a carried item")
+    ("Standing intention floor check" . "Checked an untouched carried intention"))
   "Thoughts whose prompt is standing wording: named, not quoted (bead v3-okh.16).")
 
 (defun %first-part (text n)

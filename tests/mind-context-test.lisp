@@ -644,6 +644,45 @@
               "LLM doorway card survives long current scene via budget reservation")
           (is (equal "(continuing)" (obj-get (second chat) "content"))))))))
 
+(deftest doorway-card-collapses-leading-notices-when-prior-conversation-aged-out
+  ;; When leading proactive notices sit ahead of the first operator turn in the recent window
+  ;; (e.g. a long notice-only stretch before an active conversation), they collapse cleanly
+  ;; into a kind="between" LLM summary instead of staying as raw live assistant rows.
+  (with-clock
+    (with-temp-kernel (k)
+      (let* ((*thought-provider*
+               (make-provider-profile
+                :name "test" :base-url "http://fake" :model "small-summary-m"
+                :transport (%fake-scene-transport
+                            (lambda (msgs)
+                              (declare (ignore msgs))
+                              "I sent Sam 2 morning notes about the archive scan and mirror check, and verified the drafts on my own."))))
+             (*budget* (list :daily-microusd 100000000 :operator-reserve 0.2)))
+        (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator"))
+        (at-hour 10)
+        (post-notice k :channel "web" :audience "operator" :text "Morning note one: archive scan found.")
+        (advance (* 2 3600))
+        (post-notice k :channel "web" :audience "operator" :text "Morning note two: mirror check green.")
+        (advance (* 6 3600)) ; 6h break after last notice before active conversation starts
+        (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Hey! Good afternoon."
+                      :origin (obj "principal_type" "operator"))
+        (deliver-reply k :channel "web" :audience "operator" :text "Good afternoon! Good to see you.")
+        (advance (* 5 60))
+        (request-scene-summaries k)
+        (%drain-scene-work k)
+        (let* ((t2 (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "What's new?"
+                                 :origin (obj "principal_type" "operator")))
+               (id2 (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t2)))
+               (chat (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id2) nil))))
+          (is (equal '("user" "assistant" "user" "assistant" "user")
+                     (mapcar (lambda (m) (obj-get m "role")) chat)))
+          (is (search "[Since earlier — " (obj-get (first chat) "content")))
+          (is (search "I sent Sam 2 morning notes" (obj-get (first chat) "content")))
+          (is (equal "(continuing)" (obj-get (second chat) "content")))
+          (is (search "Good afternoon." (obj-get (third chat) "content")))
+          (is (not (search "Morning note one" (obj-get (fourth chat) "content")))
+              "leading notices collapsed into summary card, not left as live assistant turns"))))))
+
 (deftest doorway-queries-use-indexes-and-limit
   ;; Query-plan compliance: both scene_summaries and thoughts gap queries use indexes, never full table scans.
   (with-temp-kernel (k)

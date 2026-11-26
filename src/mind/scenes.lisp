@@ -136,6 +136,7 @@ or NIL when continuous."
             (convo-start nil)
             (convo-end nil)
             (convo-last-at nil)
+            (lead-notice-at nil)
             (best nil))
         (flet ((qualifies (from-at to-at)
                  (when (and from-at to-at)
@@ -162,9 +163,17 @@ or NIL when continuous."
                                   (setf best (list convo-start convo-end idx gap convo-last-at at))
                                   (setf convo-start idx convo-end (1+ idx) convo-last-at at))
                                 (setf convo-end (1+ idx) convo-last-at at)))
-                          (setf convo-start idx convo-end (1+ idx) convo-last-at at)))
+                          (progn
+                            ;; Leading proactive notices before the first operator turn in CHRON.
+                            (when (and (null convo-start) lead-notice-at at)
+                              (let ((gap (qualifies lead-notice-at at)))
+                                (when gap
+                                  (setf best (list nil 0 idx gap lead-notice-at at)))))
+                            (setf convo-start idx convo-end (1+ idx) convo-last-at at))))
                      ((and (equal kind "reply") convo-start at)
-                      (setf convo-end (1+ idx) convo-last-at at))))
+                      (setf convo-end (1+ idx) convo-last-at at))
+                     ((and (equal kind "notice") (null convo-start) at)
+                      (setf lead-notice-at at))))
           ;; Check break right before CURRENT-AT (incoming turn or current clock).
           (cond
             ((and convo-start convo-last-at current-at)
@@ -182,9 +191,9 @@ or NIL when continuous."
                    (values nil notices nil gap last-at current-at)))))))
         (when best
           (destructuring-bind (c-start c-end cur-start gap end-at next-at) best
-            (let ((closed (subseq chron c-start c-end))
+            (let ((closed (when c-start (subseq chron c-start c-end)))
                   (notices (remove-if-not (lambda (r) (equal (dialogue-row-kind r) "notice"))
-                                          (subseq chron c-end cur-start)))
+                                          (subseq chron (or c-end 0) cur-start)))
                   (current (subseq chron cur-start)))
               (values closed notices current gap end-at next-at))))))))
 
@@ -271,7 +280,9 @@ kind=\"between\" summary, else NIL."
         (%find-conversation-doorway kernel audience chron now-iso)
       (declare (ignore gap))
       (let* ((after-id (if closed (dialogue-row-event-id (car (last closed))) 0))
-             (from-at (or end-at (iso8601 (- (now) (* 3600 (setting kernel "context.activity_hours"))))))
+             (from-at (cond (closed end-at)
+                            (notices (dialogue-row-at (first notices)))
+                            (t (iso8601 (- (now) (* 3600 (setting kernel "context.activity_hours")))))))
              (to-at (if current (or next-at now-iso) now-iso))
              (have-window (or closed notices (null chron))))
         (when have-window
