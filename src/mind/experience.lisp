@@ -299,8 +299,9 @@ or identifiers), newest first, as (kind at text ref event-id)."
              (append! kernel "memory.recalled" (obj "memory_ids" (mapcar #'first rows) "thought_id" id)))
            (if rows
                (format nil "~{~a~^~%~}"
-                       (mapcar (lambda (r) (format nil "- ~@[~a ~]~a (~a; ~a)" (memory-record kernel (first r)) (memory-text-local kernel (first r) (second r))
-                                                   (or (memory-origin kernel (first r)) "a memory") (first r)))
+                       ;; Its origin and age first, before the text (Specter, v3-m2s).
+                       (mapcar (lambda (r) (format nil "- [~a; ~a] ~@[~a ~]~a" (or (memory-origin kernel (first r)) "a memory") (first r)
+                                                   (memory-record kernel (first r)) (memory-text-local kernel (first r) (second r))))
                                rows))
                "Nothing comes to mind.")))))
 

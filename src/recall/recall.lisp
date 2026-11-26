@@ -126,9 +126,11 @@ nearest VECTOR, within the association distance."
           (append! kernel "memory.recalled" (obj "memory_ids" (mapcar #'first memories) "thought_id" thought)))
         (append (mapcar (lambda (text) (list text (estimate-tokens text))) texts)
                 (mapcar (lambda (row)
-                          ;; Where it came from, so it is never taken for first-hand experience.
-                          (let ((text (format nil "~@[~a ~]~a (~a)" (memory-record kernel (first row)) (memory-text-local kernel (first row) (second row))
-                                                      (or (memory-origin kernel (first row)) "a memory"))))
+                          ;; Where it came from, so it is never taken for first-hand experience;
+                          ;; and first, before the text (Specter, v3-m2s, 2026-11-26: the date trailed
+                          ;; 1,500 characters of present-tense prose and a week-old line read as news).
+                          (let ((text (format nil "[~a] ~@[~a ~]~a" (or (memory-origin kernel (first row)) "a memory")
+                                              (memory-record kernel (first row)) (memory-text-local kernel (first row) (second row)))))
                             (list text (estimate-tokens text))))
                         memories)
                 (unless vector
