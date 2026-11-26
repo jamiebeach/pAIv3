@@ -186,7 +186,7 @@ animations it can perform.")
   :description "Minutes of silence between turns (excluding overheard speech) that close an earlier scene when at least one ended thought occurred in the gap, or when silence crosses dialogue.gap_marker_hours. 0 disables doorway cards.")
 
 (defparameter *doorway-max-doings* 6 "Maximum between-scenes ended thoughts shown in one doorway card.")
-(defparameter *doorway-max-scene-cues* 4 "Maximum past-tense turn cues shown in a closed-scene card.")
+(defparameter *doorway-max-exchanges* 3 "Maximum operator-anchored exchanges shown in a closed-scene card.")
 
 (defun %format-gap-duration (seconds)
   "Human-readable elapsed gap duration for SECONDS (e.g. \"48m\", \"1h 17m\", \"2d 3h\")."
@@ -200,35 +200,38 @@ animations it can perform.")
              (let ((h (floor rem 60)))
                (if (zerop h) (format nil "~dd" d) (format nil "~dd ~dh" d h))))))))
 
+(defun %doing-substance (row)
+  "Recorded conclusion string for ended-thought ROW (id reason outcome status at),
+or NIL when empty or only a bare status word (preventing hollow-stub confabulation)."
+  (let ((clean (string-trim '(#\Space #\Newline #\Tab) (or (third row) ""))))
+    (unless (or (zerop (length clean))
+                (member (string-downcase clean)
+                        '("concluded" "replied" "interrupted" "ended" "done")
+                        :test #'string=))
+      clean)))
+
 (defun %scene-gap-doings (kernel audience from-at to-at &key (exclude 0))
   "Non-mechanical top-level ended thoughts for AUDIENCE in (FROM-AT, TO-AT),
 queried directly from the gap window (thoughts_status_idx + LIMIT, independent
-of the :activity slot). Returns (values kept-chronological total-count)."
+of the :activity slot). Returns (values substantive-kept substantive-total any-ended-p)."
   (let* ((rows (sql-rows (kernel-db kernel)
                          "SELECT t.id,t.reason,coalesce(nullif(s.conclusion,''),t.outcome),t.status,t.updated_at FROM thoughts t LEFT JOIN self_activity s ON s.thought_id=t.id WHERE t.status='ended' AND t.updated_at>?1 AND t.updated_at<?2 AND t.audience=?3 AND t.id<>?4 AND t.parent_id IS NULL ORDER BY t.updated_at ASC LIMIT 24"
                          from-at to-at audience exclude))
          (real (remove-if (lambda (r) (%mechanical-activity-p (second r))) rows))
-         (total (length real))
+         (substantive (remove-if-not #'%doing-substance real))
+         (total (length substantive))
          (kept (if (> total *doorway-max-doings*)
-                   (last real *doorway-max-doings*)
-                   real)))
-    (values kept total)))
+                   (last substantive *doorway-max-doings*)
+                   substantive)))
+    (values kept total (not (null real)))))
 
 (defun %doorway-doing-line (kernel row)
-  "One grounded recollection line for an ended thought ROW (id reason outcome status at)
-in operator-local time. Always carries recorded substance or states none was recorded."
+  "One grounded recollection line for a substantive ended-thought ROW in operator-local time."
   (destructuring-bind (id reason outcome status at) row
     (declare (ignore id))
     (let* ((kind (cdr (find-if (lambda (k) (eql 0 (search (car k) (or reason "")))) +activity-kinds+)))
            (stamp (or (ignore-errors (local-stamp kernel at)) "earlier"))
-           (clean-outcome (string-trim '(#\Space #\Newline #\Tab) (or outcome "")))
-           (hollow-p (or (zerop (length clean-outcome))
-                         (member (string-downcase clean-outcome)
-                                 '("concluded" "replied" "interrupted" "ended" "done")
-                                 :test #'string=)))
-           (detail (if hollow-p
-                       "(no conclusion recorded)"
-                       (localize-utc-times kernel (%first-part clean-outcome 240) at))))
+           (detail (localize-utc-times kernel (%first-part outcome 240) at)))
       (format nil "- [~a] ~a -> ~a: ~a" stamp (or kind (%first-part reason 120)) status detail))))
 
 (defun %doorway-turn-snippet (row)
@@ -247,29 +250,56 @@ and trailing turn-time stamps."
     (%first-part clean 160)))
 
 (defun %doorway-scene-cues (kernel prior-rows)
-  "Past-tense grounded cue lines for PRIOR-ROWS (oldest first), skipping overheard speech."
+  "Past-tense grounded cue lines for PRIOR-ROWS (oldest first), skipping overheard
+speech and anchoring on operator turns paired with their replies so a reply-heavy
+tail never crowds out what was said to the agent."
   (let* ((spoken (remove-if (lambda (r) (equal (dialogue-row-speaker r) +overheard-speaker+)) prior-rows))
-         (n (length spoken)))
-    (if (zerop n)
-        (list "- Overheard speech only (not directed to me).")
-        (flet ((fmt (r)
-                 (let* ((stamp (or (and (dialogue-row-at r) (ignore-errors (turn-time kernel (dialogue-row-at r)))) "earlier"))
-                        (assistant-p (member (dialogue-row-kind r) '("reply" "notice") :test #'equal))
-                        (snip (%doorway-turn-snippet r)))
-                   (if assistant-p
-                       (format nil "- ~a I replied (then): ~s" stamp snip)
-                       (format nil "- ~a ~a said: ~s" stamp (dialogue-row-speaker r) snip)))))
-          (if (<= n *doorway-max-scene-cues*)
-              (mapcar #'fmt spoken)
-              (let ((tail (last spoken (1- *doorway-max-scene-cues*)))
-                    (omitted (- n *doorway-max-scene-cues*)))
-                (append (list (fmt (first spoken))
-                              (format nil "- (... ~d earlier turn~:p omitted ...)" omitted))
-                        (mapcar #'fmt tail))))))))
+         (vec (coerce spoken 'vector))
+         (n (length vec)))
+    (flet ((assistant-p (r) (member (dialogue-row-kind r) '("reply" "notice") :test #'equal))
+           (fmt (r)
+             (let* ((stamp (or (and (dialogue-row-at r) (ignore-errors (turn-time kernel (dialogue-row-at r)))) "earlier"))
+                    (snip (%doorway-turn-snippet r)))
+               (if (member (dialogue-row-kind r) '("reply" "notice") :test #'equal)
+                   (format nil "- ~a I replied (then): ~s" stamp snip)
+                   (format nil "- ~a ~a said: ~s" stamp (dialogue-row-speaker r) snip)))))
+      (when (zerop n)
+        (return-from %doorway-scene-cues (list "- Overheard speech only (not directed to me).")))
+      (let ((user-indices (loop for i below n unless (assistant-p (aref vec i)) collect i)))
+        (if (null user-indices)
+            ;; Proactive notices/replies only in this scene: keep up to 2 most recent.
+            (let* ((tail (if (> n 2) (subseq spoken (- n 2)) spoken))
+                   (omitted (- n (length tail))))
+              (if (plusp omitted)
+                  (cons (format nil "- (... ~d earlier message~:p omitted ...)" omitted) (mapcar #'fmt tail))
+                  (mapcar #'fmt tail)))
+            ;; Anchor on operator turns: first + last (max-exchanges - 1), each paired with its reply.
+            (let* ((chosen-users (if (<= (length user-indices) *doorway-max-exchanges*)
+                                     user-indices
+                                     (cons (first user-indices)
+                                           (last user-indices (1- *doorway-max-exchanges*)))))
+                   (selected (make-hash-table :test 'eql)))
+              (dolist (ui chosen-users)
+                (setf (gethash ui selected) t)
+                ;; Pair with the first reply immediately following this operator turn (before next operator turn).
+                (loop for j from (1+ ui) below n
+                      while (assistant-p (aref vec j))
+                      do (setf (gethash j selected) t)
+                         (return)))
+              ;; Render selected indices in chronological order, noting omitted spans cleanly.
+              (let ((idxs (sort (loop for k being the hash-keys of selected collect k) #'<))
+                    (lines '())
+                    (prev -1))
+                (dolist (idx idxs (nreverse lines))
+                  (let ((skipped (- idx prev 1)))
+                    (when (plusp skipped)
+                      (push (format nil "- (... ~d earlier turn~:p omitted ...)" skipped) lines)))
+                  (push (fmt (aref vec idx)) lines)
+                  (setf prev idx)))))))))
 
 (defun %render-doorway-card (kernel prior-rows gap-seconds next-at doings total-doings)
   "Render a light, provenance-stamped role=user doorway card collapsing PRIOR-ROWS
-plus any between-scenes DOINGS into chronological turn position."
+plus any substantive between-scenes DOINGS into chronological turn position."
   (let* ((first-row (first prior-rows))
          (last-row (car (last prior-rows)))
          (first-id (dialogue-row-event-id first-row))
@@ -306,14 +336,16 @@ plus any between-scenes DOINGS into chronological turn position."
 
 (defun %find-latest-doorway (kernel audience chron current-at exclude-thought-id)
   "Find the most recent scene break across CHRON (oldest-first dialogue rows) and
-CURRENT-AT. Returns (values prior current gap-seconds next-at doings total-doings),
-or NIL when all turns belong to one continuous scene."
+CURRENT-AT. Returns (values closed-scene current gap-seconds next-at doings total-doings),
+where CLOSED-SCENE contains only the single scene that just closed (since the previous
+break, never swallowing older already-separated scenes), or NIL when continuous."
   (let ((break-min (setting kernel "dialogue.scene_break_minutes"))
         (gap-hours (setting kernel "dialogue.gap_marker_hours")))
     (when (and (plusp break-min) chron)
       (let ((break-sec (* break-min 60))
             (long-sec (* gap-hours 3600))
             (anchor-at nil)
+            (prev-split 0)
             (best nil))
         (flet ((check-gap (split-idx prev-at next-at)
                  (when (and prev-at next-at)
@@ -321,10 +353,11 @@ or NIL when all turns belong to one continuous scene."
                           (t2 (ignore-errors (parse-iso8601 next-at)))
                           (gap (and t1 t2 (- t2 t1))))
                      (when (and gap (>= gap break-sec))
-                       (multiple-value-bind (doings total)
+                       (multiple-value-bind (doings total any-ended)
                            (%scene-gap-doings kernel audience prev-at next-at :exclude exclude-thought-id)
-                         (when (or doings (>= gap long-sec))
-                           (setf best (list split-idx gap next-at doings total)))))))))
+                         (when (or any-ended (>= gap long-sec))
+                           (when best (setf prev-split (first best)))
+                           (setf best (list split-idx prev-split gap next-at doings total)))))))))
           (loop for row in chron
                 for idx from 0
                 for at = (dialogue-row-at row)
@@ -337,9 +370,9 @@ or NIL when all turns belong to one continuous scene."
           (when (and anchor-at current-at)
             (check-gap (length chron) anchor-at current-at)))
         (when best
-          (destructuring-bind (split-idx gap next-at doings total) best
-            (when (plusp split-idx)
-              (values (subseq chron 0 split-idx) (subseq chron split-idx) gap next-at doings total))))))))
+          (destructuring-bind (split-idx scene-start gap next-at doings total) best
+            (when (> split-idx scene-start)
+              (values (subseq chron scene-start split-idx) (subseq chron split-idx) gap next-at doings total))))))))
 
 (defun %format-as-message-row (kernel row)
   "Render one dialogue ROW as (text tokens role) for :as-messages t, or NIL if empty."
@@ -361,18 +394,33 @@ or NIL when all turns belong to one continuous scene."
   (let* ((before (and (getf request :exclude-source-turn) (getf request :source-event-id)))
          (as-messages (getf request :as-messages))
          (audience (getf request :audience))
-         (chron (recent-dialogue kernel audience :token-budget max :before-id before)))
+         (chron (recent-dialogue kernel audience
+                                 :token-budget (if as-messages (* 2 max) max)
+                                 :before-id before)))
     (if as-messages
-        (multiple-value-bind (prior current gap-seconds next-at doings total-doings)
+        (multiple-value-bind (closed-scene current gap-seconds next-at doings total-doings)
             (%find-latest-doorway kernel audience chron (%dialogue-source-at kernel request)
                                   (or (getf request :thought-id) 0))
-          (if prior
-              (let* ((card (%render-doorway-card kernel prior gap-seconds next-at doings total-doings))
-                     (live (loop for row in current
-                                 for item = (%format-as-message-row kernel row)
-                                 when item collect item)))
-                ;; Return newest-first so %fill trims oldest first and assemble-context reverses to oldest-first.
-                (nreverse (cons (list card (estimate-tokens card) "user") live)))
+          (if closed-scene
+              (let* ((card (%render-doorway-card kernel closed-scene gap-seconds next-at doings total-doings))
+                     (card-tokens (estimate-tokens card))
+                     (card-item (list card card-tokens "user"))
+                     (live-newest (nreverse (loop for row in current
+                                                  for item = (%format-as-message-row kernel row)
+                                                  when item collect item)))
+                     ;; Reserve the doorway card's budget first so a long current scene
+                     ;; trims its oldest live turns rather than dropping the seam marker.
+                     (live-budget (max 0 (- max card-tokens)))
+                     (kept-live '())
+                     (used 0))
+                (dolist (item live-newest)
+                  (let ((cost (second item)))
+                    (unless (<= (+ used cost) live-budget) (return))
+                    (incf used cost)
+                    (push item kept-live)))
+                (if (<= card-tokens max)
+                    (append (nreverse kept-live) (list card-item))
+                    (nreverse kept-live)))
               (nreverse (loop for row in chron
                               for item = (%format-as-message-row kernel row)
                               when item collect item))))

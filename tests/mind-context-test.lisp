@@ -481,7 +481,8 @@
              (card (obj-get (first chat-back) "content")))
         (is (search "[Earlier scene closed" card) "overheard turn did not reset the gap anchor")
         (is (search "Sorted the weekend timber measurements." card) "multi-day gap doing found independent of :activity")
-        (is (search "(no conclusion recorded)" card) "empty outcome states so plainly instead of a hollow stub")
+        (is (not (search "(no conclusion recorded)" card)) "empty-outcome thoughts dropped instead of hollow stubs")
+        (is (not (search "Quiet time, letting my mind wander" card)) "zero-substance thought omitted from recollection lines")
         (is (not (search "SYNTHETIC_PEER_SECRET" card)) "peer audience thoughts never leak into operator doorway card"))
       ;; 3. Setting dialogue.scene_break_minutes=0 disables doorway cards cleanly.
       (change-setting k "dialogue.scene_break_minutes" 0 :origin (obj "principal_type" "operator"))
@@ -491,6 +492,47 @@
              (chat-off (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-off) nil))))
         (is (notany (lambda (m) (search "[Earlier scene closed" (or (obj-get m "content") ""))) chat-off)
             "scene_break_minutes=0 disables doorway cards")))))
+
+(deftest doorway-card-scopes-to-just-closed-scene-pairs-operator-turns-and-survives-budget
+  ;; Dagney #85 review fixes:
+  ;; 1. Multi-scene history: card covers ONLY the single scene that just closed, not older scenes.
+  ;; 2. Reply-heavy tail: cues anchor on operator turns paired with replies so operator turns are never crowded out.
+  ;; 3. Budget reservation: card survives even when the current scene approaches the slot token budget.
+  (with-clock
+    (with-temp-kernel (k)
+      (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator"))
+      ;; Scene 1 (older scene — must NOT be swallowed into Scene 2's closed card)
+      (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "OLD_SCENE_1_MARKER about Tuesday errands."
+                    :origin (obj "principal_type" "operator"))
+      (deliver-reply k :channel "web" :audience "operator" :text "Got Tuesday errands noted.")
+      ;; Break 1 (8 hours)
+      (advance (* 8 3600))
+      ;; Scene 2 (the scene that just closed, with a reply/notice-heavy tail!)
+      (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "SCENE_2_OPERATOR_ASK about Wednesday dinner."
+                    :origin (obj "principal_type" "operator"))
+      (deliver-reply k :channel "web" :audience "operator" :text "Wednesday dinner reply one.")
+      (post-notice k :channel "web" :audience "operator" :text "Proactive notice two.")
+      (post-notice k :channel "web" :audience "operator" :text "Proactive notice three.")
+      (post-notice k :channel "web" :audience "operator" :text "Proactive notice four.")
+      ;; Break 2 (8 hours)
+      (advance (* 8 3600))
+      ;; Scene 3 (long current scene that fills ~3800+ tokens so naive oldest-first trim would drop the card!)
+      (dotimes (i 18)
+        (receive-turn k :channel "web" :audience "operator" :speaker "Sam"
+                      :text (format nil "Long current-scene turn ~d: ~a" i (make-string 380 :initial-element #\a))
+                      :origin (obj "principal_type" "operator"))
+        (deliver-reply k :channel "web" :audience "operator"
+                       :text (format nil "Long current-scene reply ~d: ~a" i (make-string 380 :initial-element #\b))))
+      (let* ((t-now (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "Still in Scene 3."
+                                  :origin (obj "principal_type" "operator")))
+             (id-now (request-thought k "responding" "The operator spoke." :channel "web" :source-event-id (event-id t-now)))
+             (chat (cddr (funcall pai-v3.mind::*assemble-thought-context* k (thought-row k id-now) nil)))
+             (first-msg (obj-get (first chat) "content")))
+        (is (search "[Earlier scene closed" first-msg) "doorway card survives long current scene via budget reservation")
+        (is (search "SCENE_2_OPERATOR_ASK" first-msg) "operator turn preserved despite 4 trailing replies/notices")
+        (is (search "Wednesday dinner reply one." first-msg) "operator turn paired with its reply")
+        (is (not (search "OLD_SCENE_1_MARKER" first-msg)) "older already-separated scene not swallowed into card")
+        (is (search "5 turns" first-msg) "turn count reflects only Scene 2 (5 turns), not Scene 1 + Scene 2")))))
 
 (deftest doorway-gap-query-uses-index-and-limit
   ;; Query-plan compliance: %scene-gap-doings scans thoughts via thoughts_status_idx, never full table scan.
