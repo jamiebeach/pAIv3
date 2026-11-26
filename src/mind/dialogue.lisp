@@ -134,17 +134,16 @@ channel adapter; it is stored, never inferred from TEXT."
 ;; (Angel); if a reply copies it, exactly that shape is taken off here, and
 ;; nothing wider, so a reply's own words are never cut (Aria).
 (defparameter +turn-time-echo+
-  "\\s*·\\s*(Sun|Mon|Tue|Wed|Thu|Fri|Sat) [0-2][0-9]:[0-5][0-9]( [A-Z]{2,5})?\\s*$")
+  "\\s*·\\s*(Sun|Mon|Tue|Wed|Thu|Fri|Sat)( [0-9]{4}-[0-9]{2}-[0-9]{2})? [0-2][0-9]:[0-5][0-9]( [A-Z]{2,5})?\\s*$")
 
 (defun strip-turn-time-echo (text)
   (if (stringp text) (cl-ppcre:regex-replace +turn-time-echo+ text "") text))
 
 (defun turn-time (kernel iso)
-  "ISO as a short operator-local stamp: Wed 21:01 EST."
-  (local-time:format-timestring
-   nil (local-time:parse-timestring iso)
-   :format '(:short-weekday " " (:hour 2) ":" (:min 2) " " :timezone)
-   :timezone (%zone kernel nil)))
+  "ISO as the operator-local stamp her turns carry, the same form as the
+operator's own turns: Wed 2026-11-25 21:01 EST (the operator, 2026-11-26: the two forms
+differed, and a date-less stamp could not tell this Thursday from last)."
+  (local-stamp kernel iso))
 
 (defun deliver-reply (kernel &key channel audience text in-reply-to interrupted interim canned)
   (setf text (strip-turn-time-echo text))

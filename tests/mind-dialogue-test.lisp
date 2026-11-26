@@ -99,9 +99,10 @@
     (deliver-reply k :channel "web" :audience "operator" :text "Nine o'clock, just off the weights.")
     (let* ((rows (funcall (gethash :dialogue pai-v3.mind::*slot-sources*) k (list :audience "operator" :as-messages t) 4000))
            (mine (find "assistant" rows :key #'third :test #'equal)))
-      (is (cl-ppcre:scan "^Nine o'clock, just off the weights\. · (Sun|Mon|Tue|Wed|Thu|Fri|Sat) [0-2][0-9]:[0-5][0-9]" (first mine)) (first mine))
+      (is (cl-ppcre:scan "^Nine o'clock, just off the weights\. · (Sun|Mon|Tue|Wed|Thu|Fri|Sat) [0-9]{4}-[0-9]{2}-[0-9]{2} [0-2][0-9]:[0-5][0-9]" (first mine)) (first mine))
       (is (not (search "UTC" (first mine))) "local, never UTC"))
     (is (equal "On my way." (pai-v3.mind::strip-turn-time-echo "On my way. · Thu 12:05 EST")) "a copied stamp is taken off")
+    (is (equal "On my way." (pai-v3.mind::strip-turn-time-echo "On my way. · Thu 2026-11-26 12:05 EST")) "the dated form too")
     (is (equal "(21:01 was when the probe ran) and it held."
                (pai-v3.mind::strip-turn-time-echo "(21:01 was when the probe ran) and it held."))
         "a reply's own parenthetical time is left alone")
