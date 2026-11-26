@@ -304,8 +304,8 @@ tail never crowds out what was said to the agent."
          (last-row (car (last scene-rows)))
          (first-id (dialogue-row-event-id first-row))
          (last-id (dialogue-row-event-id last-row))
-         (first-stamp (or (and (dialogue-row-at first-row) (ignore-errors (turn-time kernel (dialogue-row-at first-row)))) "earlier"))
-         (last-stamp (or (and (dialogue-row-at last-row) (ignore-errors (turn-time kernel (dialogue-row-at last-row)))) "earlier"))
+         (first-stamp (or (and (dialogue-row-at first-row) (ignore-errors (local-stamp kernel (dialogue-row-at first-row)))) "earlier"))
+         (last-stamp (or (and (dialogue-row-at last-row) (ignore-errors (local-stamp kernel (dialogue-row-at last-row)))) "earlier"))
          (spoken (remove-if (lambda (r) (equal (dialogue-row-speaker r) +overheard-speaker+)) scene-rows))
          (first-op (find-if-not (lambda (r) (member (dialogue-row-kind r) '("reply" "notice") :test #'equal)) spoken))
          (cue (cond (first-op
@@ -330,9 +330,9 @@ into chronological turn position."
          (last-row (car (last prior-rows)))
          (first-id (dialogue-row-event-id first-row))
          (last-id (dialogue-row-event-id last-row))
-         (first-stamp (or (and (dialogue-row-at first-row) (ignore-errors (turn-time kernel (dialogue-row-at first-row)))) "earlier"))
-         (last-stamp (or (and (dialogue-row-at last-row) (ignore-errors (turn-time kernel (dialogue-row-at last-row)))) "earlier"))
-         (next-stamp (or (and next-at (ignore-errors (turn-time kernel next-at))) "now"))
+         (first-stamp (or (and (dialogue-row-at first-row) (ignore-errors (local-stamp kernel (dialogue-row-at first-row)))) "earlier"))
+         (last-stamp (or (and (dialogue-row-at last-row) (ignore-errors (local-stamp kernel (dialogue-row-at last-row)))) "earlier"))
+         (next-stamp (or (and next-at (ignore-errors (local-stamp kernel next-at))) "now"))
          (gap-label (%format-gap-duration gap-seconds))
          (cues (%doorway-scene-cues kernel prior-rows))
          (older-block

@@ -592,6 +592,10 @@
         (is (search "Sam opened: \"SCENE_2_EVENING_CHAT about workshop shelves.\"" card)
             "earlier operator chat survives proactive notices")
         (is (search "Sam opened: \"SCENE_4_MIDDAY_CHECK on lumber delivery.\"" card))
+        (is (cl-ppcre:scan "Closed scene · [A-Z][a-z]{2} [0-9]{4}-[0-9]{2}-[0-9]{2} " card)
+            "older closed-scene cues carry full local calendar dates (no same-weekday collapse)")
+        (is (cl-ppcre:scan "\\[Earlier scene closed · [A-Z][a-z]{2} [0-9]{4}-[0-9]{2}-[0-9]{2} " card)
+            "just-closed scene header carries full local calendar date")
         (is (not (search "UTC" card)) "operator-local timestamps only, zero UTC")))))
 
 (deftest doorway-gap-query-uses-index-and-limit
