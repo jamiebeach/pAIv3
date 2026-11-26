@@ -180,7 +180,8 @@ animations it can perform.")
         (loop for row in rows
               for assistant-p = (member (dialogue-row-kind row) '("reply" "notice") :test #'equal)
               for text = (if assistant-p
-                             (let ((said (dialogue-row-assistant-text row)))
+                             ;; Stripped on read too, for rows stored before the write guards (Angel).
+                             (let ((said (strip-turn-time-echo (dialogue-row-assistant-text row))))
                                ;; Stamped only when the time reads: never a bare separator (Angel).
                                (let ((stamp (and (plusp (length said)) (dialogue-row-at row)
                                                  (ignore-errors (turn-time kernel (dialogue-row-at row))))))
