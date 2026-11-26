@@ -21,6 +21,10 @@
   :type :integer :min 0 :max 240 :default 10 :group "Context"
   :description "Minimum minutes between refreshes of a between-scenes summary unless a new proactive notice was sent.")
 
+(define-setting "scene.summary_daily_usd"
+  :type :number :min 0 :max 100 :default 0.25d0 :group "Context"
+  :description "Most scene summarization may spend in a UTC day (on its own scenes lane, separate from episode sealing).")
+
 (define-event-type "scene.summarized"
   :schema (("audience" :string)
            ("kind" :string)
@@ -305,7 +309,7 @@ kind=\"between\" summary, else NIL."
            (destructuring-bind (closed from-at to-at) pending
              (let* ((profile (profile-for kernel "summary"))
                     (reply (complete kernel profile (%conversation-summary-messages kernel closed audience)
-                                     :work-id (getf work :id)))
+                                     :work-id (getf work :id) :lane "scenes"))
                     (text (string-trim '(#\Space #\Newline #\Tab) (obj-get reply "content" ""))))
                (when (zerop (length text))
                  (error 'handler-failure :class :model :reason "the model returned an empty scene summary"))
@@ -323,7 +327,7 @@ kind=\"between\" summary, else NIL."
            (destructuring-bind (after-id from-at to-at through-id notices doings) pending
              (let* ((profile (profile-for kernel "summary"))
                     (reply (complete kernel profile (%between-summary-messages kernel notices doings audience)
-                                     :work-id (getf work :id)))
+                                     :work-id (getf work :id) :lane "scenes"))
                     (text (string-trim '(#\Space #\Newline #\Tab) (obj-get reply "content" ""))))
                (when (zerop (length text))
                  (error 'handler-failure :class :model :reason "the model returned an empty between-scenes summary"))
@@ -339,8 +343,10 @@ kind=\"between\" summary, else NIL."
 
 (defun request-scene-summaries (kernel)
   "Queue off-hot-path scene summaries for every active audience (operator, peers,
-and independent quiet stretches) when dialogue.scene_break_minutes > 0."
-  (when (plusp (setting kernel "dialogue.scene_break_minutes"))
+and independent quiet stretches) when dialogue.scene_break_minutes > 0 and within
+scene.summary_daily_usd on the dedicated scenes lane."
+  (when (and (plusp (setting kernel "dialogue.scene_break_minutes"))
+             (< (spent-today kernel "scenes") (* 1000000 (setting kernel "scene.summary_daily_usd"))))
     (let* ((spoken (mapcar #'first (sql-rows (kernel-db kernel)
                                              "SELECT audience FROM summary_audiences WHERE kind=?1 LIMIT 256"
                                              "spoken")))

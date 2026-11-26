@@ -612,6 +612,17 @@
         (%drain-scene-work k)
         (is (latest-scene-summary k "peer:alpha" "conversation") "peer conversation summarized")
         (is (null (latest-scene-summary k "operator" "conversation")) "peer summary never leaks to operator")
+        ;; 2b. Dedicated scenes-lane daily budget cap prevents runaway spend or episode contention
+        (change-setting k "scene.summary_daily_usd" 0 :origin (obj "principal_type" "operator"))
+        (receive-turn k :channel "fleet" :audience "peer:gamma" :speaker "Gamma"
+                      :text "Gamma budget test." :origin (obj "principal_type" "peer"))
+        (deliver-reply k :channel "fleet" :audience "peer:gamma" :text "Noted.")
+        (advance (* 8 3600))
+        (request-scene-summaries k)
+        (%drain-scene-work k)
+        (is (null (latest-scene-summary k "peer:gamma" "conversation"))
+            "scene.summary_daily_usd=0 caps scenes lane cleanly")
+        (change-setting k "scene.summary_daily_usd" 0.25d0 :origin (obj "principal_type" "operator"))
         ;; 3. Budget reservation: doorway card + bridge survive a long current scene (~3800+ tokens)
         (receive-turn k :channel "web" :audience "operator" :speaker "Sam"
                       :text "Let's plan Wednesday's workshop session." :origin (obj "principal_type" "operator"))
