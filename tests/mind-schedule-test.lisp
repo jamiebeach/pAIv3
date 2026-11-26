@@ -233,4 +233,11 @@
           (funcall clock k (list :thought-id late) 240)
           (is (= after (pai-v3.kernel:ledger-head k)) "once"))))))
 
+(deftest the-clock-gives-the-twelve-hour-reading-too
+  ;; Gemini, the operator's probes, 2026-11-26: "22:21" was read as twenty past nine.
+  (with-clock
+    (with-temp-kernel (k)
+      (let ((line (first (first (funcall (gethash :clock pai-v3.mind::*slot-sources*) k (list :audience "operator") 240)))))
+        (is (cl-ppcre:scan "\(([1-9]|1[0-2]):[0-5][0-9] (AM|PM)\)" line) line)))))
+
 (run-suite "mind-schedule")

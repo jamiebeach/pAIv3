@@ -221,9 +221,15 @@ the line telling it so (recording the delay once); else NIL."
   (let* ((name (setting kernel "time.zone"))
          (zone (%zone kernel nil))
          (weekday (sixth (%local (now) zone)))
-         (text (format nil "It is ~a, ~a, in ~a (~a UTC). Times shown to you are in this zone, the zone named, unless a time says UTC."
+         (hour (second (%local (now) zone))) (minute (first (%local (now) zone)))
+         ;; The 12-hour reading beside the 24-hour one (Gemini, the operator's probes,
+         ;; 2026-11-26: at 22:21 Angel said "twenty past nine", a 24-to-12-hour
+         ;; slip against her own stampless earlier replies).
+         (text (format nil "It is ~a, ~a (~d:~2,'0d ~a), in ~a (~a UTC). Times shown to you are in this zone, the zone named, unless a time says UTC."
                        (nth weekday '("Sunday" "Monday" "Tuesday" "Wednesday" "Thursday" "Friday" "Saturday"))
-                       (local-slot (now) zone) name (subseq (local-slot (now) local-time:+utc-zone+) 11))))
+                       (local-slot (now) zone)
+                       (let ((h (mod hour 12))) (if (zerop h) 12 h)) minute (if (< hour 12) "AM" "PM")
+                       name (subseq (local-slot (now) local-time:+utc-zone+) 11))))
     (let ((all (format nil "~a~@[~%~a~]~%Coming days: ~{~a~^ / ~}" text
                         (ignore-errors (%late-start kernel (getf request :thought-id) zone))
                         (loop for d from 1 to 8
