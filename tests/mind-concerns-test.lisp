@@ -179,7 +179,7 @@
         (is id "it starts despite the operator having just spoken")
         (is (search "A failure, looked at at once" (getf (thought-row k id) :reason)))
         (is (search "inspect with what failures" (getf (thought-row k id) :reason)) "with the repair steps")
-        (is (search "priority 0" (getf (thought-row k id) :reason))))
+        (is (search "priority by consequence" (getf (thought-row k id) :reason)) "priority set by what it costs, not fixed at 0"))
       (sql-exec (kernel-db k) "UPDATE thoughts SET status='ended' WHERE origin=?1" "concern")
       (is (equal "grace" (nth-value 1 (quiet-tick k))) "once looked at, ordinary concerns wait as before"))))
 
@@ -295,7 +295,7 @@
       (pai-v3.mind::%close-orphans k)
       (is (equal "running" (getf (thought-row k cut) :status)) "revived, not abandoned")
       (is (null (pai-v3.mind::awaiting-p (pai-v3.mind::%replay-messages k cut))) "each cut-off call has a result")
-      (is (search "Interrupted" (sql-value (kernel-db k) "SELECT text FROM thought_steps WHERE thought_id=?1 AND call_id=?2 AND kind=?3 LIMIT 1" cut "c-1" "tool_result")))
+      (is (search "Tool error: interrupted" (sql-value (kernel-db k) "SELECT text FROM thought_steps WHERE thought_id=?1 AND call_id=?2 AND kind=?3 LIMIT 1" cut "c-1" "tool_result")))
       (is (work-pending-p k "thought" cut) "and it is queued to carry on")
       (is (equal "failed" (getf (thought-row k dead) :status)))
       (is (search "last step none" (getf (thought-row k dead) :outcome)) "an abandoned thought says where it stopped"))))
