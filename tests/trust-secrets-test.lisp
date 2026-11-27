@@ -45,6 +45,22 @@
                     :headers (list (cons "Authorization" (list :secret "provider" "Bearer ~a")))))
     (is (= 1 (length *seen*)) "nothing was sent to the wrong host")))
 
+(deftest a-body-names-a-secret-only-when-it-is-a-form
+  ;; An OAuth token request fills {{secret:NAME}} in its form body; a JSON
+  ;; model call that merely quotes the placeholder is sent as the text it is
+  ;; (Angel, 2026-11-27: she read secrets.lisp's comment while repairing,
+  ;; and every later model call of that thought was refused).
+  (with-secrets ()
+    (set-secret "client" "abc123secretvalue" '("127.0.0.1"))
+    (http-request :post (local "/echo") :allow-private t :body "client_secret={{secret:client}}&x=1"
+                  :headers (list (cons "Content-Type" "application/x-www-form-urlencoded")))
+    (is (equal "client_secret=abc123secretvalue&x=1" (getf (first *seen*) :body)) "a form body is filled")
+    (http-request :post (local "/echo") :allow-private t
+                  :body "{\"text\":\"A form body may name a secret, {{secret:NAME}}: filled in here\"}"
+                  :headers (list (cons "Content-Type" "application/json")))
+    (is (search "{{secret:NAME}}" (getf (first *seen*) :body)) "a JSON body quoting the placeholder goes as text")
+    (is (= 2 (length *seen*)))))
+
 (deftest a-raw-secret-never-leaves
   (with-secrets ()
     (set-secret "brave" "BSAverySecretValue123" '("api.search.brave.com"))

@@ -221,10 +221,19 @@ redact key-shaped text from the body."
             ;; A form body may name a secret, {{secret:NAME}}: filled in here,
             ;; URL-encoded, only for a host the secret is bound to. An OAuth
             ;; token request carries its client secret and refresh token so.
-            (when (and (stringp sent) (search "{{secret:" sent))
+            ;; Only a form body: a model call's JSON body can carry the
+            ;; placeholder as plain text (Angel read this very comment while
+            ;; repairing, and every later call of that thought was refused,
+            ;; 2026-11-26/27), and text is never a request for a secret.
+            (when (and (stringp sent) (search "{{secret:" sent) (%form-body-p headers))
               (setf sent (%fill-body-secrets sent host cache)
                     attached t))
             (values out-headers sent attached)))))))
+
+(defun %form-body-p (headers)
+  "HEADERS declare a URL-encoded form body: the only kind that names secrets."
+  (let ((ct (cdr (find "Content-Type" headers :key #'car :test #'string-equal))))
+    (and (stringp ct) (search "application/x-www-form-urlencoded" ct :test #'char-equal))))
 
 (defun %fill-body-secrets (body host cache)
   (with-output-to-string (out)
