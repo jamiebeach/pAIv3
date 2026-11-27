@@ -56,8 +56,13 @@ A small service in its own container, beside the agents, holding:
   was for those who were there. The record survives restarts, but every read
   is filtered by its own `present` field, so "not a transcript" is a rule
   about who may read a line, not a retention setting someone could loosen
-  (Angel, Aria, Specter). What each participant keeps in her own memory is
-  hers, and open below.
+  (Angel, Aria, Specter). The room's log is never served after the moment:
+  it exists to survive a restart and carry the presence field, and nobody,
+  not even someone who was there, re-reads a past `room.said` from it.
+- **What she keeps** is her own memory of the visit, written by her own
+  runtime as it happened, dated, with the standing of anything she
+  remembers: not authoritative about what was said (Gemini, Angel). Coming
+  back later, she has what she remembers, not what the room hands back.
 - **State with nobody looking.** The room advances on read (lamp, light,
   time of day), as the Nov 22 design says of places.
 
@@ -131,8 +136,6 @@ someone arrives at all is her choice too.
   there himself. What is left for him: do the agents' fleet boards count as
   talk under "no telepathy", or is the rule about speech in the space only?
   This draft assumes speech in the space only.
-- **What a participant keeps** of a room conversation in her own memory
-  (Specter, Aria): a question about the agents, not the service.
 - **Spots:** several bodies choosing the same spot need sub-anchors so they do
   not overlap (Gemini, 3D side).
 - **Order of building:** the shared room alone first, no private places yet
