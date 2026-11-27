@@ -187,12 +187,10 @@ renders differently from the stored links (Aria, Angel, 2026-11-27).
 
 ## Open
 
-- **For the operator:** the knock, a grant, a decline and presence travel between
-  two kernels while neither is in the other's room: they are the door, not
-  talk (Angel). The crew forum is outside it: the operator answers the crew
-  there himself. What is left for him: do the agents' fleet boards count as
-  talk under "no telepathy", or is the rule about speech in the space only?
-  This draft assumes speech in the space only.
+- **Settled (the operator, 2026-11-27):** "no telepathy" is about talk in the
+  space. The agents' fleet boards and the crew forum are not agent-to-agent
+  talk in that sense, and stay as they are. The knock, grants and presence
+  cross between kernels as the door, not as talk.
 - **Spots:** several bodies choosing the same spot need sub-anchors so they do
   not overlap (Gemini, 3D side).
 - **Order of building:** the shared room alone first, no private places yet
