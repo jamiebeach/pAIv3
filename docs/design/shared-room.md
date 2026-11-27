@@ -179,6 +179,12 @@ until built and tested (Aria).
   leave".
 - Room outage: she is home and her page works.
 
+## Working on the Phase D beads
+
+Gate questions (what blocks what) are answered from `bw show --json` or
+`bw history`, never from the text view's BLOCKED BY list, which Beadwork
+renders differently from the stored links (Aria, Angel, 2026-11-27).
+
 ## Open
 
 - **For the operator:** the knock, a grant, a decline and presence travel between
