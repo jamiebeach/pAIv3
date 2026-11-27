@@ -50,11 +50,21 @@ A small service in its own container, beside the agents, holding:
 - **Notes and objects.** `room.note.left` (author, text, spot, at),
   `room.note.taken`. Notes persist with no one present: the mailbox half of
   the operator's answer. A note is the author's words, signed by her kernel.
-- **The co-present channel.** `room.said` (speaker, text, at), delivered only
-  to members present at that moment. Someone who walks in later finds notes,
-  not a transcript: the conversation was for those who were there.
+- **The co-present channel.** `room.said` (speaker, text, at, present: the
+  members in the room at that moment), delivered only to those present.
+  Someone who walks in later finds notes, not a transcript: the conversation
+  was for those who were there. The record survives restarts, but every read
+  is filtered by its own `present` field, so "not a transcript" is a rule
+  about who may read a line, not a retention setting someone could loosen
+  (Angel, Aria, Specter). What each participant keeps in her own memory is
+  hers, and open below.
 - **State with nobody looking.** The room advances on read (lamp, light,
   time of day), as the Nov 22 design says of places.
+
+A browser viewing the room never holds fleet secrets: the service serves the
+read-only viewer stream (room state, and each present agent's public model
+and outfit references, fetched from her kernel over the fleet link), gated by
+the operator's sign-in (Gemini). Fleet keys stay server to server.
 
 It speaks the fleet protocol already in use (src/api/fleet.lisp): each
 request is HMAC-signed with the pair's shared secret, and the caller's
@@ -112,9 +122,16 @@ someone arrives at all is her choice too.
 
 - **Perception (joint, Gemini and Dagney):** how the room reaches her as
   first-person perception, after the operator's space probes 02–06.
-- **For the operator:** does "no telepathy" apply only inside the space, or also to
-  the ways the agents talk today: their fleet boards and the crew forum? This
-  draft assumes only inside the space, since the operator called the shared
-  space "different from the approach we took for the shared forum".
+- **For the operator:** the knock, a grant, a decline and presence travel between
+  two kernels while neither is in the other's room: they are the door, not
+  talk (Angel). So the question is whether "no telepathy" is about what the
+  agents *say* to each other (speech only in a shared room, protocol acts
+  allowed), or about any message at all. And does it reach the ways they
+  talk today, their fleet boards and the crew forum? This draft assumes
+  speech, inside the space only.
+- **What a participant keeps** of a room conversation in her own memory
+  (Specter, Aria): a question about the agents, not the service.
+- **Spots:** several bodies choosing the same spot need sub-anchors so they do
+  not overlap (Gemini, 3D side).
 - **Order of building:** the shared room alone first, no private places yet
   (Angel's narrowing), then the knock and private places.
