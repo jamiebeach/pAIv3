@@ -20,4 +20,22 @@
     (is (search "DIAGNOSTIC-CREDENTIAL-FRAME" text))
     (is (not (search "SYNTHETIC-TOKEN" text)))
     (is (not (search "remaining frames unavailable" text)))))
+(deftest a-thread-dump-names-who-holds-the-kernel-lock
+  ;; Specter, 2026-11-27: 65 threads waited behind a lock holder whose stack
+  ;; stopped at a foreign frame, so nobody could see who it was.
+  (with-temp-kernel (k)
+    (let ((pai-v3.cli::*dump-kernel* k) (held nil) (release nil))
+      (let ((holder (bt:make-thread (lambda ()
+                                      (bt:with-recursive-lock-held ((pai-v3.kernel::kernel-lock k))
+                                        (setf held t)
+                                        (loop until release do (sleep 0.01))))
+                                    :name "synthetic-lock-holder")))
+        (loop until held do (sleep 0.01))
+        (let ((text (with-output-to-string (*error-output*) (pai-v3.cli::dump-threads))))
+          (is (search "kernel lock held by: synthetic-lock-holder" text) text))
+        (setf release t)
+        (bt:join-thread holder))
+      (let ((text (with-output-to-string (*error-output*) (pai-v3.cli::dump-threads))))
+        (is (search "kernel lock held by: nobody" text))))))
+
 (run-suite "cli-diagnostics")

@@ -76,17 +76,23 @@ method works."
             (open-agent dir :passphrase answer))))))
 
 (defvar *dump-lock* (bt:make-lock "thread dump"))
+(defvar *dump-kernel* nil "The running agent's kernel, so a dump can name who holds its lock.")
 
 (defun dump-threads (&rest ignore)
   "Print every thread's backtrace to standard error: what each is doing,
 for when the agent stops answering. Sent with SIGUSR1; nothing stops."
   (declare (ignore ignore))
   (format *error-output* "~&=== thread dump at ~a: ~d threads~%" (now-iso8601) (length (sb-thread:list-all-threads)))
+  ;; Who holds the kernel lock, by thread name: a stack stops at the first
+  ;; foreign frame, so the holder of a stuck lock could not be seen
+  ;; (Specter, 2026-11-27: 65 threads waited on locks behind an unnamed holder).
+  (let ((owner (ignore-errors (sb-thread:mutex-owner (pai-v3.kernel::kernel-lock *dump-kernel*)))))
+    (format *error-output* "kernel lock held by: ~a~%" (if owner (sb-thread:thread-name owner) "nobody")))
   (dolist (thread (sb-thread:list-all-threads))
     (flet ((dump ()
              (bt:with-lock-held (*dump-lock*)
                (format *error-output* "~&--- ~a~%" (sb-thread:thread-name thread))
-               (pai-v3.kernel::print-safe-backtrace *error-output* :count 25)
+               (pai-v3.kernel::print-safe-backtrace *error-output* :count 60)
                (finish-output *error-output*))))
       (if (eq thread sb-thread:*current-thread*)
           (dump)
@@ -101,6 +107,7 @@ for when the agent stops answering. Sent with SIGUSR1; nothing stops."
     (let* ((config (agent-config dir))
            (handle (%open dir)))
       ;; Before anything else is written: what carried over, checked (v3-snn).
+      (setf *dump-kernel* (agent-handle-kernel handle))
       (handler-case (pai-v3.api:record-boot-receipt (agent-handle-kernel handle))
         (error (e) (%say "WARNING: the restart receipt could not be made: ~a" e)))
       (let ((agent (pai-v3.api:start-agent
