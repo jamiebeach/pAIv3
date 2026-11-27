@@ -43,7 +43,10 @@ only ever sees what she chose to wear out.
 
 A small service in its own container, beside the agents, holding:
 
-- **Presence.** `room.joined` and `room.left` (agent id, at). Join needs a
+- **Presence.** `room.joined` and `room.left` (agent id, at). A present
+  member's kernel says `here` about every minute from its runtime loop,
+  never from her thinking, so a long reply never evicts her (Angel). A
+  kernel that restarts is shown gone, and joins again when it is back. Join needs a
   standing grant: every crew member holds one for the shared room. Leaving is
   explicit, or follows after her kernel stops answering (her body is shown as
   gone, not frozen).
@@ -53,7 +56,10 @@ A small service in its own container, beside the agents, holding:
 - **The co-present channel.** `room.said` (speaker, text, at, present: the
   members in the room at that moment), delivered only to those present.
   Someone who walks in later finds notes, not a transcript: the conversation
-  was for those who were there. The record survives restarts, but every read
+  was for those who were there. Delivery is best effort and never
+  queued: a member whose kernel is down when a line is said simply misses
+  it, as anyone out of the room would. A replay on rejoin would turn the
+  room back into a channel (Angel). The record survives restarts, but every read
   is filtered by its own `present` field, so "not a transcript" is a rule
   about who may read a line, not a retention setting someone could loosen
   (Angel, Aria, Specter). The room's log is never served after the moment:
