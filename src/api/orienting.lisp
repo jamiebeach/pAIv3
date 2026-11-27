@@ -183,6 +183,14 @@ This is a change I noticed, not a message: no one asked me anything. What does i
 (defvar *location-pending* (make-hash-table :test 'equal)
   "Kernel agent id -> (state since): a new state not yet held long enough.")
 
+(defvar *location-last-fix* (make-hash-table :test 'equal)
+  "Kernel agent id -> (state at): the latest fix that found the settled state.")
+
+(defparameter *location-fresh-seconds* (* 20 60)
+  "How recent the last fix in the settled place must be for a drive to be
+called leaving it (Angel, v3-3jq, 2026-11-26: fixes came hours apart, so a
+drive home began from a 'home' five hours old and was spoken as leaving home).")
+
 (defun %location-state (payload)
   "Driving; a named place by its name; anywhere else by its town, so walking a
 few streets is not a change."
@@ -201,14 +209,20 @@ few streets is not a change."
     (let* ((state (%location-state payload))
            (settled (%settled-location kernel))
            (key (kernel-agent-id kernel))
-           (pending (gethash key *location-pending*)))
+           (pending (gethash key *location-pending*))
+           (last (gethash key *location-last-fix*)))
+      (when (or (null settled) (equal state settled)) (setf (gethash key *location-last-fix*) (list state (now))))
       (cond ((null settled)                 ; the first fix ever: where things stand, not a change
              (append! kernel "sense.changed" (obj "sense" "location" "from" "unknown" "to" state "size" 0 "surprise" 0
                                                   "score" 0 "seen_before" 0 "held_back" "first fix")))
             ((equal state settled) (remhash key *location-pending*))
             ((or (null pending) (not (equal (first pending) state)))
              (setf (gethash key *location-pending*) (list state (now))))
-            ((or (equal state "driving") (equal settled "driving")
+            ;; Driving counts on two fixes in a row; anything else, stopping
+            ;; included, holds for the dwell, unless it is a named place: two
+            ;; fixes still at a red light are not an arrival (v3-3jq).
+            ((or (equal state "driving")
+                 (and (equal settled "driving") (eq t (obj-get payload "named")))
                  (>= (- (now) (second pending)) (* 60 (setting kernel "orienting.dwell_minutes"))))
              (remhash key *location-pending*)
              (register-change kernel "location" settled state
@@ -216,8 +230,15 @@ few streets is not a change."
                                     ((or (equal state "driving") (equal settled "driving")) 0.6d0)
                                     (t 0.6d0))
                               (cond ((equal state "driving")
-                                     (format nil "The operator has started driving~@[ (about ~d km/h)~], leaving ~a"
-                                             (and (realp (obj-get payload "speed_kmh")) (round (obj-get payload "speed_kmh"))) settled))
+                                     (let ((kmh (and (realp (obj-get payload "speed_kmh")) (round (obj-get payload "speed_kmh"))))
+                                           ;; Leaving the settled place only if a fix there is recent:
+                                           ;; the fix before this drive began, in that place, lately.
+                                           (fresh (and last (equal (first last) settled)
+                                                       (<= (- (second pending) (second last)) *location-fresh-seconds*))))
+                                       (if fresh
+                                           (format nil "The operator has started driving~@[ (about ~d km/h)~], leaving ~a" kmh settled)
+                                           (format nil "The operator is driving~@[ (about ~d km/h)~], now near ~a; my last fix before this had them at ~a, too long ago to say where the drive began"
+                                                   kmh (obj-get payload "place") settled))))
                                     ((equal settled "driving") (format nil "The operator has stopped driving and is at ~a" (obj-get payload "place")))
                                     (t (format nil "The operator has moved from ~a to ~a (~a)" settled state (obj-get payload "place"))))))))))
 

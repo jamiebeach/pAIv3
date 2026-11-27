@@ -11,7 +11,7 @@
   `(with-clock
      (with-temp-kernel (,k)
        (at-hour 15)
-       (clrhash pai-v3.api::*location-pending*)
+       (clrhash pai-v3.api::*location-pending*) (clrhash pai-v3.api::*location-last-fix*)
        (change-setting ,k "time.zone" "America/New_York" :origin *ori-operator*)
        (change-setting ,k "senses.attend" ,senses :origin *ori-operator*)
        (change-setting ,k "location.places" (list (obj "name" "Mom's" "lat" 10.0 "lon" 21.0 "radius_m" 200)) :origin *ori-operator*)
@@ -44,6 +44,36 @@
       (is (search "stopped driving and is at Mom's" r))
       (is (search "Say it as an assumption" r))
       (is (search "what I chose not to do and why" r)))))
+
+(deftest two-fixes-at-a-red-light-are-not-an-arrival
+  ;; Angel, v3-3jq, 2026-11-26: two stopped fixes at an unnamed light read as
+  ;; "stopped driving and is at <street>" while he was still minutes out.
+  (with-orienting (k)
+    (fix k 10.7d0 20.4d0)
+    (fix k 10.71d0 20.4d0 80) (advance 60) (fix k 10.72d0 20.4d0 80)
+    (is (= 1 (length (noticings k))))
+    (advance 30) (fix k 10.73d0 20.4d0 0) (advance 30) (fix k 10.73d0 20.4d0 0)
+    (is (= 1 (length (noticings k))) "two fixes at a light, under the dwell: nothing")
+    (advance 30) (fix k 10.74d0 20.4d0 70)
+    (advance 60) (fix k 10.0001d0 21.0d0 0) (advance 30) (fix k 10.0001d0 21.0d0 0)
+    (is (= 2 (length (noticings k))) "a named place still counts on two fixes")
+    (is (search "stopped driving and is at Mom's" (second (noticings k))))))
+
+(deftest a-drive-from-an-old-fix-does-not-say-leaving
+  ;; Angel, v3-3jq: 'home' was five hours old when the drive home began.
+  (with-orienting (k)
+    (fix k 10.0001d0 21.0d0)                       ; at Mom's
+    (advance (* 5 3600))
+    (fix k 10.71d0 20.4d0 80) (advance 60) (fix k 10.72d0 20.4d0 80)
+    (let ((r (first (noticings k))))
+      (is (search "is driving (about 80 km/h), now near" r) r)
+      (is (search "too long ago" r))
+      (is (not (search "leaving" r)))))
+  (with-orienting (k)
+    (fix k 10.0001d0 21.0d0) (advance 300) (fix k 10.0001d0 21.0d0)
+    (advance 120)
+    (fix k 10.71d0 20.4d0 80) (advance 60) (fix k 10.72d0 20.4d0 80)
+    (is (search "started driving (about 80 km/h), leaving Mom's" (first (noticings k))) "a fresh fix there still says leaving")))
 
 (deftest a-watched-for-change-stands-out-and-repeats-surprise-less
   (with-orienting (k)
