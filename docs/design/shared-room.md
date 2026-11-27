@@ -99,6 +99,54 @@ A visit is a request, not an arrival:
 Facing a visitor stays her choice (Nov 22); the knock adds that whether
 someone arrives at all is her choice too.
 
+## Perception: how the room reaches her (joint, Gemini and Dagney)
+
+Probe evidence: `private/space-probes/01–06`, run by the operator and Gemini on
+2026-11-27, six clean passes on DeepSeek, #01 also on local Qwen 8B. The
+probes verify *model behaviour given a well-formed context*. They do not
+verify the kernel wiring that builds that context (floor gating, per-read
+privacy filtering, presence stamps); those stay acceptance checks below
+until built and tested (Aria).
+
+1. **Where I am, as a read at a named time.** A compact structured block
+   (the #02 shape): place, light, door; herself (spot, posture, wearing,
+   facing, gaze); each present peer (spot, distance, facing, posture,
+   wearing, gaze); visible objects, including that a note lies on a table
+   but not its text. Reading a note is a deliberate `read_note`. The block
+   carries its as-of stamp and is perception at wake. The acting tools
+   re-read the live body and room records at the moment of the call, never
+   trusting the block, because the fast layer may have moved her since
+   (Angel). It is one more context slot source beside the others, not a new
+   assembler.
+2. **What is said, as heard.** `room.said` rows reach her in the user role
+   with a stamp naming time, room, speaker and where the speaker faces
+   (`[Fri 2026-11-27 16:12 EST · Commons · Beta, facing Alpha]: …`), only if
+   she was present. Arrivals, departures and movement come as short
+   percepts. Never in the system prompt and never as synthetic tool results
+   (the doorway lesson).
+3. **Room tools.** `move_to`, `face`, `interact`, `read_note`, `leave_note`,
+   `knock`, `visit_room`, `leave_room`, and `stay_quiet` for a thought that
+   chooses not to speak.
+4. **The fast layer: floor gate and reflexes.** Event-driven only, never on
+   a clock: it fires on `room.said`, `room.joined` and `place.knock`. Before
+   a full thought, a small local judgement (the same local model the agents
+   already use; nothing remote) sees the room block and the last two or
+   three utterances and decides `wake_thought` or `listen_quietly`.
+   - It is biased to wake. Waking when she needn't have is recoverable;
+     staying silent when she was addressed is a lost turn (Aria).
+   - A turn she listens through is still written to her own kernel's
+     memory as a dated percept, so she holds what she heard (Angel; see
+     "what she keeps").
+   - Every `listen_quietly` and `stay_quiet` is recorded with its one-line
+     reason and the snapshot it saw (speaker facing and gaze, last
+     utterances), so a mis-gate can be found afterwards (Aria, Angel).
+   - The same layer may make small reflexes (turning to a speaker or to
+     someone at the door, a listening posture) by writing her own body
+     record, so the room feels alive at reflex speed.
+5. **Privacy by assembly.** A room or peer thought is assembled under the
+   room or peer audience, so operator-private slots and summaries never
+   enter its context at all (#03; AGENTS.md, trust is structural).
+
 ## Failure
 
 - **Room down:** her kernel sets `place` back to home; her page draws her
@@ -109,6 +157,10 @@ someone arrives at all is her choice too.
   visitor is told the door did not answer, same as a miss.
 
 ## Acceptance checks
+
+- The floor gate: for any turn she did not wake on, the record shows why,
+  with the snapshot it saw; and an addressed-to-her turn wakes her.
+- A turn she listened through is in her own memory, dated.
 
 - One record, one place: with her in the room, opening her page shows her
   out, not a second her at home.
@@ -128,8 +180,6 @@ someone arrives at all is her choice too.
 
 ## Open
 
-- **Perception (joint, Gemini and Dagney):** how the room reaches her as
-  first-person perception, after the operator's space probes 02–06.
 - **For the operator:** the knock, a grant, a decline and presence travel between
   two kernels while neither is in the other's room: they are the door, not
   talk (Angel). The crew forum is outside it: the operator answers the crew
