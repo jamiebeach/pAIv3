@@ -29,6 +29,9 @@
 (define-setting "quiet.enabled"
   :type :boolean :default :false :group "Quiet thinking"
   :description "Think about open concerns in quiet time.")
+(define-setting "quiet.review_after_minutes"
+  :type :integer :min 0 :max 720 :default 20 :group "Quiet thinking"
+  :description "How long the operator must have been quiet before the conversation is reviewed, so one exchange with a lull in it is reviewed once, not at every pause (Angel, 2026-11-26: two reviews seven minutes apart for one short exchange).")
 (define-setting "quiet.grace_seconds"
   :type :integer :min 0 :max 86400 :default 120 :group "Quiet thinking"
   :description "How long after the operator last spoke before quiet thinking may start.")
@@ -389,8 +392,10 @@ last look, from the record alone: no model call."
     (let* ((db (kernel-db kernel))
            (latest (sql-value db "SELECT max(event_id) FROM working_dialogue WHERE audience=?1 AND kind=?2 LIMIT 1"
                               "operator" "turn"))
-           (seen (or (first (%quiet-mark kernel "reviewed")) 0)))
-      (when (and latest (> latest seen))
+           (seen (or (first (%quiet-mark kernel "reviewed")) 0))
+           (last-at (and latest (sql-value db "SELECT at FROM working_dialogue WHERE event_id=?1 LIMIT 1" latest))))
+      (when (and latest (> latest seen)
+                 last-at (>= (%seconds-since last-at) (* 60 (setting kernel "quiet.review_after_minutes"))))
         (let ((id (request-thought
                    kernel "introspection"
                    (conversation-review-prompt))))

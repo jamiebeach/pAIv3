@@ -42,7 +42,7 @@
         (concern (pai-v3.mind::concern-visit-prompt "c1" "curiosity" "SYNTHETIC_QUESTION" "why" nil 1 4 20 0))
         (repair (pai-v3.mind::concern-visit-prompt "c2" "repair" "failed" "why" nil 1 4 20 0))
         (work (pai-v3.mind::docket-work-prompt "w1" "normal" "title" "purpose" "benefit" "NEXT_STEP" nil 2 20)))
-    (is (search "at most two concerns" review))
+    (is (search "(at most two)" review))
     (is (search "may be unsaid" review))
     (is (search "when to look again" review))
     (is (search "work_docket" review))
