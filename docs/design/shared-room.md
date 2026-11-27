@@ -113,9 +113,12 @@ someone arrives at all is her choice too.
 - A note left with no one present is found by the next to enter, signed by
   its author.
 - Something said in the room reaches only those present.
-- Privacy boundary (Aria): a private-tagged object in her place never
-  appears in the shared room's state or in any visitor's view, checked on
-  the room's own records, not on a render.
+- Privacy boundary (Aria): put a private-tagged object in her place, then
+  check both sides. Her kernel's outgoing reads to the room and to any
+  visitor never carry it (this is where the filter runs), and the room's own
+  records never hold it. Checked on records, not on a render. A room-side
+  check alone cannot tell "her filter works" from "nothing private tried to
+  leave".
 - Room outage: she is home and her page works.
 
 ## Open
@@ -124,11 +127,10 @@ someone arrives at all is her choice too.
   first-person perception, after the operator's space probes 02–06.
 - **For the operator:** the knock, a grant, a decline and presence travel between
   two kernels while neither is in the other's room: they are the door, not
-  talk (Angel). So the question is whether "no telepathy" is about what the
-  agents *say* to each other (speech only in a shared room, protocol acts
-  allowed), or about any message at all. And does it reach the ways they
-  talk today, their fleet boards and the crew forum? This draft assumes
-  speech, inside the space only.
+  talk (Angel). The crew forum is outside it: the operator answers the crew
+  there himself. What is left for him: do the agents' fleet boards count as
+  talk under "no telepathy", or is the rule about speech in the space only?
+  This draft assumes speech in the space only.
 - **What a participant keeps** of a room conversation in her own memory
   (Specter, Aria): a question about the agents, not the service.
 - **Spots:** several bodies choosing the same spot need sub-anchors so they do
