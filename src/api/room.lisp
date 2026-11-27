@@ -1,0 +1,219 @@
+(in-package #:pai-v3.api)
+
+;;; The shared room (Phase D, bead v3-baw.4.3; docs/design/shared-room.md).
+;;; One pAI instance, in its own container, serves the crew's shared room: it
+;;; holds who is present, the notes left in it, and what is said there, and
+;;; nothing of anyone's body. Every request is a fleet-signed request from a
+;;; member's kernel, so the caller's identity comes from verified headers.
+;;; Every agent carries this code; only the instance with room.serve on
+;;; answers /room/*.
+;;;
+;;; - Presence: a member joins and leaves, and says she is still here every
+;;;   minute or so. One who stops saying so is shown as gone, not frozen.
+;;; - Notes persist with no one present: the mailbox half of the operator's
+;;;   answer (2026-11-27). A note is its author's words.
+;;; - What is said reaches only those present at that moment, pushed to
+;;;   their kernels as it is said. It is recorded with who was present, and
+;;;   nothing ever serves a past line again: someone who comes in later finds
+;;;   notes, not a transcript. "Not a transcript" is a rule about reading, not
+;;;   a retention setting.
+
+(define-setting "room.serve"
+  :type :boolean :default nil :group "Shared room"
+  :description "This instance is the crew's shared room: it answers signed /room/* requests from fleet peers. Off on every agent.")
+(define-setting "room.name"
+  :type :string :default "the shared room" :group "Shared room"
+  :description "What the room is called in what members perceive.")
+(define-setting "room.gone_after_seconds"
+  :type :integer :min 30 :max 3600 :default 180 :group "Shared room"
+  :description "A present member who has not said she is still here for this long is shown as gone.")
+
+(defparameter *room-say-most* 4000 "Longest thing said at once, in characters.")
+(defparameter *room-note-most* 4000 "Longest note, in characters.")
+(defparameter *room-notes-most* 200 "Most notes the room keeps lying about; the oldest go first.")
+
+(define-event-type "room.joined" :schema (("member" :string) ("name" :string)))
+(define-event-type "room.left" :schema (("member" :string) ("why" :string)))
+(define-event-type "room.here" :schema (("member" :string)))
+(define-event-type "room.said"
+  :schema (("speaker" :string) ("name" :string) ("text" :string) ("present" :array)))
+(define-event-type "room.note.left"
+  :schema (("note_id" :string) ("author" :string) ("name" :string) ("text" :string) ("spot" :string :optional)))
+(define-event-type "room.note.taken" :schema (("note_id" :string) ("by" :string)))
+
+(define-projection "room"
+  :kind :inline
+  :consumes ("room.joined" "room.left" "room.here" "room.said" "room.note.left" "room.note.taken")
+  :tables ("CREATE TABLE IF NOT EXISTS room_presence (member TEXT PRIMARY KEY, name TEXT NOT NULL, since TEXT NOT NULL, seen_at TEXT NOT NULL)"
+           ;; What was said, with who was present: kept so a restart cannot lose
+           ;; the presence rule, and read only to enforce it. No route serves it.
+           "CREATE TABLE IF NOT EXISTS room_said (event_id INTEGER PRIMARY KEY, speaker TEXT NOT NULL, present TEXT NOT NULL, at TEXT NOT NULL)"
+           "CREATE TABLE IF NOT EXISTS room_notes (note_id TEXT PRIMARY KEY, author TEXT NOT NULL, name TEXT NOT NULL, text TEXT NOT NULL, spot TEXT, at TEXT NOT NULL, taken_at TEXT, taken_by TEXT)"
+           "CREATE INDEX IF NOT EXISTS room_notes_open_idx ON room_notes(taken_at,at)")
+  :reduce
+  (lambda (db e)
+    (let ((p (event-payload e)) (type (event-type e)))
+      (flet ((f (k) (%given (obj-get p k))))
+        (cond
+          ((string= type "room.joined")
+           (sql-exec db "INSERT INTO room_presence(member,name,since,seen_at) VALUES(?1,?2,?3,?3) ON CONFLICT(member) DO UPDATE SET name=excluded.name,seen_at=excluded.seen_at"
+                     (f "member") (f "name") (event-at e)))
+          ((string= type "room.left")
+           (sql-exec db "DELETE FROM room_presence WHERE member=?1" (f "member")))
+          ((string= type "room.here")
+           (sql-exec db "UPDATE room_presence SET seen_at=?2 WHERE member=?1" (f "member") (event-at e)))
+          ((string= type "room.said")
+           ;; The words are on the event, the speaker's own; the projection keeps
+           ;; only who heard them.
+           (sql-exec db "INSERT OR IGNORE INTO room_said(event_id,speaker,present,at) VALUES(?1,?2,?3,?4)"
+                     (event-id e) (f "speaker") (json-encode (or (f "present") '())) (event-at e)))
+          ((string= type "room.note.left")
+           (sql-exec db "INSERT OR IGNORE INTO room_notes(note_id,author,name,text,spot,at) VALUES(?1,?2,?3,?4,?5,?6)"
+                     (f "note_id") (f "author") (f "name") (f "text") (f "spot") (event-at e)))
+          ((string= type "room.note.taken")
+           (sql-exec db "UPDATE room_notes SET taken_at=?2,taken_by=?3 WHERE note_id=?1 AND taken_at IS NULL"
+                     (f "note_id") (event-at e) (f "by"))))))))
+
+(define-condition room-error (error) ((reason :initarg :reason :reader room-error-reason))
+  (:report (lambda (c s) (write-string (room-error-reason c) s))))
+(defun %room-refuse (fmt &rest args) (error 'room-error :reason (apply #'format nil fmt args)))
+
+;;; Who is here
+
+(defun room-present (kernel)
+  "Members present now, as (member name since), oldest arrival first."
+  (sql-rows (kernel-db kernel) "SELECT member,name,since FROM room_presence ORDER BY since LIMIT 50"))
+
+(defun room-present-p (kernel member)
+  (and (sql-value (kernel-db kernel) "SELECT 1 FROM room_presence WHERE member=?1 LIMIT 1" member) t))
+
+(defun %room-member-name (kernel member)
+  (or (second (fleet-peer kernel member)) member))
+
+(defun room-join (kernel member)
+  "MEMBER, a fleet peer, comes in. Joining again while present is a no-op."
+  (unless (room-present-p kernel member)
+    (append! kernel "room.joined" (obj "member" member "name" (%room-member-name kernel member))))
+  (room-state kernel member))
+
+(defun room-leave (kernel member &key (why "left"))
+  (when (room-present-p kernel member)
+    (append! kernel "room.left" (obj "member" member "why" why)))
+  (obj "status" "left"))
+
+(defun room-here (kernel member)
+  "MEMBER says she is still here. One who has gone must join again."
+  (if (room-present-p kernel member)
+      (progn (append! kernel "room.here" (obj "member" member)) (obj "status" "here"))
+      (%room-refuse "You are not in ~a; join first." (setting kernel "room.name"))))
+
+(defun room-sweep (kernel)
+  "Members not heard from for room.gone_after_seconds are shown as gone: a
+kernel that stopped answering leaves no frozen body behind."
+  (when (eq t (setting kernel "room.serve"))
+    (let ((cutoff (iso8601 (- (now) (setting kernel "room.gone_after_seconds")))))
+      (dolist (row (sql-rows (kernel-db kernel) "SELECT member FROM room_presence WHERE seen_at<?1 LIMIT 50" cutoff))
+        (append! kernel "room.left" (obj "member" (first row) "why" "gone"))))))
+
+(pushnew 'room-sweep *periodic-hooks*)
+
+;;; What is said
+
+(defvar *room-deliver*
+  (lambda (kernel member payload)
+    (let ((peer (fleet-peer kernel member)))
+      (when peer (%fleet-http kernel (third peer) "/room/heard" payload :peer-id member :read-timeout 10))))
+  "(lambda (kernel member payload)): push one heard line to MEMBER's kernel.")
+
+(defun room-say (kernel speaker text)
+  "SPEAKER, present, says TEXT. It is recorded with who was present and pushed
+to each of them but the speaker; returns who it reached. Nothing serves it again."
+  (unless (room-present-p kernel speaker)
+    (%room-refuse "You are not in ~a, so no one there can hear you." (setting kernel "room.name")))
+  (unless (and (stringp text) (plusp (length (string-trim " " text))))
+    (%room-refuse "Say something."))
+  (when (> (length text) *room-say-most*)
+    (%room-refuse "That is too long to say at once (~d characters at most)." *room-say-most*))
+  (let* ((present (mapcar #'first (room-present kernel)))
+         (event (append! kernel "room.said" (obj "speaker" speaker "name" (%room-member-name kernel speaker)
+                                                 "text" text "present" present)))
+         (line (obj "room" (setting kernel "room.name") "speaker" speaker "name" (%room-member-name kernel speaker)
+                    "text" text "at" (event-at event) "line_id" (event-id event)))
+         (reached '()))
+    (dolist (member (remove speaker present :test #'string=))
+      (when (ignore-errors (funcall *room-deliver* kernel member line) t)
+        (push member reached)))
+    (obj "status" "said" "heard_by" (nreverse reached))))
+
+;;; Notes
+
+(defun room-notes (kernel)
+  "Notes lying in the room, oldest first, as visible objects: who left one and
+where, not what it says. Reading one is a deliberate act (read_note)."
+  (mapcar (lambda (r) (destructuring-bind (id name spot at) r
+                        (obj "note_id" id "from" name "spot" (or spot :null) "left_at" at)))
+          (sql-rows (kernel-db kernel) "SELECT note_id,name,spot,at FROM room_notes WHERE taken_at IS NULL ORDER BY at LIMIT ?1"
+                    *room-notes-most*)))
+
+(defun room-leave-note (kernel author text &key spot)
+  (unless (room-present-p kernel author)
+    (%room-refuse "You can leave a note only while you are in ~a." (setting kernel "room.name")))
+  (unless (and (stringp text) (plusp (length (string-trim " " text)))) (%room-refuse "Write something on the note."))
+  (when (> (length text) *room-note-most*) (%room-refuse "A note holds ~d characters at most." *room-note-most*))
+  (let ((id (format nil "n-~a" (subseq (fleet-uuid) 0 12))))
+    (append! kernel "room.note.left" (let ((p (obj "note_id" id "author" author "name" (%room-member-name kernel author) "text" text)))
+                                       (when (and (stringp spot) (plusp (length spot))) (setf (gethash "spot" p) spot))
+                                       p))
+    ;; The oldest go first once the room is full of them.
+    (let ((over (sql-rows (kernel-db kernel) "SELECT note_id FROM room_notes WHERE taken_at IS NULL ORDER BY at DESC LIMIT -1 OFFSET ?1"
+                          *room-notes-most*)))
+      (dolist (r over) (append! kernel "room.note.taken" (obj "note_id" (first r) "by" "the room, full"))))
+    (obj "status" "left" "note_id" id)))
+
+(defun room-read-note (kernel reader note-id)
+  "The text of NOTE-ID, for a reader who is in the room."
+  (unless (room-present-p kernel reader)
+    (%room-refuse "You can read a note only while you are in ~a." (setting kernel "room.name")))
+  (let ((row (sql-row (kernel-db kernel) "SELECT name,text,at FROM room_notes WHERE note_id=?1 AND taken_at IS NULL LIMIT 1" note-id)))
+    (unless row (%room-refuse "There is no note ~a here." note-id))
+    (obj "note_id" note-id "from" (first row) "text" (second row) "left_at" (third row))))
+
+(defun room-take-note (kernel member note-id)
+  "MEMBER, present, takes NOTE-ID away: her own, or one she has read."
+  (unless (room-present-p kernel member)
+    (%room-refuse "You can take a note only while you are in ~a." (setting kernel "room.name")))
+  (unless (sql-value (kernel-db kernel) "SELECT 1 FROM room_notes WHERE note_id=?1 AND taken_at IS NULL LIMIT 1" note-id)
+    (%room-refuse "There is no note ~a here." note-id))
+  (append! kernel "room.note.taken" (obj "note_id" note-id "by" member))
+  (obj "status" "taken"))
+
+;;; The room as one member sees it
+
+(defun room-state (kernel member)
+  "What MEMBER finds: the room's name, who is present, the notes lying about.
+Never anything that was said."
+  (obj "room" (setting kernel "room.name")
+       "you_are_here" (if (room-present-p kernel member) t :false)
+       "present" (mapcar (lambda (r) (obj "member" (first r) "name" (second r) "since" (third r))) (room-present kernel))
+       "notes" (room-notes kernel)))
+
+;;; Routes: fleet-signed, answered only when room.serve is on
+
+(defun room-route (kernel peer method path body)
+  "Answer one signed /room/* request from PEER, a verified fleet peer."
+  (let ((member (first peer))
+        (args (if (and (eq method :post) (plusp (length body))) (json-parse body) (obj))))
+    (handler-case
+        (cond
+          ((not (eq t (setting kernel "room.serve"))) (reply 404 (obj "status" "not-found")))
+          ((string= path "/room/state") (reply 200 (room-state kernel member)))
+          ((not (eq method :post)) (reply 405 (obj "status" "rejected" "reason" "use POST")))
+          ((string= path "/room/join") (reply 200 (room-join kernel member)))
+          ((string= path "/room/leave") (reply 200 (room-leave kernel member)))
+          ((string= path "/room/here") (reply 200 (room-here kernel member)))
+          ((string= path "/room/say") (reply 200 (room-say kernel member (obj-get args "text"))))
+          ((string= path "/room/note") (reply 200 (room-leave-note kernel member (obj-get args "text") :spot (obj-get args "spot"))))
+          ((string= path "/room/read-note") (reply 200 (room-read-note kernel member (obj-get args "note_id"))))
+          ((string= path "/room/take-note") (reply 200 (room-take-note kernel member (obj-get args "note_id"))))
+          (t (reply 404 (obj "status" "not-found"))))
+      (room-error (e) (reply 400 (obj "status" "rejected" "reason" (room-error-reason e)))))))

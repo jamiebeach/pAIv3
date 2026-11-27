@@ -888,7 +888,8 @@ some other way: it is the only thing that binds the two operators."
 ;;; Routes: /fleet/* and /board/*, signed, never by operator session
 
 (defun fleet-path-p (path)
-  (or (uiop:string-prefix-p "/fleet/" path) (uiop:string-prefix-p "/board/" path) (uiop:string-prefix-p "/forum/" path)))
+  (or (uiop:string-prefix-p "/fleet/" path) (uiop:string-prefix-p "/board/" path) (uiop:string-prefix-p "/forum/" path)
+      (uiop:string-prefix-p "/room/" path)))
 
 (defun %verified-peer (kernel body)
   "The peer that signed this request, or NIL."
@@ -923,6 +924,8 @@ some other way: it is the only thing that binds the two operators."
              (handler-case
                  (cond
                    ((string= path "/fleet/ping") (reply 200 (obj "agent_id" (fleet-agent-id k))))
+                   ;; The shared room (room.lisp), on the instance that serves it.
+                   ((uiop:string-prefix-p "/room/" path) (room-route k peer method path body))
                    ((and (eq method :post) (string= path "/board/post"))
                     (reply 200 (accept-board-post k peer (json-parse body))))
                    ((and (eq method :post) (string= path "/forum/event"))

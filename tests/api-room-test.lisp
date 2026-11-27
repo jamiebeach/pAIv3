@@ -1,0 +1,87 @@
+(in-package #:pai-v3.test)
+
+;;; The shared room (v3-baw.4.3; docs/design/shared-room.md): presence, notes,
+;;; and speech that reaches only those present and is never served again.
+
+(defparameter *room-operator* (obj "principal_type" "operator" "auth_method" "passkey"))
+
+(defmacro with-room ((k heard) &body body)
+  "A kernel serving the room, with three synthetic peers; HEARD collects
+(member . line) for every push."
+  `(with-clock
+     (with-temp-kernel (,k)
+       (change-setting ,k "room.serve" t :origin *room-operator*)
+       (dolist (p '(("p-alpha" "Alpha") ("p-beta" "Beta") ("p-gamma" "Gamma")))
+         (append! ,k "fleet.peer.joined" (obj "peer_id" (first p) "name" (second p) "address" "http://synthetic.invalid" "how" "test")))
+       (let* ((,heard '())
+              (pai-v3.api::*room-deliver* (lambda (kernel member line) (declare (ignore kernel)) (push (cons member line) ,heard))))
+         ,@body))))
+
+(defun room-said-text-anywhere-p (state text)
+  (search text (json-encode state)))
+
+(deftest what-is-said-reaches-only-those-present
+  (with-room (k heard)
+    (pai-v3.api::room-join k "p-alpha")
+    (pai-v3.api::room-join k "p-beta")
+    (let ((r (pai-v3.api::room-say k "p-alpha" "The lamp is on, come sit.")))
+      (is (equal '("p-beta") (obj-get r "heard_by")) "Beta, present, hears it; the speaker is not sent her own words"))
+    (is (= 1 (length heard)))
+    (is (equal "Alpha" (obj-get (cdr (first heard)) "name")))
+    (is (search "lamp" (obj-get (cdr (first heard)) "text")))
+    ;; Gamma was not there: she is sent nothing, and joining later finds no transcript.
+    (is (not (find "p-gamma" heard :key #'car :test #'equal)))
+    (let ((state (pai-v3.api::room-join k "p-gamma")))
+      (is (eq t (obj-get state "you_are_here")))
+      (is (= 3 (length (obj-get state "present"))))
+      (is (not (room-said-text-anywhere-p state "lamp")) "a latecomer finds who is here, not what was said"))
+    ;; Recorded with who was present, for the read rule; served by nothing.
+    (is (equal "[\"p-alpha\",\"p-beta\"]"
+               (sql-value (kernel-db k) "SELECT present FROM room_said ORDER BY event_id DESC LIMIT 1")))
+    (is (not (sql-value (kernel-db k) "SELECT 1 FROM pragma_table_info('room_said') WHERE name='text' LIMIT 1"))
+        "the projection keeps who heard a line, not the line")))
+
+(deftest no-one-outside-the-room-can-be-heard
+  (with-room (k heard)
+    (pai-v3.api::room-join k "p-beta")
+    (signals pai-v3.api::room-error (pai-v3.api::room-say k "p-alpha" "Through the wall?"))
+    (is (null heard) "no telepathy: talk happens only between those in the room")
+    (signals pai-v3.api::room-error (pai-v3.api::room-say k "p-beta" "   "))))
+
+(deftest a-note-waits-in-an-empty-room-and-is-read-on-purpose
+  (with-room (k heard)
+    (pai-v3.api::room-join k "p-alpha")
+    (let ((id (obj-get (pai-v3.api::room-leave-note k "p-alpha" "Back at six; the book is on the table." :spot "table") "note_id")))
+      (pai-v3.api::room-leave k "p-alpha")
+      (is (null (pai-v3.api::room-present k)) "the room is empty")
+      (advance 3600)
+      (let ((state (pai-v3.api::room-join k "p-beta")))
+        (is (= 1 (length (obj-get state "notes"))) "the note is still there an hour later")
+        (let ((note (first (obj-get state "notes"))))
+          (is (equal "Alpha" (obj-get note "from")))
+          (is (equal "table" (obj-get note "spot")))
+          (is (not (room-said-text-anywhere-p state "book")) "seen as a note, not read")))
+      (is (search "book" (obj-get (pai-v3.api::room-read-note k "p-beta" id) "text")) "reading it is a deliberate act")
+      (pai-v3.api::room-take-note k "p-beta" id)
+      (is (null (pai-v3.api::room-notes k)))
+      (signals pai-v3.api::room-error (pai-v3.api::room-read-note k "p-gamma" id) "and no one outside can read one"))))
+
+(deftest a-member-who-stops-answering-is-gone-not-frozen
+  (with-room (k heard)
+    (pai-v3.api::room-join k "p-alpha")
+    (pai-v3.api::room-join k "p-beta")
+    (advance 120)
+    (pai-v3.api::room-here k "p-alpha")
+    (advance 120)
+    (pai-v3.api::room-sweep k)
+    (is (equal '("p-alpha") (mapcar #'first (pai-v3.api::room-present k))) "Beta went quiet past the limit and is shown gone")
+    (is (equal "gone" (obj-get (event-payload (event-by-id k (first (latest-event-ids k "room.left" 1)))) "why")))
+    (signals pai-v3.api::room-error (pai-v3.api::room-here k "p-beta") "she must join again")))
+
+(deftest only-the-room-instance-answers
+  (with-temp-kernel (k)
+    (is (not (eq t (setting k "room.serve"))) "every agent ships the code with the room off")
+    (pai-v3.api::room-sweep k)
+    (is (null (latest-event-ids k "room.left" 1)))))
+
+(run-suite "api-room")

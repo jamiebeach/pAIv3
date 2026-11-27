@@ -107,6 +107,7 @@
     :components ((:file "server")
                  (:file "plugins")
                  (:file "fleet")
+                 (:file "room")
                  (:file "boards")
                  (:file "drafts")
                  (:file "notify")
