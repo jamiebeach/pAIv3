@@ -1,0 +1,706 @@
+// Multi-avatar 3D shared room viewer & room mirror (Phase D3, bead v3-baw.4.4).
+// Mounts N independent VRM avatars inside one metric Commons scene from
+// /api/room/avatars and /api/room/asset/<member>/<path> (zero fleet keys in browser).
+// Supports non-overlapping spot sub-anchors, facing/gaze, atomic live outfit swaps
+// (zero half-dressed frame), live performance clips, speech lip-pulse, and room mirror.
+
+import * as THREE from 'three';
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import * as VRMLIB from '@pixiv/three-vrm';
+import {
+  COMMONS_SPOTS,
+  resolveSpotAnchor,
+  planAtomicOutfitSwap,
+  computeRoomMirrorCamera,
+} from './room-3d-core.js';
+
+const { VRMLoaderPlugin, VRMUtils, MToonMaterialLoaderPlugin } = VRMLIB;
+
+const TOON = { edge: 0.2, shadeSaturation: 0.55, line: 0.25 };
+const _hsl = { h: 0, s: 0, l: 0 };
+const _tmpV = new THREE.Vector3();
+
+function softenMToon(root) {
+  root.traverse((o) => {
+    if (!o.isMesh) return;
+    o.frustumCulled = false;
+    o.castShadow = true;
+    o.receiveShadow = true;
+    for (const m of [].concat(o.material || [])) {
+      if (m && m.isMToonMaterial) {
+        m.outlineWidthFactor *= TOON.line;
+        if (m.isOutline) continue;
+        m.shadingToonyFactor = Math.min(m.shadingToonyFactor, TOON.edge);
+        m.shadeColorFactor.getHSL(_hsl);
+        m.shadeColorFactor.setHSL(_hsl.h, _hsl.s * TOON.shadeSaturation, _hsl.l);
+      }
+    }
+  });
+}
+
+function applyIdleArms(vrm, seated = false) {
+  const bone = (n) => vrm.humanoid && vrm.humanoid.getNormalizedBoneNode(n);
+  const set = (n, x, y, z) => { const b = bone(n); if (b) b.rotation.set(x, y, z); };
+  set('leftUpperArm', 0, 0, -1.22);
+  set('rightUpperArm', 0, 0, 1.22);
+  set('leftLowerArm', 0, -0.22, 0);
+  set('rightLowerArm', 0, 0.22, 0);
+  set('leftHand', 0, 0, -0.08);
+  set('rightHand', 0, 0, 0.08);
+  if (seated) {
+    set('leftUpperLeg', 1.28, 0, 0.04);
+    set('rightUpperLeg', 1.28, 0, -0.04);
+    set('leftLowerLeg', -1.28, 0, 0);
+    set('rightLowerLeg', -1.28, 0, 0);
+  } else {
+    set('leftUpperLeg', 0, 0, 0);
+    set('rightUpperLeg', 0, 0, 0);
+    set('leftLowerLeg', 0, 0, 0);
+    set('rightLowerLeg', 0, 0, 0);
+  }
+}
+
+function bindGarmentToVrm(vrm, garmentRoot) {
+  const boneByName = new Map();
+  vrm.scene.traverse((o) => { if (o.isBone && o.name) boneByName.set(o.name, o); });
+  garmentRoot.traverse((o) => {
+    if (!o.isSkinnedMesh || !o.skeleton) return;
+    const mapped = o.skeleton.bones.map((b) => boneByName.get(b.name) || b);
+    o.bind(new THREE.Skeleton(mapped, o.skeleton.boneInverses), o.bindMatrix);
+  });
+  softenMToon(garmentRoot);
+}
+
+function buildClipFromJson(vrm, data) {
+  if (!data || !Array.isArray(data.tracks)) return null;
+  const tracks = [];
+  for (const t of data.tracks) {
+    const bone = vrm.humanoid && vrm.humanoid.getNormalizedBoneNode(t.bone);
+    if (!bone) continue;
+    if (t.type === 'quaternion') {
+      tracks.push(new THREE.QuaternionKeyframeTrack(bone.name + '.quaternion', t.times, t.values));
+    } else if (t.type === 'position') {
+      tracks.push(new THREE.Vector3KeyframeTrack(bone.name + '.position', t.times, t.values));
+    }
+  }
+  return tracks.length ? new THREE.AnimationClip(data.name || 'clip', data.duration || -1, tracks) : null;
+}
+
+function buildCommonsRoom(scene) {
+  const group = new THREE.Group();
+  group.name = 'CommonsRoom';
+
+  // Warm hardwood floor (6m x 6m)
+  const floorMat = new THREE.MeshStandardMaterial({ color: 0x26211e, roughness: 0.78, metalness: 0.05 });
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 6.4), floorMat);
+  floor.rotation.x = -Math.PI / 2;
+  floor.receiveShadow = true;
+  group.add(floor);
+
+  // Subtle floor rug under centre/worktable
+  const rug = new THREE.Mesh(
+    new THREE.PlaneGeometry(3.2, 2.6),
+    new THREE.MeshStandardMaterial({ color: 0x352e2b, roughness: 0.95 })
+  );
+  rug.rotation.x = -Math.PI / 2;
+  rug.position.set(-0.2, 0.004, 0.05);
+  rug.receiveShadow = true;
+  group.add(rug);
+
+  // Back wall (north, z = -2.2) and west wall (x = -2.4)
+  const wallMat = new THREE.MeshStandardMaterial({ color: 0x1c202a, roughness: 0.9 });
+  const northWall = new THREE.Mesh(new THREE.BoxGeometry(6.4, 2.8, 0.12), wallMat);
+  northWall.position.set(0, 1.4, -2.2);
+  northWall.receiveShadow = true;
+  group.add(northWall);
+
+  const westWall = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.8, 6.4), wallMat);
+  westWall.position.set(-2.4, 1.4, 0);
+  westWall.receiveShadow = true;
+  group.add(westWall);
+
+  // West window frame with warm afternoon light panel
+  const winGlow = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.6, 1.35),
+    new THREE.MeshBasicMaterial({ color: 0xffd7a3 })
+  );
+  winGlow.rotation.y = Math.PI / 2;
+  winGlow.position.set(-2.33, 1.5, 0.6);
+  group.add(winGlow);
+
+  // Oak worktable at (0, 0.4) + warm brass lamp
+  const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c402c, roughness: 0.62 });
+  const tableTop = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.06, 0.78), woodMat);
+  tableTop.position.set(0, 0.74, 0.4);
+  tableTop.castShadow = true;
+  tableTop.receiveShadow = true;
+  group.add(tableTop);
+  for (const [lx, lz] of [[-0.6, 0.08], [0.6, 0.08], [-0.6, 0.72], [0.6, 0.72]]) {
+    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.74, 0.06), woodMat);
+    leg.position.set(lx, 0.37, lz);
+    leg.castShadow = true;
+    group.add(leg);
+  }
+  const brassMat = new THREE.MeshStandardMaterial({ color: 0xc99c4a, roughness: 0.35, metalness: 0.7 });
+  const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.04, 16), brassMat);
+  lampBase.position.set(-0.42, 0.79, 0.28);
+  group.add(lampBase);
+  const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.34, 10), brassMat);
+  lampStem.position.set(-0.42, 0.96, 0.28);
+  group.add(lampStem);
+  const lampShade = new THREE.Mesh(
+    new THREE.ConeGeometry(0.14, 0.16, 18, 1, true),
+    new THREE.MeshStandardMaterial({ color: 0xffe4b5, emissive: 0xffb347, emissiveIntensity: 0.65, side: THREE.DoubleSide })
+  );
+  lampShade.position.set(-0.42, 1.15, 0.28);
+  group.add(lampShade);
+  const lampLight = new THREE.PointLight(0xffcb80, 1.35, 4.5, 1.6);
+  lampLight.position.set(-0.42, 1.08, 0.28);
+  group.add(lampLight);
+
+  // North bookshelf at (0.2, -1.95)
+  const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.9, 0.36), woodMat);
+  shelf.position.set(0.2, 0.95, -1.96);
+  shelf.castShadow = true;
+  shelf.receiveShadow = true;
+  group.add(shelf);
+
+  // Cozy couch at (-1.55, -0.85)
+  const couchMat = new THREE.MeshStandardMaterial({ color: 0x384359, roughness: 0.88 });
+  const couchSeat = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.42, 1.5), couchMat);
+  couchSeat.position.set(-1.72, 0.21, -0.85);
+  couchSeat.castShadow = true;
+  couchSeat.receiveShadow = true;
+  group.add(couchSeat);
+  const couchBack = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.75, 1.5), couchMat);
+  couchBack.position.set(-2.05, 0.52, -0.85);
+  couchBack.castShadow = true;
+  group.add(couchBack);
+
+  // Open doorway marker at (1.85, 1.2)
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x4b3b30, roughness: 0.7 });
+  for (const dz of [-0.46, 0.46]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.09, 2.2, 0.09), frameMat);
+    post.position.set(2.1, 1.1, 1.2 + dz);
+    group.add(post);
+  }
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.1, 1.02), frameMat);
+  lintel.position.set(2.1, 2.22, 1.2);
+  group.add(lintel);
+
+  scene.add(group);
+  return { group, lampLight, winGlow };
+}
+
+export class RoomStage {
+  constructor({ canvas, labelsEl = null, assetBase = '/api/room/asset' }) {
+    this.canvas = canvas;
+    this.labelsEl = labelsEl;
+    this.assetBase = assetBase.replace(/\/+$/, '');
+    this.avatars = new Map(); // memberId -> entry
+    this.clock = new THREE.Clock();
+    this.running = true;
+
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.toneMapping = THREE.NeutralToneMapping;
+    this.renderer.toneMappingExposure = 1.04;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+
+    this.scene = new THREE.Scene();
+    this.scene.background = new THREE.Color(0x0f1218);
+
+    this.camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.05, 40);
+    this.camera.position.set(2.8, 2.25, 3.8);
+
+    this.controls = new OrbitControls(this.camera, canvas);
+    this.controls.enableDamping = true;
+    this.controls.target.set(0, 1.0, 0.1);
+    this.controls.minDistance = 0.8;
+    this.controls.maxDistance = 10.5;
+    this.controls.maxPolarAngle = Math.PI * 0.49;
+
+    // Warm room lighting + soft shadows
+    this.hemi = new THREE.HemisphereLight(0xdfe8ff, 0x3b322d, 0.85);
+    this.scene.add(this.hemi);
+    this.sun = new THREE.DirectionalLight(0xffe9cc, 1.75);
+    this.sun.position.set(-3.2, 3.8, 2.2);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    Object.assign(this.sun.shadow.camera, { left: -3.5, right: 3.5, top: 3.5, bottom: -3.5, near: 0.5, far: 14 });
+    this.sun.shadow.bias = -0.0005;
+    this.sun.shadow.normalBias = 0.025;
+    this.scene.add(this.sun);
+
+    const fill = new THREE.DirectionalLight(0xb8d0ff, 0.45);
+    fill.position.set(2.8, 1.8, 2.4);
+    this.scene.add(fill);
+
+    const pmrem = new THREE.PMREMGenerator(this.renderer);
+    this.scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    this.scene.environmentIntensity = 0.6;
+
+    this.roomProps = buildCommonsRoom(this.scene);
+
+    this.vrmLoader = new GLTFLoader();
+    this.vrmLoader.register((parser) => new VRMLoaderPlugin(parser));
+    this.glbLoader = new GLTFLoader();
+    if (MToonMaterialLoaderPlugin) {
+      this.glbLoader.register((parser) => new MToonMaterialLoaderPlugin(parser));
+    }
+
+    this._onResize = () => this.resize();
+    window.addEventListener('resize', this._onResize);
+    this.resize();
+    this._loop();
+  }
+
+  resize() {
+    const rect = this.canvas.getBoundingClientRect();
+    const w = Math.max(2, Math.floor(rect.width || this.canvas.clientWidth || 640));
+    const h = Math.max(2, Math.floor(rect.height || this.canvas.clientHeight || 360));
+    this.renderer.setSize(w, h, false);
+    this.camera.aspect = w / h;
+    this.camera.updateProjectionMatrix();
+  }
+
+  assetUrl(memberId, relPath) {
+    return `${this.assetBase}/${encodeURIComponent(memberId)}/${relPath}`;
+  }
+
+  async syncAvatars(avatarRows = []) {
+    const list = Array.isArray(avatarRows) ? avatarRows : [];
+    const activeIds = new Set(list.map((a) => a.member).filter(Boolean));
+
+    // Unmount departed avatars cleanly (zero ghost bodies).
+    for (const id of [...this.avatars.keys()]) {
+      if (!activeIds.has(id)) this.unmountAvatar(id);
+    }
+
+    // Group occupants by spot so multiple avatars at one spot fan out cleanly.
+    const bySpot = new Map();
+    for (const row of list) {
+      const sp = (row.body && typeof row.body.spot === 'string' && row.body.spot) || 'centre';
+      if (!bySpot.has(sp)) bySpot.set(sp, []);
+      bySpot.get(sp).push(row.member);
+    }
+
+    // Mount new arrivals and update targets for every present avatar.
+    for (const row of list) {
+      const id = row.member;
+      if (!id) continue;
+      let entry = this.avatars.get(id);
+      const body = row.body && typeof row.body === 'object' ? row.body : {};
+      const spot = (typeof body.spot === 'string' && body.spot) || 'centre';
+      const anchor = resolveSpotAnchor(spot, bySpot.get(spot) || [id], id, body);
+
+      if (!entry) {
+        entry = this._createEntry(id, row.name || id, anchor, body);
+        this.avatars.set(id, entry);
+        this._loadVrm(entry);
+      } else {
+        entry.name = row.name || entry.name;
+        entry.body = body;
+        entry.targetPos.set(anchor.x, 0, anchor.z);
+        entry.targetFacing = anchor.facing;
+        entry.seated = body.posture === 'sitting' || (body.posture !== 'standing' && anchor.seat);
+        entry.faceName = typeof body.face === 'string' ? body.face : 'neutral';
+        entry.faceStrength = Number.isFinite(body.strength) ? body.strength : 0;
+        entry.gazeTarget = typeof body.gaze === 'string' ? body.gaze : null;
+        if (entry.badgeEl) entry.badgeEl.textContent = entry.name;
+      }
+
+      // Refresh live wearing.json + perform_n without rejoin (~1s live outfit update).
+      const wearingSig = typeof body.wearing === 'string' ? body.wearing : '';
+      const now = performance.now();
+      if (!entry.wearingFetching && (wearingSig !== entry.lastWearingSig || now - entry.lastWearingPoll > 1200)) {
+        entry.lastWearingSig = wearingSig;
+        entry.lastWearingPoll = now;
+        this._pollWearing(entry);
+      }
+    }
+
+    // Resolve gaze targets toward other present avatars after targets are updated.
+    for (const entry of this.avatars.values()) {
+      if (entry.gazeTarget) {
+        const targetEntry = [...this.avatars.values()].find(
+          (o) => o.memberId !== entry.memberId &&
+                 (o.name.toLowerCase() === entry.gazeTarget.toLowerCase() || o.memberId === entry.gazeTarget)
+        );
+        if (targetEntry) {
+          entry.targetFacing = Math.atan2(
+            targetEntry.targetPos.x - entry.targetPos.x,
+            targetEntry.targetPos.z - entry.targetPos.z
+          );
+        }
+      }
+    }
+  }
+
+  _createEntry(memberId, name, anchor, body) {
+    let badgeEl = null;
+    if (this.labelsEl && typeof document !== 'undefined') {
+      badgeEl = document.createElement('div');
+      badgeEl.className = 'r3d-badge';
+      badgeEl.textContent = name;
+      this.labelsEl.appendChild(badgeEl);
+    }
+    return {
+      memberId,
+      name,
+      body,
+      vrm: null,
+      mixer: null,
+      loading: true,
+      disposed: false,
+      targetPos: new THREE.Vector3(anchor.x, 0, anchor.z),
+      targetFacing: anchor.facing,
+      seated: body.posture === 'sitting' || (body.posture !== 'standing' && anchor.seat),
+      faceName: typeof body.face === 'string' ? body.face : 'neutral',
+      faceStrength: Number.isFinite(body.strength) ? body.strength : 0,
+      gazeTarget: typeof body.gaze === 'string' ? body.gaze : null,
+      breathPhase: Math.random() * Math.PI * 2,
+      nextBlink: 2 + Math.random() * 3,
+      blinkUntil: 0,
+      speakUntil: 0,
+      mouth: 0,
+      badgeEl,
+      // Wardrobe atomic-swap state
+      wearingFetching: false,
+      lastWearingSig: null,
+      lastWearingPoll: 0,
+      wearingEpoch: 0,
+      activePieceIds: [],
+      loadedGarments: new Map(), // pieceId -> THREE.Object3D (loaded & bound)
+      basePieces: [],
+      lastPerformN: -1,
+    };
+  }
+
+  async _loadVrm(entry) {
+    try {
+      const gltf = await this.vrmLoader.loadAsync(this.assetUrl(entry.memberId, 'model.vrm'));
+      if (entry.disposed) return;
+      const vrm = gltf.userData.vrm;
+      if (!vrm) return;
+      VRMUtils.removeUnnecessaryVertices(gltf.scene);
+      VRMUtils.rotateVRM0(vrm);
+      softenMToon(vrm.scene);
+      vrm.scene.position.copy(entry.targetPos);
+      vrm.scene.rotation.y = entry.targetFacing;
+      applyIdleArms(vrm, entry.seated);
+      this.scene.add(vrm.scene);
+      entry.vrm = vrm;
+      entry.mixer = new THREE.AnimationMixer(vrm.scene);
+      entry.loading = false;
+      this._pollWearing(entry);
+    } catch (e) {
+      entry.loading = false;
+      console.warn('[room-3d] failed to load VRM for', entry.memberId, e && e.message);
+    }
+  }
+
+  async _pollWearing(entry) {
+    if (entry.disposed || !entry.vrm) return;
+    entry.wearingFetching = true;
+    try {
+      const r = await fetch(this.assetUrl(entry.memberId, 'wearing.json') + '?t=' + Date.now(), { cache: 'no-store' });
+      if (!r.ok || entry.disposed) return;
+      const data = await r.json();
+      if (entry.disposed) return;
+
+      // Apply bust scale if present
+      if (Number.isFinite(data.bust) && entry.vrm) {
+        const s = Math.max(0.8, Math.min(1.4, data.bust));
+        for (const n of ['J_Sec_L_Bust1', 'J_Sec_R_Bust1']) {
+          const b = entry.vrm.scene.getObjectByName(n);
+          if (b) { b.scale.setScalar(s); b.updateMatrix(); }
+        }
+      }
+
+      // Live performance clip trigger when perform_n advances
+      if (Number.isInteger(data.perform_n) && data.perform_n > entry.lastPerformN) {
+        const prev = entry.lastPerformN;
+        entry.lastPerformN = data.perform_n;
+        if (prev >= 0 && typeof data.last_perform === 'string' && data.last_perform) {
+          this._playClip(entry, data.last_perform);
+        }
+      }
+
+      entry.basePieces = Array.isArray(data.base) ? data.base : [];
+      await this.applyWearingAtomic(entry, Array.isArray(data.pieces) ? data.pieces : []);
+    } catch (_) {
+      // ignore transient poll failures
+    } finally {
+      entry.wearingFetching = false;
+    }
+  }
+
+  /**
+   * Angel #262 atomic outfit swap: preload every newly-worn GLB off-scene first,
+   * then flip old/new garment visibility and base-body coverage in one synchronous step
+   * so no frame ever shows a half-dressed intermediate state.
+   */
+  async applyWearingAtomic(entry, nextPieces) {
+    if (!entry.vrm || entry.disposed) return;
+    const plan = planAtomicOutfitSwap(entry.activePieceIds, nextPieces);
+    if (!plan.changed) return;
+
+    const epoch = ++entry.wearingEpoch;
+    const staged = new Map();
+
+    // 1. Preload all newly required GLB pieces off-scene in parallel.
+    await Promise.all(plan.toAdd.map(async (piece) => {
+      if (!piece.file) return;
+      if (entry.loadedGarments.has(piece.id)) {
+        staged.set(piece.id, entry.loadedGarments.get(piece.id));
+        return;
+      }
+      try {
+        const gltf = await this.glbLoader.loadAsync(this.assetUrl(entry.memberId, 'wardrobe/' + encodeURIComponent(piece.file)));
+        if (entry.disposed || entry.wearingEpoch !== epoch) return;
+        const root = gltf.scene;
+        root.visible = false;
+        bindGarmentToVrm(entry.vrm, root);
+        entry.vrm.scene.add(root);
+        entry.loadedGarments.set(piece.id, root);
+        staged.set(piece.id, root);
+      } catch (e) {
+        console.warn('[room-3d] piece load failed', entry.memberId, piece.file, e && e.message);
+      }
+    }));
+
+    if (entry.disposed || entry.wearingEpoch !== epoch) return;
+
+    // 2. Single synchronous visibility flip: hide removed, show all active, update base coverage.
+    for (const oldId of plan.toRemove) {
+      const obj = entry.loadedGarments.get(oldId);
+      if (obj) obj.visible = false;
+    }
+    const nextSet = new Set(plan.nextIds);
+    for (const [pid, obj] of entry.loadedGarments.entries()) {
+      obj.visible = nextSet.has(pid);
+    }
+
+    // Handle inline VRM mesh pieces (pieces with meshes[] instead of external file)
+    const meshVisibility = new Map();
+    for (const p of nextPieces) {
+      if (Array.isArray(p.meshes)) {
+        for (const mName of p.meshes) meshVisibility.set(mName, true);
+      }
+    }
+    const covered = new Set(plan.coveredRegions);
+    for (const bp of entry.basePieces) {
+      const hideBase = Array.isArray(bp.regions) && bp.regions.some((r) => covered.has(r));
+      if (Array.isArray(bp.meshes)) {
+        for (const mName of bp.meshes) meshVisibility.set(mName, !hideBase);
+      }
+    }
+    if (meshVisibility.size > 0) {
+      entry.vrm.scene.traverse((o) => {
+        if (o.name && meshVisibility.has(o.name)) o.visible = meshVisibility.get(o.name);
+      });
+    }
+
+    entry.activePieceIds = plan.nextIds;
+  }
+
+  async _playClip(entry, clipName) {
+    if (!entry.vrm || !entry.mixer || entry.disposed) return;
+    try {
+      const clean = clipName.replace(/\.json$/i, '');
+      const r = await fetch(this.assetUrl(entry.memberId, 'anims/' + encodeURIComponent(clean + '.json')));
+      if (!r.ok || entry.disposed) return;
+      const clip = buildClipFromJson(entry.vrm, await r.json());
+      if (!clip || entry.disposed) return;
+      const action = entry.mixer.clipAction(clip);
+      action.reset();
+      action.setLoop(THREE.LoopOnce, 1);
+      action.clampWhenFinished = false;
+      action.fadeIn(0.25).play();
+    } catch (_) {
+      // ignore missing clips
+    }
+  }
+
+  pulseSpeech(memberId, text = '') {
+    const entry = this.avatars.get(memberId);
+    if (!entry) return;
+    const ms = Math.max(1400, Math.min(8000, (String(text).length || 20) * 55));
+    entry.speakUntil = performance.now() + ms;
+    if (entry.badgeEl) {
+      entry.badgeEl.classList.add('speaking');
+      setTimeout(() => {
+        if (entry.badgeEl && performance.now() >= entry.speakUntil - 50) {
+          entry.badgeEl.classList.remove('speaking');
+        }
+      }, ms);
+    }
+  }
+
+  focusAvatar(memberId) {
+    const entry = this.avatars.get(memberId);
+    if (!entry || !entry.vrm) return false;
+    const p = entry.vrm.scene.position;
+    this.controls.target.set(p.x, p.y + 1.05, p.z);
+    this.controls.update();
+    return true;
+  }
+
+  /**
+   * Render a room-routed mirror snapshot of MEMBERID directly inside the live 3D
+   * room scene so the room mirror matches the room view (v3-baw.4.4).
+   */
+  mirror(memberId, view = 'front') {
+    const entry = this.avatars.get(memberId);
+    if (!entry || !entry.vrm) return null;
+    const pos = entry.vrm.scene.position;
+    const facing = entry.vrm.scene.rotation.y;
+    const spec = computeRoomMirrorCamera(pos, facing, view);
+
+    const saved = {
+      pos: this.camera.position.clone(),
+      target: this.controls.target.clone(),
+      aspect: this.camera.aspect,
+      size: this.renderer.getSize(new THREE.Vector2()),
+    };
+    try {
+      this.renderer.setSize(spec.width, spec.height, false);
+      this.camera.aspect = spec.width / spec.height;
+      this.camera.updateProjectionMatrix();
+      this.camera.position.set(spec.position.x, spec.position.y, spec.position.z);
+      this.camera.lookAt(spec.target.x, spec.target.y, spec.target.z);
+      this.renderer.render(this.scene, this.camera);
+      return this.renderer.domElement.toDataURL('image/jpeg', 0.88);
+    } finally {
+      this.renderer.setSize(saved.size.x, saved.size.y, false);
+      this.camera.aspect = saved.aspect;
+      this.camera.updateProjectionMatrix();
+      this.camera.position.copy(saved.pos);
+      this.controls.target.copy(saved.target);
+      this.controls.update();
+    }
+  }
+
+  unmountAvatar(memberId) {
+    const entry = this.avatars.get(memberId);
+    if (!entry) return;
+    entry.disposed = true;
+    if (entry.vrm && entry.vrm.scene) {
+      this.scene.remove(entry.vrm.scene);
+    }
+    if (entry.badgeEl && entry.badgeEl.parentNode) {
+      entry.badgeEl.parentNode.removeChild(entry.badgeEl);
+    }
+    this.avatars.delete(memberId);
+  }
+
+  snapshot() {
+    return [...this.avatars.values()].map((e) => ({
+      memberId: e.memberId,
+      name: e.name,
+      loaded: Boolean(e.vrm),
+      activePieces: [...e.activePieceIds],
+      pos: e.vrm ? e.vrm.scene.position.toArray() : [e.targetPos.x, 0, e.targetPos.z],
+      facing: e.vrm ? e.vrm.scene.rotation.y : e.targetFacing,
+    }));
+  }
+
+  _step(dt, t) {
+    const now = performance.now();
+    const rect = this.canvas.getBoundingClientRect();
+
+    for (const entry of this.avatars.values()) {
+      if (!entry.vrm) continue;
+      const root = entry.vrm.scene;
+
+      // Smooth locomotion toward target spot sub-anchor
+      const dx = entry.targetPos.x - root.position.x;
+      const dz = entry.targetPos.z - root.position.z;
+      const dist = Math.hypot(dx, dz);
+      if (dist > 0.02) {
+        const step = Math.min(dist, dt * 1.15);
+        root.position.x += (dx / dist) * step;
+        root.position.z += (dz / dist) * step;
+        const walkYaw = Math.atan2(dx, dz);
+        const diff = Math.atan2(Math.sin(walkYaw - root.rotation.y), Math.cos(walkYaw - root.rotation.y));
+        root.rotation.y += diff * Math.min(1, dt * 6);
+      } else {
+        const diff = Math.atan2(Math.sin(entry.targetFacing - root.rotation.y), Math.cos(entry.targetFacing - root.rotation.y));
+        root.rotation.y += diff * Math.min(1, dt * 4);
+      }
+
+      // Seated pelvis height offset
+      const seatY = entry.seated ? -0.34 : 0;
+      root.position.y += (seatY - root.position.y) * Math.min(1, dt * 5);
+
+      if (entry.mixer) entry.mixer.update(dt);
+      applyIdleArms(entry.vrm, entry.seated);
+
+      // Breathing, blinking, facial expression, and speech mouth pulse
+      entry.breathPhase += dt * 1.6;
+      const spine = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('spine');
+      if (spine) spine.rotation.x = Math.sin(entry.breathPhase) * 0.02;
+
+      const em = entry.vrm.expressionManager;
+      if (em) {
+        if (t > entry.nextBlink) {
+          entry.blinkUntil = t + 0.12;
+          entry.nextBlink = t + 2.2 + Math.random() * 4;
+        }
+        em.setValue('blink', t < entry.blinkUntil ? 1 : 0);
+
+        const speaking = now < entry.speakUntil;
+        const targetMouth = speaking ? 0.25 + 0.45 * Math.abs(Math.sin(t * 14)) : 0;
+        entry.mouth += (targetMouth - entry.mouth) * Math.min(1, dt * 16);
+        em.setValue('aa', entry.mouth);
+
+        for (const mood of ['happy', 'relaxed', 'sad', 'surprised', 'angry']) {
+          const val = entry.faceName === mood ? entry.faceStrength : 0;
+          em.setValue(mood, val);
+        }
+      }
+
+      entry.vrm.update(dt);
+
+      // Project floating name badge above avatar's head
+      if (entry.badgeEl && rect.width > 0 && rect.height > 0) {
+        const head = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('head');
+        if (head) head.getWorldPosition(_tmpV);
+        else _tmpV.set(root.position.x, root.position.y + 1.65, root.position.z);
+        _tmpV.y += 0.26;
+        _tmpV.project(this.camera);
+        if (_tmpV.z < 1) {
+          const sx = (_tmpV.x * 0.5 + 0.5) * rect.width;
+          const sy = (-_tmpV.y * 0.5 + 0.5) * rect.height;
+          entry.badgeEl.style.display = 'block';
+          entry.badgeEl.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%, -100%)`;
+        } else {
+          entry.badgeEl.style.display = 'none';
+        }
+      }
+    }
+
+    this.controls.update();
+    this.renderer.render(this.scene, this.camera);
+  }
+
+  _loop() {
+    if (!this.running) return;
+    requestAnimationFrame(() => this._loop());
+    const dt = Math.min(0.1, this.clock.getDelta());
+    this._step(dt, this.clock.elapsedTime);
+  }
+
+  dispose() {
+    this.running = false;
+    window.removeEventListener('resize', this._onResize);
+    for (const id of [...this.avatars.keys()]) this.unmountAvatar(id);
+    this.renderer.dispose();
+  }
+}
+
+export { COMMONS_SPOTS, resolveSpotAnchor, planAtomicOutfitSwap, computeRoomMirrorCamera };

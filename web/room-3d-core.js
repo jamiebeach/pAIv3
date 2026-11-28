@@ -1,0 +1,115 @@
+// Pure deterministic room-geometry & atomic outfit-swap logic (Phase D3, v3-baw.4.4).
+// Imported by web/room-3d.js in the browser and directly by Node unit tests.
+
+export const COMMONS_SPOTS = Object.freeze({
+  centre:    { x: 0.0,  z: -0.55, facing: 0.0,            radius: 0.75, seat: false },
+  // Table sits at (0, 0.4) width 1.35 x depth 0.78: single occupant stands/sits at its edge,
+  // multiple occupants ring outside radius 0.98 facing inward toward the table.
+  worktable: { x: 0.0,  z: 0.4,   facing: Math.PI,        radius: 0.98, seat: true, singleOffset: { x: 0.0, z: 0.72 } },
+  window:    { x: -1.4, z: 0.8,   facing: 1.1,            radius: 0.65, seat: false },
+  bookshelf: { x: 0.2,  z: -1.45, facing: 0.0,            radius: 0.72, seat: false },
+  couch:     { x: -1.55,z: -0.85, facing: Math.PI / 2,    radius: 0.78, seat: true  },
+  doorway:   { x: 1.6,  z: 1.2,   facing: -2.2,           radius: 0.65, seat: false },
+});
+
+/**
+ * Compute deterministic, non-overlapping floor coordinates for MEMBERID at SPOTNAME
+ * when 1..N occupants share that named spot (sorted by memberId so every viewer agrees).
+ */
+export function resolveSpotAnchor(spotName, occupantIds = [], memberId = '', bodyCoords = null) {
+  const key = typeof spotName === 'string' ? spotName.toLowerCase() : '';
+  const base = COMMONS_SPOTS[key] || {
+    x: Number.isFinite(bodyCoords?.x) ? bodyCoords.x : 0,
+    z: Number.isFinite(bodyCoords?.z) ? bodyCoords.z : 0,
+    facing: Number.isFinite(bodyCoords?.facing) ? bodyCoords.facing : 0,
+    radius: 0.72,
+    seat: false,
+  };
+  const sorted = [...new Set(occupantIds.filter(Boolean))].sort();
+  const count = sorted.length;
+  if (count <= 1) {
+    const offX = base.singleOffset ? base.singleOffset.x : 0;
+    const offZ = base.singleOffset ? base.singleOffset.z : 0;
+    return {
+      x: (Number.isFinite(bodyCoords?.x) && !COMMONS_SPOTS[key] ? bodyCoords.x : base.x) + offX,
+      z: (Number.isFinite(bodyCoords?.z) && !COMMONS_SPOTS[key] ? bodyCoords.z : base.z) + offZ,
+      facing: base.singleOffset ? base.facing : (Number.isFinite(bodyCoords?.facing) ? bodyCoords.facing : base.facing),
+      seat: Boolean(base.seat),
+    };
+  }
+  const idx = Math.max(0, sorted.indexOf(memberId));
+  const angle = (idx / count) * Math.PI * 2;
+  const r = base.radius || 0.72;
+  const x = base.x + Math.sin(angle) * r;
+  const z = base.z + Math.cos(angle) * r;
+  const inward = Math.atan2(base.x - x, base.z - z);
+  return { x, z, facing: inward, seat: Boolean(base.seat) };
+}
+
+/**
+ * Plan an atomic outfit swap (Angel #262: zero half-dressed intermediate frame).
+ * Compares currently-shown piece IDs against the new allow-listed wearing.json list.
+ * Returns which GLB files must be preloaded off-scene before flipping visibility
+ * in one synchronous render step, plus which base body regions are covered.
+ */
+export function planAtomicOutfitSwap(currentIds = [], nextPieces = []) {
+  const prevSet = new Set(currentIds.filter(Boolean));
+  const normalized = (Array.isArray(nextPieces) ? nextPieces : [])
+    .filter((p) => p && typeof p.id === 'string' && p.id.length > 0);
+  const nextIds = normalized.map((p) => p.id);
+  const nextSet = new Set(nextIds);
+
+  const toAdd = normalized.filter((p) => !prevSet.has(p.id));
+  const toKeep = normalized.filter((p) => prevSet.has(p.id));
+  const toRemove = [...prevSet].filter((id) => !nextSet.has(id));
+  const changed = toAdd.length > 0 || toRemove.length > 0;
+
+  const coveredRegions = new Set();
+  for (const p of normalized) {
+    if (p.layer === 'accessory') continue;
+    if (Array.isArray(p.regions)) {
+      for (const r of p.regions) {
+        if (typeof r === 'string' && r) coveredRegions.add(r);
+      }
+    }
+  }
+
+  return {
+    changed,
+    nextIds,
+    toAdd,
+    toKeep,
+    toRemove,
+    coveredRegions: [...coveredRegions].sort(),
+  };
+}
+
+/**
+ * Compute world-space mirror camera pose relative to an avatar's live position
+ * and facing in the shared room so the room mirror matches the room view.
+ */
+export function computeRoomMirrorCamera(pos = { x: 0, y: 0, z: 0 }, facingRad = 0, view = 'front') {
+  const dist = view === 'close' ? 1.15 : 2.85;
+  const camY = (pos.y || 0) + (view === 'close' ? 1.42 : 1.12);
+  const lookY = (pos.y || 0) + (view === 'close' ? 1.40 : 0.96);
+
+  // Local forward in VRM/room coords is (+sin(facing), +cos(facing)).
+  let angle = facingRad || 0;
+  if (view === 'back') angle += Math.PI;
+  else if (view === 'side') angle += Math.PI / 2;
+
+  return {
+    position: {
+      x: (pos.x || 0) + Math.sin(angle) * dist,
+      y: camY,
+      z: (pos.z || 0) + Math.cos(angle) * dist,
+    },
+    target: {
+      x: pos.x || 0,
+      y: lookY,
+      z: pos.z || 0,
+    },
+    width: 768,
+    height: view === 'close' ? 768 : 1152,
+  };
+}

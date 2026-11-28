@@ -1,0 +1,96 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+import {
+  COMMONS_SPOTS,
+  resolveSpotAnchor,
+  planAtomicOutfitSwap,
+  computeRoomMirrorCamera,
+} from '../web/room-3d-core.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const rootDir = path.resolve(__dirname, '..');
+
+test('resolveSpotAnchor fans 3 avatars at the same spot without overlap facing inward', () => {
+  const ids = ['gamma', 'alpha', 'beta'];
+  const pts = ids.map((id) => resolveSpotAnchor('worktable', ids, id));
+
+  for (let i = 0; i < pts.length; i++) {
+    for (let j = i + 1; j < pts.length; j++) {
+      const d = Math.hypot(pts[i].x - pts[j].x, pts[i].z - pts[j].z);
+      assert.ok(d > 1.0, `expected non-overlapping worktable separation, got ${d}`);
+    }
+    const base = COMMONS_SPOTS.worktable;
+    const dot = Math.sin(pts[i].facing) * (base.x - pts[i].x) + Math.cos(pts[i].facing) * (base.z - pts[i].z);
+    assert.ok(dot > 0.5, `expected ${ids[i]} to face inward toward worktable`);
+    assert.equal(pts[i].seat, true);
+  }
+
+  // Deterministic independent of occupant order
+  assert.deepEqual(
+    resolveSpotAnchor('couch', ['beta', 'alpha'], 'alpha'),
+    resolveSpotAnchor('couch', ['alpha', 'beta'], 'alpha'),
+  );
+});
+
+test('planAtomicOutfitSwap diffs pieces cleanly for zero half-dressed intermediate frames', () => {
+  const first = planAtomicOutfitSwap([], [
+    { id: 'casual-tee', file: 'casual-tee.glb', layer: 'top', regions: ['torso'] },
+    { id: 'casual-jeans', file: 'casual-jeans.glb', layer: 'bottom', regions: ['legs'] },
+  ]);
+  assert.equal(first.changed, true);
+  assert.deepEqual(first.toAdd.map((p) => p.id), ['casual-tee', 'casual-jeans']);
+  assert.deepEqual(first.toRemove, []);
+  assert.deepEqual(first.coveredRegions, ['legs', 'torso']);
+
+  // No-op when same pieces remain worn
+  const same = planAtomicOutfitSwap(['casual-tee', 'casual-jeans'], [
+    { id: 'casual-tee', file: 'casual-tee.glb', layer: 'top', regions: ['torso'] },
+    { id: 'casual-jeans', file: 'casual-jeans.glb', layer: 'bottom', regions: ['legs'] },
+  ]);
+  assert.equal(same.changed, false);
+
+  // Swap to Formal + accessory: accessory doesn't hide base regions
+  const swap = planAtomicOutfitSwap(['casual-tee', 'casual-jeans'], [
+    { id: 'formal-coat', file: 'formal-coat.glb', layer: 'top', regions: ['torso', 'legs'] },
+    { id: 'earrings', file: 'earrings.glb', layer: 'accessory', regions: ['head'] },
+  ]);
+  assert.equal(swap.changed, true);
+  assert.deepEqual(swap.toAdd.map((p) => p.id), ['formal-coat', 'earrings']);
+  assert.deepEqual(swap.toRemove.sort(), ['casual-jeans', 'casual-tee']);
+  assert.deepEqual(swap.coveredRegions, ['legs', 'torso']);
+});
+
+test('computeRoomMirrorCamera frames avatar relative to live room pose and facing', () => {
+  const pos = { x: -1.4, y: 0, z: 0.8 };
+  const facing = Math.PI / 2; // facing +X
+  const front = computeRoomMirrorCamera(pos, facing, 'front');
+  assert.ok(front.position.x > pos.x + 2.0, 'front mirror stands in front of +X facing');
+  assert.equal(front.target.x, pos.x);
+  assert.equal(front.target.z, pos.z);
+
+  const back = computeRoomMirrorCamera(pos, facing, 'back');
+  assert.ok(back.position.x < pos.x - 2.0, 'back mirror stands behind +X facing');
+
+  const close = computeRoomMirrorCamera(pos, facing, 'close');
+  assert.equal(close.width, 768);
+  assert.equal(close.height, 768);
+  assert.ok(close.position.x - pos.x < front.position.x - pos.x, 'close mirror is closer than front');
+});
+
+test('web/room-3d-core.js and web/room-3d.js parse cleanly under V8 SourceTextModule', () => {
+  const script = `
+    const fs = require('fs'), vm = require('vm');
+    for (const f of process.argv.slice(1)) {
+      new vm.SourceTextModule(fs.readFileSync(f, 'utf8'), { identifier: f });
+    }
+  `;
+  const files = [
+    path.join(rootDir, 'web', 'room-3d-core.js'),
+    path.join(rootDir, 'web', 'room-3d.js'),
+  ];
+  execFileSync(process.execPath, ['--experimental-vm-modules', '-e', script, ...files], { stdio: 'pipe' });
+});

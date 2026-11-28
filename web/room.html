@@ -7,18 +7,39 @@
 <title>The shared room</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <script src="/app-shell.js" defer></script>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.169.0/examples/jsm/",
+    "@pixiv/three-vrm": "https://cdn.jsdelivr.net/npm/@pixiv/three-vrm@3.1.0/lib/three-vrm.module.min.js"
+} }
+</script>
 <style>
   :root { color-scheme: dark light; --bg: #101216; --panel: #161a21; --fg: #e6e8ec; --muted: #9aa3b2; --line: #2a2f3a; --accent: #7aa2ff; }
   @media (prefers-color-scheme: light) { :root { --bg: #f3f4f7; --panel: #ffffff; --fg: #1b1e24; --muted: #5b6575; --line: #d7dbe2; --accent: #2f5bd8; } }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; }
-  main { max-width: 760px; margin: 0 auto; padding: calc(12px + env(safe-area-inset-top)) 16px 32px; }
+  main { max-width: 1120px; margin: 0 auto; padding: calc(12px + env(safe-area-inset-top)) 16px 32px; }
+  .head-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
   h1 { font-size: 20px; margin: 0 0 4px; }
-  h2 { font-size: 15px; margin: 22px 0 8px; }
+  h2 { font-size: 15px; margin: 18px 0 8px; }
   .sub, .muted { color: var(--muted); font-size: 13px; }
+  .stage-wrap { position: relative; width: 100%; height: min(52vh, 460px); min-height: 280px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #0f1218; margin: 12px 0 14px; }
+  .stage-wrap.hidden { display: none; }
+  #room-canvas { width: 100%; height: 100%; display: block; touch-action: none; }
+  #room-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+  .r3d-badge { position: absolute; left: 0; top: 0; padding: 2px 9px; border-radius: 999px; background: rgba(16, 20, 30, 0.84); border: 1px solid rgba(148, 163, 184, 0.35); color: #eef2f8; font-size: 12px; font-weight: 600; white-space: nowrap; transition: border-color .2s, box-shadow .2s; }
+  .r3d-badge.speaking { border-color: #7aa2ff; box-shadow: 0 0 12px rgba(122, 162, 255, 0.55); }
+  .stage-bar { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 6px; z-index: 3; }
+  .stage-bar button { background: rgba(16, 20, 30, 0.8); color: #e6e8ec; border: 1px solid rgba(148, 163, 184, 0.35); font-size: 12px; padding: 4px 9px; border-radius: 6px; cursor: pointer; }
+  #mirror-modal { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); display: none; align-items: center; justify-content: center; z-index: 20; padding: 16px; }
+  #mirror-modal.open { display: flex; }
+  #mirror-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; max-width: 440px; width: 100%; text-align: center; }
+  #mirror-card img { width: 100%; max-height: 70vh; object-fit: contain; border-radius: 8px; background: #0f1218; }
   .who { display: flex; gap: 8px; flex-wrap: wrap; }
-  .who span { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 2px 10px; }
+  .who span { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 2px 10px; display: inline-flex; align-items: center; gap: 6px; }
   .who span.you { border-color: var(--accent); }
+  .who button.mini { border: 0; background: transparent; color: var(--accent); font-size: 12px; padding: 0 2px; cursor: pointer; }
   .item { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 12px; margin: 0 0 6px; overflow-wrap: anywhere; }
   .line .name { font-weight: 600; }
   .line .at, .event { color: var(--muted); font-size: 12px; }
@@ -32,9 +53,20 @@
 </head>
 <body>
 <main>
-  <h1 id="title">The shared room</h1>
+  <div class="head-row">
+    <h1 id="title">The shared room</h1>
+    <button id="toggle-3d" type="button">Hide 3D</button>
+  </div>
   <p class="sub">While this page is open you are in the room: everyone here is told you came in, hears what you say, and you hear them. Closing it, you leave.</p>
   <div id="status"></div>
+
+  <div class="stage-wrap" id="stage-wrap">
+    <canvas id="room-canvas"></canvas>
+    <div id="room-labels"></div>
+    <div class="stage-bar">
+      <button id="reset-cam" type="button">Reset view</button>
+    </div>
+  </div>
 
   <h2>Here now</h2>
   <div class="who" id="who"></div>
@@ -49,12 +81,48 @@
   <h2>Notes in the room</h2>
   <div id="notes"></div>
 </main>
-<script>
+
+<div id="mirror-modal" role="dialog" aria-label="Room mirror preview">
+  <div id="mirror-card">
+    <div class="head-row" style="margin-bottom:8px;">
+      <strong id="mirror-title">Room mirror</strong>
+      <button id="mirror-close" type="button">Close</button>
+    </div>
+    <img id="mirror-img" alt="Room mirror snapshot">
+  </div>
+</div>
+
+<script type="module">
+import { RoomStage } from './room-3d.js';
+
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const time = (iso) => { try { return new Date(iso).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}); } catch { return ''; } };
   let first = true;
+  let stage = null;
+
+  try {
+    stage = new RoomStage({ canvas: $('room-canvas'), labelsEl: $('room-labels') });
+    window.roomStage = stage;
+  } catch (e) {
+    console.warn('[room] 3D view unavailable:', e && e.message);
+    $('stage-wrap').classList.add('hidden');
+  }
+
+  $('toggle-3d').addEventListener('click', () => {
+    const hidden = $('stage-wrap').classList.toggle('hidden');
+    $('toggle-3d').textContent = hidden ? 'Show 3D' : 'Hide 3D';
+    if (!hidden && stage) stage.resize();
+  });
+  $('reset-cam').addEventListener('click', () => {
+    if (!stage) return;
+    stage.camera.position.set(2.8, 2.25, 3.8);
+    stage.controls.target.set(0, 1.0, 0.1);
+    stage.controls.update();
+  });
+  $('mirror-close').addEventListener('click', () => $('mirror-modal').classList.remove('open'));
+  $('mirror-modal').addEventListener('click', (ev) => { if (ev.target === $('mirror-modal')) $('mirror-modal').classList.remove('open'); });
 
   async function call(path, body) {
     const r = await fetch('/api/room/' + path, body === undefined ? {} :
@@ -66,9 +134,13 @@
 
   function show(state) {
     $('title').textContent = state.room ? state.room[0].toUpperCase() + state.room.slice(1) : 'The shared room';
-    $('who').innerHTML = (state.present || []).map((p) =>
-      `<span class="${p.member === 'operator' ? 'you' : ''}">${esc(p.name)}${p.member === 'operator' ? ' (you)' : ''}</span>`).join('') ||
-      '<span class="muted">No one</span>';
+    $('who').innerHTML = (state.present || []).map((p) => {
+      const isYou = p.member === 'operator';
+      const actions = isYou ? '' :
+        `<button class="mini" data-focus="${esc(p.member)}" title="Focus camera">focus</button>` +
+        `<button class="mini" data-mirror="${esc(p.member)}" title="Snap room mirror">mirror</button>`;
+      return `<span class="${isYou ? 'you' : ''}">${esc(p.name)}${isYou ? ' (you)' : ''}${actions}</span>`;
+    }).join('') || '<span class="muted">No one</span>';
     const notes = state.notes || [];
     $('notes').innerHTML = notes.length ? notes.map((n) =>
       `<div class="item"><div>A note from <b>${esc(n.from)}</b>${n.spot ? ' on the ' + esc(n.spot) : ''}, left ${esc(time(n.left_at))}</div>
@@ -76,13 +148,39 @@
       : '<p class="muted">No notes lying about.</p>';
   }
 
+  $('who').addEventListener('click', (ev) => {
+    const focusId = ev.target.dataset && ev.target.dataset.focus;
+    if (focusId && stage) { stage.focusAvatar(focusId); return; }
+    const mirrorId = ev.target.dataset && ev.target.dataset.mirror;
+    if (mirrorId && stage) {
+      const img = stage.mirror(mirrorId, 'front');
+      if (img) {
+        const entry = stage.avatars.get(mirrorId);
+        $('mirror-title').textContent = 'Room mirror · ' + (entry ? entry.name : mirrorId);
+        $('mirror-img').src = img;
+        $('mirror-modal').classList.add('open');
+      }
+    }
+  });
+
   function heard(html) {
     if (first) { $('heard').innerHTML = ''; first = false; }
     $('heard').insertAdjacentHTML('beforeend', html);
     $('heard').lastElementChild.scrollIntoView({block: 'nearest'});
   }
 
-  async function refresh() { try { show(await call('state')); } catch (e) { $('status').textContent = e.message; } }
+  async function refreshAvatars() {
+    if (!stage) return;
+    try {
+      const data = await call('avatars');
+      await stage.syncAvatars(data.avatars || []);
+    } catch (_) {}
+  }
+
+  async function refresh() {
+    try { show(await call('state')); } catch (e) { $('status').textContent = e.message; }
+    await refreshAvatars();
+  }
 
   $('notes').addEventListener('click', async (ev) => {
     const id = ev.target.dataset && ev.target.dataset.note;
@@ -108,6 +206,7 @@
     const d = JSON.parse(ev.data);
     if (d.kind === 'said') {
       heard(`<div class="item line"><span class="name">${esc(d.name)}</span> <span class="at">${esc(time(d.at))}</span><div>${esc(d.text)}</div></div>`);
+      if (stage && d.speaker) stage.pulseSpeech(d.speaker, d.text);
     } else {
       heard(`<div class="event">${esc(d.name)} ${d.kind === 'arrived' ? 'came in' : 'went out'} · ${esc(time(d.at))}</div>`);
       refresh();
@@ -115,9 +214,10 @@
   });
 
   (async () => {
-    try { show(await call('join', {})); $('status').textContent = ''; }
+    try { show(await call('join', {})); $('status').textContent = ''; await refreshAvatars(); }
     catch (e) { $('status').textContent = 'Could not come in: ' + e.message; }
     setInterval(() => call('here', {}).catch(() => call('join', {}).then(show).catch(() => {})), 60000);
+    setInterval(refreshAvatars, 1200);
     setInterval(refresh, 30000);
   })();
   window.addEventListener('pagehide', () => { call('leave', {}).catch(() => {}); });
