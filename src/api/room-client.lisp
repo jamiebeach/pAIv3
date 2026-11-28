@@ -62,13 +62,26 @@ and the line reaches her only while her body is in the room."
   (let ((room (room-peer kernel)))
     (unless (and room (equal (first room) (first peer)))
       (%room-refuse "Only the shared room pushes to /room/heard."))
-    (let ((kind (obj-get parsed "kind")))
-      (pai-v3.mind::record-room-heard
+    (let* ((kind (obj-get parsed "kind"))
+           (speaker (or (obj-get parsed "speaker") (obj-get parsed "member")))
+           (heard
+             (pai-v3.mind::record-room-heard
        kernel :room (obj-get parsed "room") :kind kind
-       :speaker (or (obj-get parsed "speaker") (obj-get parsed "member"))
-       :role (if (equal (or (obj-get parsed "speaker") (obj-get parsed "member")) "operator") "operator" "peer")
+       :speaker speaker
+       :role (if (equal speaker "operator") "operator" "peer")
        :name (obj-get parsed "name") :text (obj-get parsed "text")
-       :at (obj-get parsed "at") :line-id (obj-get parsed "line_id"))
+       :at (obj-get parsed "at") :line-id (obj-get parsed "line_id"))))
+      ;; The operator speaking to her in the room starts a reply, as his turn
+      ;; on any of his own channels does (the operator, 2026-11-27: he said hello and
+      ;; she did not answer). Until the floor gate (D5) decides who a line
+      ;; wakes, a peer's line is only heard, so two agents can never set each
+      ;; other off without end.
+      (when (and (equal kind "said") (equal speaker "operator") heard (ignore-errors (event-id heard)))
+        (request-thought kernel "responding"
+                         (format nil "~a spoke to you in ~a." (or (obj-get parsed "name") "The operator")
+                                 (or (obj-get parsed "room") "the shared room"))
+                         :audience pai-v3.mind:+shared-room-audience+ :channel "room"
+                         :source-event-id (event-id heard)))
       (obj "status" "heard"))))
 
 ;;; What the room may see of her body, for the operator's room view (D3)

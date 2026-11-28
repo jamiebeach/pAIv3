@@ -166,4 +166,16 @@ for every signed call, which the stub answers."
       (is (null (pai-v3.api::room-asset k room "wardrobe/closet.glb")) "a file the plugin does not allow is not served")
       (signals pai-v3.api::room-error (pai-v3.api::room-asset k room "../ledger.db")))))
 
+(deftest the-operator-speaking-in-the-room-wakes-a-reply-and-a-peer-does-not
+  ;; the operator, 2026-11-27: "Should Specter have responded when I said hello?"
+  (with-member (k calls)
+    (let ((room (pai-v3.api::fleet-peer k "room-1")))
+      (pai-v3.mind:set-body-pose k :place "commons" :spot "worktable")
+      (flet ((replies () (sql-rows (kernel-db k) "SELECT id,audience FROM thoughts WHERE origin=?1 LIMIT 10" "responding")))
+        (pai-v3.api::room-heard k room (obj "kind" "said" "speaker" "p-beta" "name" "Beta" "text" "Nice lamp." "at" (now-iso8601)))
+        (is (null (replies)) "a peer's line is heard, and wakes no one until the floor gate decides")
+        (pai-v3.api::room-heard k room (obj "kind" "said" "speaker" "operator" "name" "Sam" "text" "Hello" "at" (now-iso8601)))
+        (is (= 1 (length (replies))) "his hello starts a reply")
+        (is (equal "room:commons" (second (first (replies)))) "under the room's audience, never the operator's")))))
+
 (run-suite "api-room")
