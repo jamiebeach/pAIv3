@@ -429,17 +429,20 @@ interrupts active working/unfinished posture. Never runs on a clock or on moveme
                     (next-gaze (if (and glance-on (not busy-work)) target cur-gaze)))
                (when (or (not (equal next-posture cur-posture))
                          (not (equal next-gaze cur-gaze)))
-                 (set-body-pose kernel :place place :posture next-posture :gaze next-gaze)))))
+                 ;; Keep anchor since on gaze-only shifts (Angel #277) so a chatty room
+                 ;; never resets "for N minutes"; reset when posture actually transitions.
+                 (set-body-pose kernel :place place :posture next-posture :gaze next-gaze
+                                :preserve-since (equal next-posture cur-posture))))))
         ((equal kind "arrived")
          ;; Brief attentive glance toward someone arriving, unless busy working or glance disabled.
          (when (and glance-on (not busy-work))
-           (set-body-pose kernel :place place :gaze target)))
+           (set-body-pose kernel :place place :gaze target :preserve-since t)))
         ((equal kind "left")
          ;; Relax gaze back to aside if she was glancing at the member who just left.
          (when (or (string-equal cur-gaze target)
                    (and clean-name (string-equal cur-gaze clean-name))
                    (and clean-speaker (string-equal cur-gaze clean-speaker)))
-           (set-body-pose kernel :place place :gaze "aside")))
+           (set-body-pose kernel :place place :gaze "aside" :preserve-since t)))
         (t nil)))))
 
 ;;; Room speech delivery at end of a responding room thought

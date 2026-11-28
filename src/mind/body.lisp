@@ -226,30 +226,41 @@ happened, if it is told late). Returns T when it wrote."
                     body (json-encode anchor) (iso8601 at)))
         t))))
 
-(defun set-body-pose (kernel &key place spot facing posture gaze activity detail wearing (body "avatar") (at (now)))
+(defun set-body-pose (kernel &key place spot facing posture gaze activity detail wearing preserve-since (body "avatar") (at (now)))
   "Explicitly update BODY's place, spot, facing, posture, gaze, activity or wearing
 in body_state. Used by embodied room tools (enter_room, leave_room, move_to, face)
 and local reflexes. Unspecified fields carry forward from BODY-NOW (with spot
-resetting to \"centre\" when switching places without an explicit spot)."
+resetting to \"centre\" when switching places without an explicit spot).
+When PRESERVE-SINCE is true and place, spot, and activity are unchanged, keeps
+the existing anchor's start time so gaze-only reflexes never reset \"for\"."
   (let* ((current (body-now kernel :body body :at at))
+         (cur-anchor (body-anchor-of current))
          (cur-place (obj-get current "place"))
          (next-place (or place cur-place "home"))
          (place-changed (not (equal next-place cur-place)))
          (cur-spot (let ((s (obj-get current "spot")))
-                     (if (stringp s) s (obj-get (body-anchor-of current) "spot"))))
+                     (if (stringp s) s (obj-get cur-anchor "spot"))))
          (next-spot (or spot (if (and (not place-changed) (%spot next-place cur-spot)) cur-spot "centre")))
-         (next-activity (or activity (obj-get current "activity") "idle"))
+         (cur-activity (or (obj-get current "activity") "idle"))
+         (next-activity (or activity cur-activity "idle"))
          (next-detail (cond (detail detail)
                             (activity nil)
                             (t (let ((d (obj-get current "detail"))) (and (stringp d) d)))))
          (next-facing (or facing (obj-get current "facing") 0d0))
-         (next-posture (or posture (and (not place-changed) (let ((p (obj-get (body-anchor-of current) "posture"))) (and (stringp p) p)))))
-         (next-gaze (or gaze (and (not place-changed) (let ((g (obj-get (body-anchor-of current) "gaze"))) (and (stringp g) g)))))
-         (next-wearing (or wearing (obj-get (body-anchor-of current) "wearing") ""))
+         (next-posture (or posture (and (not place-changed) (let ((p (obj-get cur-anchor "posture"))) (and (stringp p) p)))))
+         (next-gaze (or gaze (and (not place-changed) (let ((g (obj-get cur-anchor "gaze"))) (and (stringp g) g)))))
+         (next-wearing (or wearing (obj-get cur-anchor "wearing") ""))
+         (next-since (if (and preserve-since
+                              (not place-changed)
+                              (equal next-spot cur-spot)
+                              (equal next-activity cur-activity)
+                              (integerp (obj-get cur-anchor "since")))
+                         (obj-get cur-anchor "since")
+                         at))
          (anchor (make-body-anchor :activity next-activity :detail next-detail
                                    :place next-place :spot next-spot
                                    :facing next-facing :posture next-posture :gaze next-gaze
-                                   :since at :feeling (body-feeling kernel at)
+                                   :since next-since :feeling (body-feeling kernel at)
                                    :wearing next-wearing)))
     (bt:with-recursive-lock-held ((pai-v3.kernel::kernel-lock kernel))
       (sql-exec (kernel-db kernel)
