@@ -3,9 +3,9 @@
 
 export const COMMONS_SPOTS = Object.freeze({
   centre:    { x: 0.0,  z: -0.55, facing: 0.0,            radius: 0.75, seat: false },
-  // Table sits at (0, 0.4) width 1.35 x depth 0.78: single occupant stands/sits at its edge,
-  // multiple occupants ring outside radius 0.98 facing inward toward the table.
-  worktable: { x: 0.0,  z: 0.4,   facing: Math.PI,        radius: 0.98, seat: true, singleOffset: { x: 0.0, z: 0.72 } },
+  // Table sits at (0, 0.4) width 1.35 x depth 0.78: single occupant sits on the south
+  // chair at (0, 1.18); multiple occupants ring cleanly at radius 0.78 facing inward.
+  worktable: { x: 0.0,  z: 0.4,   facing: Math.PI,        radius: 0.78, seat: true, singleOffset: { x: 0.0, z: 0.78 } },
   window:    { x: -1.4, z: 0.8,   facing: 1.1,            radius: 0.65, seat: false },
   bookshelf: { x: 0.2,  z: -1.45, facing: 0.0,            radius: 0.72, seat: false },
   couch:     { x: -1.55,z: -0.85, facing: Math.PI / 2,    radius: 0.78, seat: true  },

@@ -188,22 +188,43 @@ function softenMToon(root) {
 function applyIdleArms(vrm, seated = false) {
   const bone = (n) => vrm.humanoid && vrm.humanoid.getNormalizedBoneNode(n);
   const set = (n, x, y, z) => { const b = bone(n); if (b) b.rotation.set(x, y, z); };
-  set('leftUpperArm', 0, 0, -1.22);
-  set('rightUpperArm', 0, 0, 1.22);
-  set('leftLowerArm', 0, -0.22, 0);
-  set('rightLowerArm', 0, 0.22, 0);
-  set('leftHand', 0, 0, -0.08);
-  set('rightHand', 0, 0, 0.08);
   if (seated) {
-    set('leftUpperLeg', 1.28, 0, 0.04);
-    set('rightUpperLeg', 1.28, 0, -0.04);
-    set('leftLowerLeg', -1.28, 0, 0);
-    set('rightLowerLeg', -1.28, 0, 0);
+    // Natural seated pose matching pai-avatar/www/app.js:
+    // negative X swings thighs forward (+Z), positive X bends knees down (-Z).
+    set('hips', -0.26, 0, 0);
+    set('spine', 0.20, 0, 0);
+    set('chest', 0.10, 0, 0);
+    set('upperChest', 0.05, 0, 0);
+    set('leftUpperLeg', -1.20, 0.06, 0.02);
+    set('rightUpperLeg', -1.20, -0.06, -0.02);
+    set('leftLowerLeg', 1.44, 0, 0);
+    set('rightLowerLeg', 1.44, 0, 0);
+    set('leftFoot', 0.04, 0, 0);
+    set('rightFoot', 0.04, 0, 0);
+    // Arms relaxed naturally forward toward lap (x < 0 swings forward; lowerArm ±y bends elbows forward)
+    set('leftUpperArm', -0.24, -0.18, -1.16);
+    set('rightUpperArm', -0.24, 0.18, 1.16);
+    set('leftLowerArm', 0, -0.78, 0);
+    set('rightLowerArm', 0, 0.78, 0);
+    set('leftHand', 0, 0, -0.06);
+    set('rightHand', 0, 0, 0.06);
   } else {
+    set('hips', 0, 0, 0);
+    set('spine', 0, 0, 0);
+    set('chest', 0, 0, 0);
+    set('upperChest', 0, 0, 0);
+    set('leftUpperArm', 0, 0, -1.22);
+    set('rightUpperArm', 0, 0, 1.22);
+    set('leftLowerArm', 0, -0.22, 0);
+    set('rightLowerArm', 0, 0.22, 0);
+    set('leftHand', 0, 0, -0.08);
+    set('rightHand', 0, 0, 0.08);
     set('leftUpperLeg', 0, 0, 0);
     set('rightUpperLeg', 0, 0, 0);
     set('leftLowerLeg', 0, 0, 0);
     set('rightLowerLeg', 0, 0, 0);
+    set('leftFoot', 0, 0, 0);
+    set('rightFoot', 0, 0, 0);
   }
 }
 
@@ -378,6 +399,35 @@ function buildCommonsRoom(scene) {
     leg.castShadow = true;
     group.add(leg);
   }
+
+  // Oak dining/worktable chairs around the worktable (seat height 0.44m)
+  const chairPadMat = new THREE.MeshStandardMaterial({ color: 0x3a4254, roughness: 0.85 });
+  const addChair = (cx, cz, facingYaw) => {
+    const ch = new THREE.Group();
+    ch.position.set(cx, 0, cz);
+    ch.rotation.y = facingYaw;
+    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.05, 0.42), chairPadMat);
+    seat.position.set(0, 0.425, -0.02);
+    seat.castShadow = true;
+    seat.receiveShadow = true;
+    ch.add(seat);
+    const back = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.38, 0.045), woodMat);
+    back.position.set(0, 0.64, -0.21);
+    back.rotation.x = -0.08;
+    back.castShadow = true;
+    ch.add(back);
+    for (const [lx, lz] of [[-0.18, -0.19], [0.18, -0.19], [-0.18, 0.15], [0.18, 0.15]]) {
+      const cleg = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.41, 0.036), woodMat);
+      cleg.position.set(lx, 0.205, lz);
+      cleg.castShadow = true;
+      ch.add(cleg);
+    }
+    group.add(ch);
+  };
+  addChair(0.0, 1.18, Math.PI);        // south side (singleOffset chair)
+  addChair(0.0, -0.38, 0);             // north side
+  addChair(-0.88, 0.4, Math.PI / 2);   // west side
+  addChair(0.88, 0.4, -Math.PI / 2);   // east side
   const brassMat = new THREE.MeshStandardMaterial({ color: 0xc99c4a, roughness: 0.35, metalness: 0.7 });
   const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.04, 16), brassMat);
   lampBase.position.set(-0.42, 0.79, 0.28);
@@ -571,6 +621,7 @@ export class RoomStage {
       targetPos: new THREE.Vector3(anchor.x, 0, anchor.z),
       targetFacing: anchor.facing,
       posture: typeof body.posture === 'string' ? body.posture : 'standing',
+      seatDrop: -0.38,
       seated: body.posture === 'sitting' || (body.posture !== 'standing' && anchor.seat),
       faceName: typeof body.face === 'string' ? body.face : 'neutral',
       faceStrength: Number.isFinite(body.strength) ? body.strength : 0,
@@ -617,6 +668,20 @@ export class RoomStage {
       hideOutfitMeshes(vrm.scene, baseOnly);
       entry.vrmBones = collectVrmBones(vrm.scene);
       entry.baseBoneNames = new Set(entry.vrmBones.keys());
+      // Compute avatar-specific seated hip drop so feet rest squarely on floor y=0.
+      vrm.scene.updateMatrixWorld(true);
+      const bY = (n) => {
+        const b = vrm.humanoid && vrm.humanoid.getNormalizedBoneNode(n);
+        return b ? b.getWorldPosition(new THREE.Vector3()).y : null;
+      };
+      const hipsY = bY('hips'), uLegY = bY('leftUpperLeg'), lLegY = bY('leftLowerLeg'), footY = bY('leftFoot');
+      if (hipsY !== null && lLegY !== null && footY !== null) {
+        const shinLen = Math.max(0.32, Math.abs(lLegY - footY));
+        const footH = Math.max(0.05, footY);
+        const hipAboveSeat = uLegY !== null ? Math.max(0.06, hipsY - uLegY + 0.04) : 0.09;
+        const targetHipY = shinLen + footH + hipAboveSeat;
+        entry.seatDrop = Math.min(-0.18, Math.max(-0.52, targetHipY - hipsY));
+      }
       vrm.scene.position.copy(entry.targetPos);
       vrm.scene.rotation.y = entry.targetFacing;
       applyIdleArms(vrm, entry.seated);
@@ -887,8 +952,8 @@ export class RoomStage {
         root.rotation.y += diff * Math.min(1, dt * 4);
       }
 
-      // Seated pelvis height offset
-      const seatY = entry.seated ? -0.34 : 0;
+      // Seated pelvis height offset (computed per-VRM so feet touch floor cleanly)
+      const seatY = entry.seated ? entry.seatDrop : 0;
       root.position.y += (seatY - root.position.y) * Math.min(1, dt * 5);
 
       applyIdleArms(entry.vrm, entry.seated);
@@ -898,7 +963,7 @@ export class RoomStage {
       // blinking, facial expression, and speech mouth pulse.
       entry.breathPhase += dt * 1.6;
       const spine = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('spine');
-      if (spine) spine.rotation.x = Math.sin(entry.breathPhase) * 0.02;
+      if (spine) spine.rotation.x = (entry.seated ? 0.20 : 0) + Math.sin(entry.breathPhase) * 0.02;
 
       let desiredGlance = 0;
       if (entry.gazeTarget) {
