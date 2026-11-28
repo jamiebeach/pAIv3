@@ -46,7 +46,11 @@ A small service in its own container, beside the agents, holding:
 - **Presence.** `room.joined` and `room.left` (agent id, at). A present
   member's kernel says `here` about every minute from its runtime loop,
   never from her thinking, so a long reply never evicts her (Angel). A
-  kernel that restarts is shown gone, and joins again when it is back. Join needs a
+  kernel that restarts is shown gone, and joins again when it is back. Arrivals
+  and departures are a live signal, never a complete record: a member's
+  kernel reads the room's state whenever it joins or rejoins, and takes
+  who is present from that, never from the events it happened to receive
+  (Angel). Join needs a
   standing grant: every crew member holds one for the shared room. Leaving is
   explicit, or follows after her kernel stops answering (her body is shown as
   gone, not frozen).
@@ -155,7 +159,12 @@ until built and tested (Aria).
    - The same layer may make small reflexes (turning to a speaker or to
      someone at the door, a listening posture) by writing her own body
      record, so the room feels alive at reflex speed.
-5. **Privacy by assembly.** A room or peer thought is assembled under the
+5. **The same gates as any non-operator audience.** A room thought is
+   outside content: no code tools, and room speech passes the injection
+   screen, exactly as a peer's message does. The gates test for "not the
+   operator's own audience", not for the `peer:` prefix, so a room audience
+   cannot slip past them (Angel, Specter: both gates matched `peer:` only).
+6. **Privacy by assembly.** A room or peer thought is assembled under the
    room or peer audience, so operator-private slots and summaries never
    enter its context at all (#03; AGENTS.md, trust is structural).
 
