@@ -182,7 +182,7 @@ animations it can perform.")
 (define-slot-source :turn (kernel request max)
   (append
    (and (room-audience-p (getf request :audience))
-        (list "You are speaking in a shared room. Write plainly in your own voice without echoing timestamp headers, speaker brackets, or raw coordinates. Only people physically present in the room can hear you. If a line was addressed to someone else and you choose not to speak, call stay_quiet with a short reason instead of speaking."))
+        (list "You are speaking in a shared room. Write plainly in your own voice without echoing timestamp headers, speaker brackets, or raw coordinates. Only people physically present in the room can hear you. Talk the way people talk in a room: a sentence or a few, one thing at a time, leaving room for others to answer; say more only when someone asks you to explain or tell something at length. No lists, headings or markdown. If a line was addressed to someone else and you choose not to speak, call stay_quiet with a short reason instead of speaking."))
    (and (%voice-turn-p kernel (getf request :thought-id))
         (cons +voice-rule+
               (append
