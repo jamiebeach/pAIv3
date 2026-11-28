@@ -128,3 +128,28 @@ export function computeHeadGlanceYaw(selfPos, selfFacing = 0, targetPos = null, 
   const rel = Math.atan2(Math.sin(worldYaw - (selfFacing || 0)), Math.cos(worldYaw - (selfFacing || 0)));
   return Math.max(-maxYaw, Math.min(maxYaw, rel));
 }
+
+/**
+ * Room enclosure walls with inward-pointing unit normals so any wall standing
+ * between an observer camera and the room interior turns invisible automatically.
+ */
+export const ROOM_WALLS = Object.freeze({
+  north: { point: { x: -0.125, z: -2.2 }, normal: { x: 0, z: 1 } },
+  south: { point: { x: -0.125, z: 2.6 },  normal: { x: 0, z: -1 } },
+  west:  { point: { x: -2.4,   z: 0.2 },  normal: { x: 1, z: 0 } },
+  east:  { point: { x: 2.15,   z: 0.2 },  normal: { x: -1, z: 0 } },
+});
+
+/**
+ * Return true when WALL lies between the observer camera (CAMPOS) and the
+ * interior of the room (i.e. camera is on the outside/near side of WALL).
+ * Walls where this returns true should be hidden from the observer while still
+ * existing in the room.
+ */
+export function isWallObstructingCamera(camPos, wall, margin = 0.25) {
+  if (!camPos || !wall || !wall.point || !wall.normal) return false;
+  const side =
+    ((camPos.x || 0) - wall.point.x) * wall.normal.x +
+    ((camPos.z || 0) - wall.point.z) * wall.normal.z;
+  return side <= margin;
+}

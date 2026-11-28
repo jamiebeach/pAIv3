@@ -7,10 +7,12 @@ import { fileURLToPath } from 'node:url';
 
 import {
   COMMONS_SPOTS,
+  ROOM_WALLS,
   resolveSpotAnchor,
   planAtomicOutfitSwap,
   computeRoomMirrorCamera,
   computeHeadGlanceYaw,
+  isWallObstructingCamera,
 } from '../web/room-3d-core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -121,4 +123,34 @@ test('computeHeadGlanceYaw clamps local glance angle without turning torso', () 
   // Small 0.2 rad offset stays unclamped
   const small = computeHeadGlanceYaw({ x: 0, z: 0 }, 0, { x: Math.sin(0.2), z: Math.cos(0.2) });
   assert.ok(Math.abs(small - 0.2) < 1e-5);
+});
+
+test('isWallObstructingCamera hides only walls between observer camera and room interior', () => {
+  // Observer at default front-right outside south wall (1.7, 4.15):
+  // south wall is between camera and room (hidden); north, west, east are visible backdrop
+  const frontCam = { x: 1.7, z: 4.15 };
+  assert.equal(isWallObstructingCamera(frontCam, ROOM_WALLS.south), true);
+  assert.equal(isWallObstructingCamera(frontCam, ROOM_WALLS.north), false);
+  assert.equal(isWallObstructingCamera(frontCam, ROOM_WALLS.west), false);
+  assert.equal(isWallObstructingCamera(frontCam, ROOM_WALLS.east), false);
+
+  // Observer orbiting behind north-west corner (-3.5, -3.5):
+  // north and west walls become invisible; south and east walls stay visible
+  const nwCam = { x: -3.5, z: -3.5 };
+  assert.equal(isWallObstructingCamera(nwCam, ROOM_WALLS.north), true);
+  assert.equal(isWallObstructingCamera(nwCam, ROOM_WALLS.west), true);
+  assert.equal(isWallObstructingCamera(nwCam, ROOM_WALLS.south), false);
+  assert.equal(isWallObstructingCamera(nwCam, ROOM_WALLS.east), false);
+
+  // Observer orbiting past east doorway (3.0, 1.2):
+  // east wall (and doorway frame) hides; west wall stays visible
+  const eastCam = { x: 3.0, z: 1.2 };
+  assert.equal(isWallObstructingCamera(eastCam, ROOM_WALLS.east), true);
+  assert.equal(isWallObstructingCamera(eastCam, ROOM_WALLS.west), false);
+
+  // Observer standing inside the room centre (0, 0): all 4 walls surround them visibly
+  const insideCam = { x: 0, z: 0 };
+  for (const wall of Object.values(ROOM_WALLS)) {
+    assert.equal(isWallObstructingCamera(insideCam, wall), false);
+  }
 });

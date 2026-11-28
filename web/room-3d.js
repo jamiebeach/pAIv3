@@ -11,10 +11,12 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import * as VRMLIB from '@pixiv/three-vrm';
 import {
   COMMONS_SPOTS,
+  ROOM_WALLS,
   resolveSpotAnchor,
   planAtomicOutfitSwap,
   computeRoomMirrorCamera,
   computeHeadGlanceYaw,
+  isWallObstructingCamera,
 } from './room-3d-core.js';
 
 const {
@@ -270,43 +272,98 @@ function buildCommonsRoom(scene) {
   const group = new THREE.Group();
   group.name = 'CommonsRoom';
 
-  // Warm hardwood floor (6m x 6m)
+  const roomW = 4.55; // x in [-2.4, 2.15], centered at x = -0.125
+  const roomD = 4.8;  // z in [-2.2, 2.6], centered at z = 0.2
+  const wallH = 2.8;
+  const wallT = 0.1;
+
+  // Warm hardwood floor flush with all four enclosure walls
   const floorMat = new THREE.MeshStandardMaterial({ color: 0x26211e, roughness: 0.78, metalness: 0.05 });
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(6.4, 6.4), floorMat);
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(roomW, roomD), floorMat);
   floor.rotation.x = -Math.PI / 2;
+  floor.position.set(-0.125, 0, 0.2);
   floor.receiveShadow = true;
   group.add(floor);
 
   // Subtle floor rug under centre/worktable
   const rug = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.2, 2.6),
+    new THREE.PlaneGeometry(3.0, 2.5),
     new THREE.MeshStandardMaterial({ color: 0x352e2b, roughness: 0.95 })
   );
   rug.rotation.x = -Math.PI / 2;
-  rug.position.set(-0.2, 0.004, 0.05);
+  rug.position.set(-0.15, 0.004, 0.05);
   rug.receiveShadow = true;
   group.add(rug);
 
-  // Back wall (north, z = -2.2) and west wall (x = -2.4)
+  // All four enclosure walls (observer cutaway hides any wall between camera & interior)
   const wallMat = new THREE.MeshStandardMaterial({ color: 0x1c202a, roughness: 0.9 });
-  const northWall = new THREE.Mesh(new THREE.BoxGeometry(6.4, 2.8, 0.12), wallMat);
-  northWall.position.set(0, 1.4, -2.2);
-  northWall.receiveShadow = true;
-  group.add(northWall);
+  const walls = [];
+  const registerWall = (name, def, obj) => {
+    obj.name = name;
+    group.add(obj);
+    walls.push({ name, def, obj });
+  };
 
-  const westWall = new THREE.Mesh(new THREE.BoxGeometry(0.12, 2.8, 6.4), wallMat);
-  westWall.position.set(-2.4, 1.4, 0);
-  westWall.receiveShadow = true;
-  group.add(westWall);
+  // North wall (z = -2.2)
+  const northGroup = new THREE.Group();
+  const northMesh = new THREE.Mesh(new THREE.BoxGeometry(roomW + wallT, wallH, wallT), wallMat);
+  northMesh.position.set(-0.125, wallH / 2, -2.2 - wallT / 2);
+  northMesh.receiveShadow = true;
+  northGroup.add(northMesh);
+  registerWall('WallNorth', ROOM_WALLS.north, northGroup);
 
-  // West window frame with warm afternoon light panel
+  // South wall (z = +2.6)
+  const southGroup = new THREE.Group();
+  const southMesh = new THREE.Mesh(new THREE.BoxGeometry(roomW + wallT, wallH, wallT), wallMat);
+  southMesh.position.set(-0.125, wallH / 2, 2.6 + wallT / 2);
+  southMesh.receiveShadow = true;
+  southGroup.add(southMesh);
+  registerWall('WallSouth', ROOM_WALLS.south, southGroup);
+
+  // West wall (x = -2.4) carrying the warm afternoon window panel
+  const westGroup = new THREE.Group();
+  const westMesh = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, roomD + wallT), wallMat);
+  westMesh.position.set(-2.4 - wallT / 2, wallH / 2, 0.2);
+  westMesh.receiveShadow = true;
+  westGroup.add(westMesh);
   const winGlow = new THREE.Mesh(
     new THREE.PlaneGeometry(1.6, 1.35),
     new THREE.MeshBasicMaterial({ color: 0xffd7a3 })
   );
   winGlow.rotation.y = Math.PI / 2;
-  winGlow.position.set(-2.33, 1.5, 0.6);
-  group.add(winGlow);
+  winGlow.position.set(-2.39, 1.5, 0.6);
+  westGroup.add(winGlow);
+  registerWall('WallWest', ROOM_WALLS.west, westGroup);
+
+  // East wall (x = +2.15) with open doorway cutout at z in [0.74, 1.66], y in [0, 2.2]
+  const eastGroup = new THREE.Group();
+  const eastX = 2.15 + wallT / 2;
+  // North segment of east wall: z in [-2.2, 0.74] -> length 2.94, center -0.73
+  const eastNorth = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, 2.94), wallMat);
+  eastNorth.position.set(eastX, wallH / 2, -0.73);
+  eastNorth.receiveShadow = true;
+  eastGroup.add(eastNorth);
+  // South segment of east wall: z in [1.66, 2.6] -> length 0.94, center 2.13
+  const eastSouth = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, 0.94), wallMat);
+  eastSouth.position.set(eastX, wallH / 2, 2.13);
+  eastSouth.receiveShadow = true;
+  eastGroup.add(eastSouth);
+  // Header above doorway: z in [0.74, 1.66] (0.92), y in [2.2, 2.8] (0.6)
+  const eastTop = new THREE.Mesh(new THREE.BoxGeometry(wallT, 0.6, 0.92), wallMat);
+  eastTop.position.set(eastX, 2.5, 1.2);
+  eastTop.receiveShadow = true;
+  eastGroup.add(eastTop);
+  // Wooden doorway frame mounted on east wall
+  const frameMat = new THREE.MeshStandardMaterial({ color: 0x4b3b30, roughness: 0.7 });
+  for (const dz of [-0.46, 0.46]) {
+    const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, 2.2, 0.09), frameMat);
+    post.position.set(2.15, 1.1, 1.2 + dz);
+    eastGroup.add(post);
+  }
+  const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 1.02), frameMat);
+  lintel.position.set(2.15, 2.22, 1.2);
+  eastGroup.add(lintel);
+  registerWall('WallEast', ROOM_WALLS.east, eastGroup);
 
   // Oak worktable at (0, 0.4) + warm brass lamp
   const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c402c, roughness: 0.62 });
@@ -357,19 +414,8 @@ function buildCommonsRoom(scene) {
   couchBack.castShadow = true;
   group.add(couchBack);
 
-  // Open doorway marker at (1.85, 1.2)
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x4b3b30, roughness: 0.7 });
-  for (const dz of [-0.46, 0.46]) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.09, 2.2, 0.09), frameMat);
-    post.position.set(2.1, 1.1, 1.2 + dz);
-    group.add(post);
-  }
-  const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.11, 0.1, 1.02), frameMat);
-  lintel.position.set(2.1, 2.22, 1.2);
-  group.add(lintel);
-
   scene.add(group);
-  return { group, lampLight, winGlow };
+  return { group, lampLight, winGlow, walls };
 }
 
 export class RoomStage {
@@ -731,6 +777,13 @@ export class RoomStage {
     return true;
   }
 
+  _updateWallVisibility(camPos = this.camera.position) {
+    if (!this.roomProps || !Array.isArray(this.roomProps.walls)) return;
+    for (const w of this.roomProps.walls) {
+      w.obj.visible = !isWallObstructingCamera(camPos, w.def);
+    }
+  }
+
   /**
    * Render a room-routed mirror snapshot of MEMBERID directly inside the live 3D
    * room scene so the room mirror matches the room view (v3-baw.4.4).
@@ -754,6 +807,7 @@ export class RoomStage {
       this.camera.updateProjectionMatrix();
       this.camera.position.set(spec.position.x, spec.position.y, spec.position.z);
       this.camera.lookAt(spec.target.x, spec.target.y, spec.target.z);
+      this._updateWallVisibility(this.camera.position);
       this.renderer.render(this.scene, this.camera);
       return this.renderer.domElement.toDataURL('image/jpeg', 0.88);
     } finally {
@@ -763,6 +817,7 @@ export class RoomStage {
       this.camera.position.copy(saved.pos);
       this.controls.target.copy(saved.target);
       this.controls.update();
+      this._updateWallVisibility(this.camera.position);
     }
   }
 
@@ -909,6 +964,7 @@ export class RoomStage {
     }
 
     this.controls.update();
+    this._updateWallVisibility(this.camera.position);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -929,8 +985,10 @@ export class RoomStage {
 
 export {
   COMMONS_SPOTS,
+  ROOM_WALLS,
   resolveSpotAnchor,
   planAtomicOutfitSwap,
   computeRoomMirrorCamera,
   computeHeadGlanceYaw,
+  isWallObstructingCamera,
 };
