@@ -37,7 +37,12 @@ it never shows her at home in one outfit while she stands in the room in
 another (Angel).
 
 Private-tagged pieces are filtered by her own kernel on every read, so a room
-only ever sees what she chose to wear out.
+only ever sees what she chose to wear out. What leaves her kernel is an allow-list of
+named fields, never a filter over everything (Angel). Her files reach a
+viewer only through the avatar plugin's choice: her model, her animations,
+the pieces she wears now. That gate governs what is served, not what a
+viewer already holds: a piece fetched while she wore it may stay in that
+viewer's cache after she changes. Wearing it is the permission (Angel).
 
 ## The shared-room service
 
