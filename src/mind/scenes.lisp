@@ -74,7 +74,7 @@ falls back to a sealed memory_episodes synopsis covering that span if present."
       (when (string= kind "conversation")
         (let ((ep (ignore-errors
                     (sql-row (kernel-db kernel)
-                             "SELECT m.content,e.at,e.turns,e.first_event_id,e.last_event_id FROM memory_episodes e JOIN memories m ON m.id=e.memory_id WHERE e.audience=?1 AND e.last_event_id>=?2 AND e.first_event_id<=?3 ORDER BY e.last_event_id DESC LIMIT 1"
+                             "SELECT m.content,e.at,e.turns,e.first_event_id,e.last_event_id FROM memory_episodes e JOIN memory_nodes m ON m.id=e.memory_id WHERE e.audience=?1 AND e.last_event_id>=?2 AND e.first_event_id<=?3 ORDER BY e.last_event_id DESC LIMIT 1"
                              audience first-id last-id))))
           (when ep
             (let ((syn (%episode-synopsis-text (first ep))))

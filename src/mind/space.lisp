@@ -71,6 +71,7 @@
   :consumes ()
   :tables ("CREATE TABLE IF NOT EXISTS room_quiet_log (id INTEGER PRIMARY KEY AUTOINCREMENT, thought_id INTEGER, audience TEXT NOT NULL, kind TEXT NOT NULL, reason TEXT NOT NULL, snapshot TEXT NOT NULL, at TEXT NOT NULL)"
            "CREATE INDEX IF NOT EXISTS room_quiet_log_thought_idx ON room_quiet_log(thought_id,id)"
+           "CREATE INDEX IF NOT EXISTS room_quiet_log_audience_idx ON room_quiet_log(audience,id)"
            "CREATE TABLE IF NOT EXISTS room_visit_state (room TEXT PRIMARY KEY, started_at TEXT NOT NULL, participants TEXT NOT NULL, turns INTEGER NOT NULL DEFAULT 0)")
   :reduce (lambda (db e) (declare (ignore db e))))
 
@@ -205,12 +206,17 @@
 
 (defun room-quiet-log (kernel &key audience (limit 20))
   "Recent quiet decisions (stay_quiet / listen_quietly), newest first."
-  (loop for (id tid aud kind reason snap at) in
-           (sql-rows (kernel-db kernel)
-                     "SELECT id,thought_id,audience,kind,reason,snapshot,at FROM room_quiet_log WHERE (?1 IS NULL OR audience=?1) ORDER BY id DESC LIMIT ?2"
-                     audience (max 1 (min limit +room-quiet-log-max+)))
-        collect (list :id id :thought-id tid :audience aud :kind kind :reason reason
-                      :snapshot (or (ignore-errors (json-parse snap)) (obj)) :at at)))
+  (let* ((cap (max 1 (min limit +room-quiet-log-max+)))
+         (rows (if audience
+                   (sql-rows (kernel-db kernel)
+                             "SELECT id,thought_id,audience,kind,reason,snapshot,at FROM room_quiet_log WHERE audience=?1 ORDER BY id DESC LIMIT ?2"
+                             audience cap)
+                   (sql-rows (kernel-db kernel)
+                             "SELECT id,thought_id,audience,kind,reason,snapshot,at FROM room_quiet_log WHERE id>0 ORDER BY id DESC LIMIT ?1"
+                             cap))))
+    (loop for (id tid aud kind reason snap at) in rows
+          collect (list :id id :thought-id tid :audience aud :kind kind :reason reason
+                        :snapshot (or (ignore-errors (json-parse snap)) (obj)) :at at))))
 
 ;;; Live room snapshot (shared by :where-i-am, stay_quiet audit, and acting tools)
 

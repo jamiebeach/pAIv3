@@ -45,6 +45,8 @@
   :kind :inline
   :consumes ("room.joined" "room.left" "room.here" "room.said" "room.note.left" "room.note.taken")
   :tables ("CREATE TABLE IF NOT EXISTS room_presence (member TEXT PRIMARY KEY, name TEXT NOT NULL, since TEXT NOT NULL, seen_at TEXT NOT NULL)"
+           "CREATE INDEX IF NOT EXISTS room_presence_seen_idx ON room_presence(seen_at)"
+           "CREATE INDEX IF NOT EXISTS room_presence_since_idx ON room_presence(since)"
            ;; What was said, with who was present: kept so a restart cannot lose
            ;; the presence rule, and read only to enforce it. No route serves it.
            "CREATE TABLE IF NOT EXISTS room_said (event_id INTEGER PRIMARY KEY, speaker TEXT NOT NULL, present TEXT NOT NULL, at TEXT NOT NULL)"
