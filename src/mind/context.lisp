@@ -93,6 +93,7 @@ render audited content safe for every audience. Unreviewed sources default to op
           (:needs     :max 400   :source :needs     :title "What I understand the operator needs (my own view, from their words)")
           (:docket    :max 600   :source :docket    :title "Work I am keeping")
           (:concerns  :max 600   :source :concerns  :title "What I am looking into")
+          (:aims      :max 450   :source :aims      :title "What I'm working towards")
           (:activity  :max 8000  :source :activity  :title "What I have been doing")
           (:dialogue  :max 2000  :source :dialogue  :title "Recent conversation" :order :oldest-first)
           (:forum     :max 600   :source :forum     :title "From the crew forum, where the operator took part")
@@ -112,6 +113,7 @@ render audited content safe for every audience. Unreviewed sources default to op
   ;; the room audience so operator-private slots (:carried, :needs, :docket,
   ;; :concerns, :conclusions, :present, :stream, :forum) never enter.
   :slots ((:myself     :max 120   :source :myself       :title "About me, lately")
+          (:aims       :max 300   :source :aims         :title "What I'm working towards")
           (:summary    :max 1500  :source :summary      :title "Earlier in this room, in summary")
           (:activity   :max 2000  :source :activity     :title "What I have been doing here")
           (:dialogue   :max 4000  :source :dialogue     :title "Conversation" :order :oldest-first :as-messages t)
@@ -179,10 +181,29 @@ animations it can perform.")
               (append (and unsure (list (format nil "with low confidence (~,2f)" confidence)))
                       (and other (list (format nil "its other reading was ~s" alternative))))))))
 
+(define-slot-source :aims (kernel request max)
+  ;; Focused-context rule (2026-11-28): aims appear ONLY where an
+  ;; aim is the point — free time/reflection (introspection/reflection), or a room
+  ;; thought on arrival (<= 1 turn heard so far) so she can bring something from an
+  ;; aim without dragging aims into unrelated chats, tasks, or peer replies.
+  (let* ((origin (getf request :origin))
+         (aud (getf request :audience))
+         (focused (or (member origin '("introspection" "reflection") :test #'equal)
+                      (and (room-audience-p aud)
+                           (let ((turns (or (sql-value (kernel-db kernel)
+                                                       "SELECT turns FROM room_visit_state WHERE room=?1 LIMIT 1"
+                                                       +shared-room-place+)
+                                            0)))
+                             (<= turns 1))))))
+    (when focused
+      (let ((text (render-aims-slot kernel)))
+        (when (and (stringp text) (plusp (length text)))
+          (list (list text (estimate-tokens text))))))))
+
 (define-slot-source :turn (kernel request max)
   (append
    (and (room-audience-p (getf request :audience))
-        (list "You are speaking in a shared room. Write plainly in your own voice without echoing timestamp headers, speaker brackets, or raw coordinates. Only people physically present in the room can hear you. Talk the way people talk in a room: a sentence or a few, one thing at a time, leaving room for others to answer; say more only when someone asks you to explain or tell something at length. No lists, headings or markdown. If a line was addressed to someone else and you choose not to speak, call stay_quiet with a short reason instead of speaking."))
+        (list "You are speaking in a shared room. Write plainly in your own voice without echoing timestamp headers, speaker brackets, or raw coordinates. Only people physically present in the room can hear you. Talk the way people talk in a room: a sentence or a few, one thing at a time, leaving room for others to answer; say more only when someone asks you to explain or tell something at length. No lists, headings or markdown. Let a friendly exchange land naturally: if someone is only wrapping up, thanking you, or addressing someone else, call stay_quiet with a short reason instead of taking the last word."))
    (and (%voice-turn-p kernel (getf request :thought-id))
         (cons +voice-rule+
               (append
@@ -567,6 +588,7 @@ for every step of one thought, so the task does not change under it.")
                                 (responding "operator-turn")
                                 (t "private-cognition"))
                           (list :audience reading :source-audience (getf thought :audience)
+                                :origin (getf thought :origin)
                                 :thought-id (getf thought :id)
                                 :source-event-id (getf thought :source-event-id)
                                 :exclude-source-turn (and source-turn t)

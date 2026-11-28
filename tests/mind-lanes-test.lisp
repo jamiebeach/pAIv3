@@ -121,4 +121,54 @@
         (is (search "record is a relay" op-ctx) "own recorded stance wording reaches operator-turn")
         (is (not (search "Stance shift" peer-ctx)) "shifts are withheld from peer audiences")))))
 
+(deftest aims-layer-over-lanes-respects-inward-cap-quiet-retire-and-focused-context
+  (with-clock
+    (with-temp-kernel (k)
+      (flet ((aim-tool (args) (funcall (pai-v3.mind::tool-run (gethash "aim" pai-v3.mind::*tools*)) k nil args)))
+        ;; Empty is fine: render-aims-slot returns NIL (no nudge/empty prompt)
+        (is (null (active-aims k)))
+        (is (null (render-aims-slot k)))
+        ;; Open two worldly lanes and two inward lanes
+        (let* ((o1 (lane-tool k (obj "action" "open" "title" "Early sound" "thesis" "acoustic era before 1900" "why" "draws me")))
+               (l1 (subseq o1 (+ 7 (search "Opened " o1)) (position #\: o1)))
+               (o2 (lane-tool k (obj "action" "open" "title" "My pacing" "thesis" "noticing hurry" "why" "inward")))
+               (l2 (subseq o2 (+ 7 (search "Opened " o2)) (position #\: o2)))
+               (o3 (lane-tool k (obj "action" "open" "title" "Second inward" "thesis" "more self-code" "why" "inward")))
+               (l3 (subseq o3 (+ 7 (search "Opened " o3)) (position #\: o3))))
+          ;; Promote worldly lane with steps + shared_with
+          (is (search "Aim set" (aim-tool (obj "action" "set" "lane_id" l1
+                                               "steps" (list "read 1888 catalog" "compare Edison vs Berliner")
+                                               "shared_with" (list "Beta")))))
+          ;; Promote one inward aim: succeeds
+          (is (search "[inward]" (aim-tool (obj "action" "set" "lane_id" l2 "inward" t "steps" (list "watch 3am turns")))))
+          ;; Second active inward aim refused (at most one active inward aim)
+          (is (search "already hold one active inward aim" (aim-tool (obj "action" "set" "lane_id" l3 "inward" t))))
+          ;; Verify active-aims plist contract for /dashboard and peek what=aims
+          (let ((aims (active-aims k)))
+            (is (= 2 (length aims)))
+            (let ((a1 (find l1 aims :key (lambda (x) (getf x :lane-id)) :test #'equal)))
+              (is (equal "Early sound" (getf a1 :title)))
+              (is (equal '("read 1888 catalog" "compare Edison vs Berliner") (getf a1 :steps)))
+              (is (equal '("Beta") (getf a1 :shared-with)))
+              (is (null (getf a1 :inward)))
+              (is (stringp (getf a1 :aim-set-at)))
+              (is (stringp (getf a1 :last-moved-at)))))
+          ;; Focused-context rule: :aims appears in introspection/reflection, NOT operator-turn or work/concern
+          (let ((intro-ctx (json-encode (assemble-context k "private-cognition" '(:audience "operator" :origin "introspection" :task "Free time"))))
+                (work-ctx  (json-encode (assemble-context k "private-cognition" '(:audience "operator" :origin "work" :task "Do docket"))))
+                (op-ctx    (json-encode (assemble-context k "operator-turn" '(:audience "operator" :origin "responding" :task "Hello")))))
+            (is (search "What I'm working towards" intro-ctx) "aims appear in free-time/introspection")
+            (is (search "Early sound" intro-ctx))
+            (is (not (search "What I'm working towards" work-ctx)) "aims withheld from work thoughts")
+            (is (not (search "What I'm working towards" op-ctx)) "aims withheld from operator-turn"))
+          ;; Quiet retire needs no reason and leaves the underlying lane intact; unlocks inward slot
+          (is (search "Retired aim" (aim-tool (obj "action" "retire" "lane_id" l2))))
+          (is (equal "active" (sql-value (kernel-db k) "SELECT state FROM becoming_lanes WHERE id=?1 LIMIT 1" l2)))
+          (is (search "[inward]" (aim-tool (obj "action" "set" "lane_id" l3 "inward" t)))
+              "retiring prior inward aim allows promoting a new inward aim")
+          ;; Resting a lane quietly hides it from active-aims
+          (lane-tool k (obj "action" "rest" "lane_id" l1 "note" "resting"))
+          (is (null (find l1 (active-aims k) :key (lambda (x) (getf x :lane-id)) :test #'equal)))
+          (is (find l1 (active-aims k :include-retired t) :key (lambda (x) (getf x :lane-id)) :test #'equal)))))))
+
 (run-suite "mind-lanes")

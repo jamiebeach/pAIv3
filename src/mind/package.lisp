@@ -37,6 +37,8 @@
    #:affect-now #:render-affect #:modulator-drift #:drive-drift #:body-feeling
    #:note-affect-residue #:visible-affect-residue #:render-affect-residue
    #:recent-formation-shifts #:render-recent-formation-shifts
+   ;; aims over becoming_lanes (lanes.lisp)
+   #:active-aims #:render-aims-slot
    ;; percepts (percepts.lisp)
    #:define-receptor #:emit-percept #:recent-percepts #:habituated-salience #:percept-token-p
    ;; body state (body.lisp)

@@ -226,7 +226,20 @@ for every signed call, which the stub answers."
                (pai-v3.api::room-heard k room (obj "kind" "said" "speaker" "p-beta" "name" "Beta" "text" "One more?" "at" (now-iso8601)))
                (is (equal "peer-cap-reached" (sql-value (kernel-db k) "SELECT kind FROM room_quiet_log ORDER BY id DESC LIMIT 1"))))
              (advance 700)
-             (is (pai-v3.api::room-gate k "Beta" "Still there?") "the cap clears with time"))
+             (is (pai-v3.api::room-gate k "Beta" "Still there?") "the cap clears with time")
+             ;; Active peer volley wind-down: after 3 peer wakes in 3m, p0=0.70 winds down quietly
+             (setf (gethash (kernel-agent-id k) pai-v3.api::*room-peer-wakes*) nil p0 0.1d0)
+             (dotimes (i 3) (pai-v3.api::room-gate k "Beta" "Ping?"))
+             (setf p0 0.70d0)
+             (multiple-value-bind (wake reason) (pai-v3.api::room-gate k "Beta" "Sounds good!")
+               (is (not wake) "active peer volley winds down closing remarks at 0.70 instead of chasing last word")
+               (is (search "volley wind-down" reason)))
+             ;; Pending room reply coalesces overlapping peer lines
+             (pai-v3.mind:request-thought k "responding" "answering" :audience pai-v3.mind:+shared-room-audience+ :channel "room")
+             (setf p0 0.05d0)
+             (multiple-value-bind (wake reason) (pai-v3.api::room-gate k "Gamma" "Also...")
+               (is (not wake) "overlapping peer line waits when a room reply is already pending")
+               (is (search "already composing" reason))))
         (setf (fdefinition 'pai-v3.mind::decide) orig-decide (fdefinition 'pai-v3.api::%room-gate-profile) orig-profile)))))
 
 (deftest free-time-is-invited-to-the-room-only-when-someone-is-there
