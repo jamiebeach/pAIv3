@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import {
@@ -93,4 +94,16 @@ test('web/room-3d-core.js and web/room-3d.js parse cleanly under V8 SourceTextMo
     path.join(rootDir, 'web', 'room-3d.js'),
   ];
   execFileSync(process.execPath, ['--experimental-vm-modules', '-e', script, ...files], { stdio: 'pipe' });
+});
+
+test('web/room.html sends X-PAI-Request same-origin header on room POST calls', () => {
+  const html = fs.readFileSync(path.join(rootDir, 'web', 'room.html'), 'utf8');
+  assert.match(html, /['"]X-PAI-Request['"]\s*:\s*['"]same-origin['"]/);
+});
+
+test('web/room-3d.js hides baked Outfit_* shells and binds GLB garments detached from VRM scene', () => {
+  const src = fs.readFileSync(path.join(rootDir, 'web', 'room-3d.js'), 'utf8');
+  assert.match(src, /function hideOutfitMeshes\(/);
+  assert.match(src, /o\.bindMode\s*=\s*['"]detached['"]/);
+  assert.doesNotMatch(src, /entry\.vrm\.scene\.add\(root\)/);
 });

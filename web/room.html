@@ -82,13 +82,13 @@
   <div id="notes"></div>
 </main>
 
-<div id="mirror-modal" role="dialog" aria-label="Room mirror preview">
+<div id="mirror-modal" role="dialog" aria-label="Room view snapshot">
   <div id="mirror-card">
     <div class="head-row" style="margin-bottom:8px;">
-      <strong id="mirror-title">Room mirror</strong>
+      <strong id="mirror-title">Room view</strong>
       <button id="mirror-close" type="button">Close</button>
     </div>
-    <img id="mirror-img" alt="Room mirror snapshot">
+    <img id="mirror-img" alt="Room view snapshot">
   </div>
 </div>
 
@@ -117,7 +117,7 @@ import { RoomStage } from './room-3d.js';
   });
   $('reset-cam').addEventListener('click', () => {
     if (!stage) return;
-    stage.camera.position.set(2.8, 2.25, 3.8);
+    stage.camera.position.set(1.7, 2.05, 4.15);
     stage.controls.target.set(0, 1.0, 0.1);
     stage.controls.update();
   });
@@ -126,7 +126,7 @@ import { RoomStage } from './room-3d.js';
 
   async function call(path, body) {
     const r = await fetch('/api/room/' + path, body === undefined ? {} :
-      {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), keepalive: path === 'leave'});
+      {method: 'POST', headers: {'Content-Type': 'application/json', 'X-PAI-Request': 'same-origin'}, body: JSON.stringify(body), keepalive: path === 'leave'});
     const j = await r.json().catch(() => ({}));
     if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
     return j;
@@ -138,7 +138,7 @@ import { RoomStage } from './room-3d.js';
       const isYou = p.member === 'operator';
       const actions = isYou ? '' :
         `<button class="mini" data-focus="${esc(p.member)}" title="Focus camera">focus</button>` +
-        `<button class="mini" data-mirror="${esc(p.member)}" title="Snap room mirror">mirror</button>`;
+        `<button class="mini" data-mirror="${esc(p.member)}" title="Snap room view">view</button>`;
       return `<span class="${isYou ? 'you' : ''}">${esc(p.name)}${isYou ? ' (you)' : ''}${actions}</span>`;
     }).join('') || '<span class="muted">No one</span>';
     const notes = state.notes || [];
@@ -156,7 +156,7 @@ import { RoomStage } from './room-3d.js';
       const img = stage.mirror(mirrorId, 'front');
       if (img) {
         const entry = stage.avatars.get(mirrorId);
-        $('mirror-title').textContent = 'Room mirror · ' + (entry ? entry.name : mirrorId);
+        $('mirror-title').textContent = 'Room view · ' + (entry ? entry.name : mirrorId);
         $('mirror-img').src = img;
         $('mirror-modal').classList.add('open');
       }

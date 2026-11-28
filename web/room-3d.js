@@ -16,11 +16,153 @@ import {
   computeRoomMirrorCamera,
 } from './room-3d-core.js';
 
-const { VRMLoaderPlugin, VRMUtils, MToonMaterialLoaderPlugin } = VRMLIB;
+const {
+  VRMLoaderPlugin,
+  VRMUtils,
+  MToonMaterialLoaderPlugin,
+  VRMSpringBoneJoint,
+  VRMSpringBoneCollider,
+  VRMSpringBoneColliderShapeCapsule,
+  VRMSpringBoneColliderShapeSphere,
+} = VRMLIB;
 
 const TOON = { edge: 0.2, shadeSaturation: 0.55, line: 0.25 };
+const SHELLS = /^(Outfit_|Shirt$|Skirt$)/;
 const _hsl = { h: 0, s: 0, l: 0 };
 const _tmpV = new THREE.Vector3();
+
+function inFront(o) {
+  for (const m of [].concat(o.material || [])) {
+    if (!m) continue;
+    m.polygonOffset = true;
+    m.polygonOffsetFactor = -2;
+    m.polygonOffsetUnits = -4;
+    m.needsUpdate = true;
+  }
+}
+
+function shellsInFront(root) {
+  root.traverse((o) => {
+    if (o.isMesh && (SHELLS.test(o.name) || (o.parent && SHELLS.test(o.parent.name || '')))) inFront(o);
+  });
+}
+
+function hideOutfitMeshes(vrmScene, keepNames = null) {
+  vrmScene.traverse((o) => {
+    if (!o.name) return;
+    const parentIsShell = o.parent && SHELLS.test(o.parent.name || '');
+    if (SHELLS.test(o.name) && !parentIsShell) {
+      o.visible = Boolean(keepNames && keepNames.has(o.name));
+    }
+  });
+}
+
+function collectVrmBones(vrmScene) {
+  const bones = new Map();
+  vrmScene.traverse((o) => {
+    if (o.name && (o.isBone || o.type === 'Bone' || /^J_/.test(o.name))) {
+      bones.set(o.name, o);
+    }
+  });
+  return bones;
+}
+
+function makePieceCollider(spec, bones) {
+  if (!spec || !spec.bone || !spec.shape || !VRMSpringBoneCollider) return null;
+  const host = bones.get(spec.bone);
+  if (!host) return null;
+  let shape = null;
+  if (spec.shape.capsule && VRMSpringBoneColliderShapeCapsule) {
+    const c = spec.shape.capsule;
+    shape = new VRMSpringBoneColliderShapeCapsule({
+      offset: new THREE.Vector3(...(c.offset || [0, 0, 0])),
+      tail: new THREE.Vector3(...(c.tail || [0, 0, 0])),
+      radius: c.radius || 0,
+    });
+  } else if (spec.shape.sphere && VRMSpringBoneColliderShapeSphere) {
+    const s = spec.shape.sphere;
+    shape = new VRMSpringBoneColliderShapeSphere({
+      offset: new THREE.Vector3(...(s.offset || [0, 0, 0])),
+      radius: s.radius || 0,
+    });
+  }
+  if (!shape) return null;
+  const col = new VRMSpringBoneCollider(shape);
+  host.add(col);
+  col.updateMatrix();
+  col.updateMatrixWorld(true);
+  return col;
+}
+
+function attachPieceSpringBones(vrm, gltf, bones, baseBoneNames) {
+  const psb = gltf.parser && gltf.parser.json && gltf.parser.json.extras && gltf.parser.json.extras.pai_springBone;
+  if (!psb || !Array.isArray(psb.springs) || !psb.springs.length) {
+    return { joints: [], grafted: [], colliders: [] };
+  }
+  const springNames = new Set();
+  for (const sp of psb.springs) {
+    for (const j of sp.joints || []) if (j.bone) springNames.add(j.bone);
+  }
+
+  const gNodes = new Map();
+  gltf.scene.traverse((o) => { if (o.name) gNodes.set(o.name, o); });
+  const grafted = [];
+  const graftedSet = new Set();
+  for (const bname of springNames) {
+    if (bones.has(bname)) continue;
+    let cur = gNodes.get(bname);
+    while (cur && cur.parent && !bones.has(cur.parent.name)) cur = cur.parent;
+    if (!cur || !cur.parent || !bones.has(cur.parent.name) || graftedSet.has(cur)) continue;
+    const hostParent = bones.get(cur.parent.name);
+    hostParent.add(cur);
+    cur.updateMatrix();
+    cur.updateMatrixWorld(true);
+    cur.traverse((d) => { if (d.name) bones.set(d.name, d); });
+    graftedSet.add(cur);
+    grafted.push(cur);
+  }
+
+  if (!vrm.springBoneManager || !VRMSpringBoneJoint) {
+    return { joints: [], grafted, colliders: [] };
+  }
+
+  const colObjs = (psb.colliders || []).map((c) => makePieceCollider(c, bones));
+  const colliders = colObjs.filter(Boolean);
+  const groups = (psb.colliderGroups || []).map((cg) => ({
+    name: cg.name || '',
+    colliders: (cg.colliders || []).map((ci) => colObjs[ci]).filter(Boolean),
+  }));
+
+  const joints = [];
+  for (const sp of psb.springs) {
+    const js = sp.joints || [];
+    if (js.length < 2) continue;
+    if (baseBoneNames.has(js[0].bone)) continue;
+    const spGroups = (sp.colliderGroups || []).map((gi) => groups[gi]).filter(Boolean);
+    for (let i = 0; i < js.length - 1; i++) {
+      const b = bones.get(js[i].bone);
+      const child = bones.get(js[i + 1].bone);
+      if (!b || !child) continue;
+      b.updateMatrix();
+      b.updateMatrixWorld(true);
+      child.updateMatrix();
+      child.updateMatrixWorld(true);
+      const settings = {
+        hitRadius: js[i].hitRadius ?? 0,
+        stiffness: js[i].stiffness ?? 1,
+        gravityPower: js[i].gravityPower ?? 0,
+        gravityDir: new THREE.Vector3(...(js[i].gravityDir || [0, -1, 0])),
+        dragForce: js[i].dragForce ?? 0.4,
+      };
+      const joint = new VRMSpringBoneJoint(b, child, settings, spGroups);
+      joint.setInitState();
+      vrm.springBoneManager.addJoint(joint);
+      joints.push(joint);
+    }
+  }
+
+  return { joints, grafted, colliders };
+}
 
 function softenMToon(root) {
   root.traverse((o) => {
@@ -62,15 +204,50 @@ function applyIdleArms(vrm, seated = false) {
   }
 }
 
-function bindGarmentToVrm(vrm, garmentRoot) {
-  const boneByName = new Map();
-  vrm.scene.traverse((o) => { if (o.isBone && o.name) boneByName.set(o.name, o); });
-  garmentRoot.traverse((o) => {
-    if (!o.isSkinnedMesh || !o.skeleton) return;
-    const mapped = o.skeleton.bones.map((b) => boneByName.get(b.name) || b);
-    o.bind(new THREE.Skeleton(mapped, o.skeleton.boneInverses), o.bindMatrix);
+/**
+ * Bind an external wardrobe GLB onto an avatar's live VRM skeleton without ever
+ * adding the GLB's own T-pose Armature into vrm.scene (matches pai-avatar/www/app.js).
+ */
+function bindGarmentToAvatar(entry, gltf, scene) {
+  const bones = entry.vrmBones;
+  gltf.scene.updateMatrixWorld(true);
+  const springData = attachPieceSpringBones(entry.vrm, gltf, bones, entry.baseBoneNames);
+  const objs = [];
+  gltf.scene.traverse((o) => {
+    if (!o.isMesh) return;
+    if (o.isSkinnedMesh && o.skeleton) {
+      const mine = [];
+      const inverses = [];
+      o.skeleton.bones.forEach((b, i) => {
+        let at = b;
+        while (at && !bones.has(at.name)) at = at.parent;
+        mine.push(at ? bones.get(at.name) : null);
+        inverses.push(
+          at === b
+            ? o.skeleton.boneInverses[i]
+            : (at ? at.matrixWorld.clone().invert() : new THREE.Matrix4())
+        );
+      });
+      if (mine.some((b) => !b)) return;
+      const at = o.matrixWorld.clone();
+      o.bind(new THREE.Skeleton(mine, inverses), at);
+      o.bindMode = 'detached';
+      o.bindMatrixInverse.identity();
+      o.position.set(0, 0, 0);
+      o.quaternion.identity();
+      o.scale.set(1, 1, 1);
+      o.userData.detachedRoot = true;
+    }
+    o.frustumCulled = false;
+    inFront(o);
+    softenMToon(o);
+    objs.push(o);
   });
-  softenMToon(garmentRoot);
+  for (const o of objs) {
+    o.visible = false;
+    (o.userData.detachedRoot ? scene : entry.vrm.scene).add(o);
+  }
+  return { objs, ...springData };
 }
 
 function buildClipFromJson(vrm, data) {
@@ -214,7 +391,7 @@ export class RoomStage {
     this.scene.background = new THREE.Color(0x0f1218);
 
     this.camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.05, 40);
-    this.camera.position.set(2.8, 2.25, 3.8);
+    this.camera.position.set(1.7, 2.05, 4.15);
 
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
@@ -369,12 +546,15 @@ export class RoomStage {
       mouth: 0,
       badgeEl,
       // Wardrobe atomic-swap state
+      wearingInitialized: false,
       wearingFetching: false,
       lastWearingSig: null,
       lastWearingPoll: 0,
       wearingEpoch: 0,
       activePieceIds: [],
-      loadedGarments: new Map(), // pieceId -> THREE.Object3D (loaded & bound)
+      vrmBones: new Map(),
+      baseBoneNames: new Set(),
+      loadedGarments: new Map(), // pieceId -> { objs, joints, grafted, colliders }
       basePieces: [],
       lastPerformN: -1,
     };
@@ -389,6 +569,16 @@ export class RoomStage {
       VRMUtils.removeUnnecessaryVertices(gltf.scene);
       VRMUtils.rotateVRM0(vrm);
       softenMToon(vrm.scene);
+      shellsInFront(vrm.scene);
+      // Hide all baked-in Outfit_* meshes immediately (keep only Outfit_Base_* until
+      // wearing.json resolves) so stacked outfits never flash on first frame.
+      const baseOnly = new Set();
+      vrm.scene.traverse((o) => {
+        if (o.name && /^Outfit_Base_/.test(o.name)) baseOnly.add(o.name);
+      });
+      hideOutfitMeshes(vrm.scene, baseOnly);
+      entry.vrmBones = collectVrmBones(vrm.scene);
+      entry.baseBoneNames = new Set(entry.vrmBones.keys());
       vrm.scene.position.copy(entry.targetPos);
       vrm.scene.rotation.y = entry.targetFacing;
       applyIdleArms(vrm, entry.seated);
@@ -447,27 +637,19 @@ export class RoomStage {
   async applyWearingAtomic(entry, nextPieces) {
     if (!entry.vrm || entry.disposed) return;
     const plan = planAtomicOutfitSwap(entry.activePieceIds, nextPieces);
-    if (!plan.changed) return;
+    if (entry.wearingInitialized && !plan.changed) return;
 
     const epoch = ++entry.wearingEpoch;
-    const staged = new Map();
 
     // 1. Preload all newly required GLB pieces off-scene in parallel.
     await Promise.all(plan.toAdd.map(async (piece) => {
       if (!piece.file) return;
-      if (entry.loadedGarments.has(piece.id)) {
-        staged.set(piece.id, entry.loadedGarments.get(piece.id));
-        return;
-      }
+      if (entry.loadedGarments.has(piece.id)) return;
       try {
         const gltf = await this.glbLoader.loadAsync(this.assetUrl(entry.memberId, 'wardrobe/' + encodeURIComponent(piece.file)));
         if (entry.disposed || entry.wearingEpoch !== epoch) return;
-        const root = gltf.scene;
-        root.visible = false;
-        bindGarmentToVrm(entry.vrm, root);
-        entry.vrm.scene.add(root);
-        entry.loadedGarments.set(piece.id, root);
-        staged.set(piece.id, root);
+        const rec = bindGarmentToAvatar(entry, gltf, this.scene);
+        entry.loadedGarments.set(piece.id, rec);
       } catch (e) {
         console.warn('[room-3d] piece load failed', entry.memberId, piece.file, e && e.message);
       }
@@ -477,34 +659,44 @@ export class RoomStage {
 
     // 2. Single synchronous visibility flip: hide removed, show all active, update base coverage.
     for (const oldId of plan.toRemove) {
-      const obj = entry.loadedGarments.get(oldId);
-      if (obj) obj.visible = false;
+      const rec = entry.loadedGarments.get(oldId);
+      if (rec) for (const o of rec.objs) o.visible = false;
     }
     const nextSet = new Set(plan.nextIds);
-    for (const [pid, obj] of entry.loadedGarments.entries()) {
-      obj.visible = nextSet.has(pid);
+    for (const [pid, rec] of entry.loadedGarments.entries()) {
+      const on = nextSet.has(pid);
+      for (const o of rec.objs) o.visible = on;
     }
 
-    // Handle inline VRM mesh pieces (pieces with meshes[] instead of external file)
-    const meshVisibility = new Map();
+    // Collect every baked-in VRM mesh node that should be visible right now:
+    // currently-worn node/meshes pieces + uncovered base pieces.
+    // Every other Outfit_*/Shirt/Skirt mesh inside the VRM stays hidden.
+    const keepNodes = new Set();
     for (const p of nextPieces) {
+      if (typeof p.node === 'string' && p.node) keepNodes.add(p.node);
       if (Array.isArray(p.meshes)) {
-        for (const mName of p.meshes) meshVisibility.set(mName, true);
+        for (const mName of p.meshes) if (typeof mName === 'string' && mName) keepNodes.add(mName);
       }
     }
     const covered = new Set(plan.coveredRegions);
     for (const bp of entry.basePieces) {
       const hideBase = Array.isArray(bp.regions) && bp.regions.some((r) => covered.has(r));
+      if (hideBase) continue;
+      if (typeof bp.node === 'string' && bp.node) keepNodes.add(bp.node);
       if (Array.isArray(bp.meshes)) {
-        for (const mName of bp.meshes) meshVisibility.set(mName, !hideBase);
+        for (const mName of bp.meshes) if (typeof mName === 'string' && mName) keepNodes.add(mName);
       }
     }
-    if (meshVisibility.size > 0) {
+    hideOutfitMeshes(entry.vrm.scene, keepNodes);
+
+    // Ensure any non-Outfit_ explicitly-named node/mesh piece is also toggled on.
+    if (keepNodes.size > 0) {
       entry.vrm.scene.traverse((o) => {
-        if (o.name && meshVisibility.has(o.name)) o.visible = meshVisibility.get(o.name);
+        if (o.name && keepNodes.has(o.name) && !SHELLS.test(o.name)) o.visible = true;
       });
     }
 
+    entry.wearingInitialized = true;
     entry.activePieceIds = plan.nextIds;
   }
 
@@ -589,6 +781,21 @@ export class RoomStage {
     const entry = this.avatars.get(memberId);
     if (!entry) return;
     entry.disposed = true;
+    for (const rec of entry.loadedGarments.values()) {
+      for (const o of rec.objs || []) {
+        if (o.parent) o.parent.remove(o);
+      }
+      if (entry.vrm && entry.vrm.springBoneManager && typeof entry.vrm.springBoneManager.removeJoint === 'function') {
+        for (const j of rec.joints || []) entry.vrm.springBoneManager.removeJoint(j);
+      }
+      for (const g of rec.grafted || []) {
+        if (g.parent) g.parent.remove(g);
+      }
+      for (const c of rec.colliders || []) {
+        if (c.parent) c.parent.remove(c);
+      }
+    }
+    entry.loadedGarments.clear();
     if (entry.vrm && entry.vrm.scene) {
       this.scene.remove(entry.vrm.scene);
     }
@@ -637,8 +844,8 @@ export class RoomStage {
       const seatY = entry.seated ? -0.34 : 0;
       root.position.y += (seatY - root.position.y) * Math.min(1, dt * 5);
 
-      if (entry.mixer) entry.mixer.update(dt);
       applyIdleArms(entry.vrm, entry.seated);
+      if (entry.mixer) entry.mixer.update(dt);
 
       // Breathing, blinking, facial expression, and speech mouth pulse
       entry.breathPhase += dt * 1.6;
