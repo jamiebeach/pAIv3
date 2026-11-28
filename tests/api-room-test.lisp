@@ -150,4 +150,20 @@ for every signed call, which the stub answers."
     (pai-v3.api::room-checkin k)
     (is (null calls) "and not again within the minute")))
 
+(deftest the-room-sees-only-her-public-body-and-only-while-she-is-there
+  ;; Angel, 2026-11-27: an allow-list, worn pieces only, the plugin decides files.
+  (with-member (k calls)
+    (let ((room (pai-v3.api::fleet-peer k "room-1")) (beta (pai-v3.api::fleet-peer k "p-beta"))
+          (pai-v3.api::*room-asset-fn* (lambda (kernel path) (declare (ignore kernel))
+                                         (and (equal path "model.vrm") (values (coerce #(1 2 3) '(vector (unsigned-byte 8))) "model/gltf-binary")))))
+      (signals pai-v3.api::room-error (pai-v3.api::room-body k room) "not in the room: nothing")
+      (pai-v3.mind:set-body-pose k :place "commons" :spot "worktable" :wearing "grey sweater, charm:private")
+      (signals pai-v3.api::room-error (pai-v3.api::room-body k beta) "only the room may ask")
+      (let ((body (pai-v3.api::room-body k room)))
+        (is (equal "worktable" (obj-get body "spot")))
+        (is (not (search "charm" (json-encode body))) "a private piece never leaves her kernel"))
+      (is (= 3 (length (pai-v3.api::room-asset k room "model.vrm"))))
+      (is (null (pai-v3.api::room-asset k room "wardrobe/closet.glb")) "a file the plugin does not allow is not served")
+      (signals pai-v3.api::room-error (pai-v3.api::room-asset k room "../ledger.db")))))
+
 (run-suite "api-room")

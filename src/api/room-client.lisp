@@ -70,3 +70,31 @@ and the line reaches her only while her body is in the room."
        :name (obj-get parsed "name") :text (obj-get parsed "text")
        :at (obj-get parsed "at") :line-id (obj-get parsed "line_id"))
       (obj "status" "heard"))))
+
+;;; What the room may see of her body, for the operator's room view (D3)
+
+(defvar *room-asset-fn* nil
+  "(lambda (kernel path)) -> (values octets content-type), or NIL. Bound by the
+avatar plugin, which alone knows which of her files are hers to show: the
+model, her animations, and the pieces she is wearing now (Angel: an allow-list,
+worn pieces only). The kernel never reads her files itself.")
+
+(defun %only-the-room (kernel peer)
+  (let ((room (room-peer kernel)))
+    (unless (and room (equal (first room) (first peer)))
+      (%room-refuse "Only the shared room may ask for this."))))
+
+(defun room-body (kernel peer)
+  "Her public body for the room: the allow-listed fields only, and only while
+she is in it."
+  (%only-the-room kernel peer)
+  (unless (%in-shared-room-p kernel) (%room-refuse "I am not in the shared room."))
+  (pai-v3.mind:public-body-state kernel))
+
+(defun room-asset (kernel peer path)
+  "One file of her body, as the avatar plugin allows, or NIL."
+  (%only-the-room kernel peer)
+  (unless (%in-shared-room-p kernel) (%room-refuse "I am not in the shared room."))
+  (unless (and (stringp path) (< 0 (length path) 200) (not (search ".." path)))
+    (%room-refuse "Name a file."))
+  (and *room-asset-fn* (funcall *room-asset-fn* kernel path)))

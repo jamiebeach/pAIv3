@@ -229,6 +229,13 @@ Never anything that was said."
           ;; A member's kernel hears what the room pushes (room-client.lisp).
           ((and (string= path "/room/heard") (not (eq t (setting kernel "room.serve"))))
            (reply 200 (room-heard kernel peer args)))
+          ((and (string= path "/room/body") (not (eq t (setting kernel "room.serve"))))
+           (reply 200 (room-body kernel peer)))
+          ((and (string= path "/room/asset") (not (eq t (setting kernel "room.serve"))))
+           (multiple-value-bind (octets type) (room-asset kernel peer (hunchentoot:get-parameter "path"))
+             (if octets
+                 (progn (setf (hunchentoot:content-type*) (or type "application/octet-stream")) octets)
+                 (reply 404 (obj "status" "not-found")))))
           ((not (eq t (setting kernel "room.serve"))) (reply 404 (obj "status" "not-found")))
           ((string= path "/room/state") (reply 200 (room-state kernel member)))
           ((not (eq method :post)) (reply 405 (obj "status" "rejected" "reason" "use POST")))
@@ -242,6 +249,33 @@ Never anything that was said."
           (t (reply 404 (obj "status" "not-found"))))
       (room-error (e) (reply 400 (obj "status" "rejected" "reason" (room-error-reason e)))))))
 
+;;; The bodies of those present, for the operator's room view (D3). The
+;;; browser holds no fleet keys: the room asks each member's kernel, signed.
+
+(defun %fleet-get-octets (kernel peer path)
+  "Signed GET of PATH on PEER; returns (values octets content-type) or signals."
+  (let* ((stamp (unix-now))
+         (headers (list (cons +fleet-header-peer-id+ (fleet-agent-id kernel))
+                        (cons +fleet-header-timestamp+ (format nil "~d" stamp))
+                        (cons +fleet-header-signature+
+                              (or (secret-hmac (%peer-secret (first peer)) (format nil "~d." stamp))
+                                  (error "There is no shared secret for that peer."))))))
+    (multiple-value-bind (out status response-headers)
+        (http-request :get (%address-url (third peer) path) :headers headers :binary t
+                                                            :allow-private t :connect-timeout 5 :read-timeout 30 :max-redirects 0)
+      (unless (<= 200 status 299) (error "~a answered ~d" (second peer) status))
+      (values out (or (and (hash-table-p response-headers) (gethash "content-type" response-headers)) "application/octet-stream")))))
+
+(defun room-avatars (kernel)
+  "Each present agent's public body, asked of her own kernel now."
+  (loop for (member name) in (room-present kernel)
+        unless (equal member +room-operator+)
+          collect (let ((peer (fleet-peer kernel member)))
+                    (obj "member" member "name" name
+                         "body" (or (and peer (ignore-errors (%fleet-http kernel (third peer) "/room/body" nil
+                                                                          :peer-id member :method :get :read-timeout 10)))
+                                    :null)))))
+
 ;;; The operator's own page: present like any member (the operator, 2026-11-27)
 
 (defun room-operator-route (agent method path)
@@ -253,6 +287,21 @@ Never anything that was said."
         (cond
           ((not (eq t (setting k "room.serve"))) (reply 404 (obj "error" "this agent is not the shared room")))
           ((string= path "/api/room/state") (reply 200 (room-state k +room-operator+)))
+          ((string= path "/api/room/avatars") (reply 200 (obj "avatars" (room-avatars k))))
+          ((uiop:string-prefix-p "/api/room/asset/" path)
+           ;; /api/room/asset/<member>/<path>: only a member present now.
+           (let* ((rest (subseq path (length "/api/room/asset/")))
+                  (slash (position #\/ rest))
+                  (member (and slash (subseq rest 0 slash)))
+                  (file (and slash (subseq rest (1+ slash))))
+                  (peer (and member (room-present-p k member) (fleet-peer k member))))
+             (if (null peer)
+                 (reply 404 (obj "error" "no one by that id is in the room"))
+                 (multiple-value-bind (octets type)
+                     (%fleet-get-octets k peer (format nil "/room/asset?path=~a" (quri:url-encode file)))
+                   (setf (hunchentoot:content-type*) type
+                         (hunchentoot:header-out "Cache-Control") "private, max-age=300")
+                   octets))))
           ((not (eq method :post)) (reply 405 (obj "error" "use POST")))
           ((string= path "/api/room/join") (reply 200 (room-join k +room-operator+)))
           ((string= path "/api/room/leave") (reply 200 (room-leave k +room-operator+)))
