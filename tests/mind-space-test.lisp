@@ -148,8 +148,7 @@
           (is (null (search "CANARY-CARRIED-PRIVATE" rendered)) "carried slot withheld")
           (is (null (search "CANARY-PRIVATE-MEMORY" rendered)) "operator-only memory excluded")
           (is (search "## Where I am" rendered) "where-i-am slot included")
-          (is (search "You are speaking in a shared room" rendered) "room speaking rule present"))))))
-          (is (search "a sentence or a few" rendered) "and it says to speak at spoken length (the operator, 2026-11-28)")
+          (is (and (search "You are speaking in a shared room" rendered) (search "a sentence or a few" rendered)) "room speaking rule present, at spoken length (the operator, 2026-11-28)"))))))
 
 (deftest room-tools-reread-live-state-and-read-note-is-sole-note-text-path
   (with-clock
