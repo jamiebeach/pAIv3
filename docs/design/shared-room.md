@@ -220,3 +220,12 @@ renders differently from the stored links (Aria, Angel, 2026-11-27).
   not overlap (Gemini, 3D side).
 - **Order of building:** the shared room alone first, no private places yet
   (Angel's narrowing), then the knock and private places.
+
+## Aims and the room (2026-11-28)
+
+Free time may go to the room: when someone she could talk to is there and she is
+not, free time offers it as one choice among her own pursuits (Angel: an aim only
+reaches the room if free time sometimes goes there). Aims themselves stay in
+their scene (the operator: focused context, doorway cognition). They appear where an aim
+is the point (free time, choosing a next step, reflection, arriving in the room
+with something to bring) and never in a conversation about something else.
