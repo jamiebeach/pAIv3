@@ -14,6 +14,7 @@ import {
   computeHeadGlanceYaw,
   isWallObstructingCamera,
   pushFifoToast,
+  computeFirstPersonEyeCamera,
 } from '../web/room-3d-core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -184,4 +185,11 @@ test('pushFifoToast enforces FIFO max-2 stack and truncates long text cleanly', 
   const r3 = pushFifoToast(r2.queue, { id: 'c', speaker: 'Gamma', text: 'Third arrives.' }, 2, 40);
   assert.deepEqual(r3.evicted.map((x) => x.id), ['a']);
   assert.deepEqual(r3.queue.map((x) => x.id), ['b', 'c']);
+});
+
+test('computeFirstPersonEyeCamera places eye camera ahead of head along facing + glance', () => {
+  const eye = computeFirstPersonEyeCamera({ x: -1.6, y: 1.25, z: -0.85 }, Math.PI / 2, 0);
+  assert.ok(eye.position.x > -1.6, 'eye sits slightly forward along +X');
+  assert.ok(eye.target.x > eye.position.x + 2.0, 'eye looks straight out across the room');
+  assert.equal(eye.fov, 66);
 });

@@ -17,6 +17,7 @@ import {
   computeRoomMirrorCamera,
   computeHeadGlanceYaw,
   isWallObstructingCamera,
+  computeFirstPersonEyeCamera,
 } from './room-3d-core.js';
 
 const {
@@ -889,6 +890,60 @@ export class RoomStage {
     }
   }
 
+  /**
+   * On-demand first-person eye view from MEMBERID's head bone looking along
+   * facing + headGlanceYaw (Embodied Senses Slice 2; never background streaming).
+   * Temporarily hides only MEMBERID's own body/garments so hair/mask never clip.
+   */
+  firstPersonView(memberId) {
+    const entry = this.avatars.get(memberId);
+    if (!entry || !entry.vrm) return null;
+    entry.vrm.scene.updateMatrixWorld(true);
+    const head = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('head');
+    if (head) head.getWorldPosition(_tmpV);
+    else _tmpV.set(entry.vrm.scene.position.x, entry.vrm.scene.position.y + 1.5, entry.vrm.scene.position.z);
+
+    const spec = computeFirstPersonEyeCamera(_tmpV, entry.vrm.scene.rotation.y, entry.headGlanceYaw || 0);
+    const saved = {
+      pos: this.camera.position.clone(),
+      target: this.controls.target.clone(),
+      aspect: this.camera.aspect,
+      fov: this.camera.fov,
+      size: this.renderer.getSize(new THREE.Vector2()),
+      vrmVis: entry.vrm.scene.visible,
+      garmentVis: [],
+    };
+    try {
+      entry.vrm.scene.visible = false;
+      for (const rec of entry.loadedGarments.values()) {
+        for (const o of rec.objs || []) {
+          saved.garmentVis.push([o, o.visible]);
+          o.visible = false;
+        }
+      }
+      this.renderer.setSize(spec.width, spec.height, false);
+      this.camera.aspect = spec.width / spec.height;
+      this.camera.fov = spec.fov;
+      this.camera.updateProjectionMatrix();
+      this.camera.position.set(spec.position.x, spec.position.y, spec.position.z);
+      this.camera.lookAt(spec.target.x, spec.target.y, spec.target.z);
+      this._updateWallVisibility(this.camera.position);
+      this.renderer.render(this.scene, this.camera);
+      return this.renderer.domElement.toDataURL('image/jpeg', 0.88);
+    } finally {
+      entry.vrm.scene.visible = saved.vrmVis;
+      for (const [o, vis] of saved.garmentVis) o.visible = vis;
+      this.renderer.setSize(saved.size.x, saved.size.y, false);
+      this.camera.aspect = saved.aspect;
+      this.camera.fov = saved.fov;
+      this.camera.updateProjectionMatrix();
+      this.camera.position.copy(saved.pos);
+      this.controls.target.copy(saved.target);
+      this.controls.update();
+      this._updateWallVisibility(this.camera.position);
+    }
+  }
+
   unmountAvatar(memberId) {
     const entry = this.avatars.get(memberId);
     if (!entry) return;
@@ -1059,4 +1114,5 @@ export {
   computeRoomMirrorCamera,
   computeHeadGlanceYaw,
   isWallObstructingCamera,
+  computeFirstPersonEyeCamera,
 };

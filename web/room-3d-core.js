@@ -203,3 +203,29 @@ export function pushFifoToast(queue = [], item = {}, maxItems = 2, maxChars = 12
   }
   return { queue: list, evicted, entry };
 }
+
+/**
+ * Compute an on-demand first-person eye camera pose from an avatar's head world
+ * position, body facing, and clamped head glance yaw (Embodied Senses Slice 2).
+ */
+export function computeFirstPersonEyeCamera(headPos = { x: 0, y: 1.5, z: 0 }, facingRad = 0, glanceYawRad = 0) {
+  const angle = (facingRad || 0) + (glanceYawRad || 0);
+  const fx = Math.sin(angle);
+  const fz = Math.cos(angle);
+  const eyeY = (headPos.y || 1.5) + 0.05;
+  return {
+    position: {
+      x: (headPos.x || 0) + fx * 0.12,
+      y: eyeY,
+      z: (headPos.z || 0) + fz * 0.12,
+    },
+    target: {
+      x: (headPos.x || 0) + fx * 2.5,
+      y: eyeY - 0.08,
+      z: (headPos.z || 0) + fz * 2.5,
+    },
+    fov: 66,
+    width: 800,
+    height: 600,
+  };
+}

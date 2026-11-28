@@ -528,7 +528,8 @@ import { pushFifoToast } from './room-3d-core.js';
       const isYou = p.member === 'operator';
       const actions = isYou ? '' :
         `<button class="mini" data-focus="${esc(p.member)}" title="Focus camera">focus</button>` +
-        `<button class="mini" data-mirror="${esc(p.member)}" title="Snap room view">view</button>`;
+        `<button class="mini" data-mirror="${esc(p.member)}" title="Snap room view">view</button>` +
+        `<button class="mini" data-pov="${esc(p.member)}" title="See through their eyes">eyes</button>`;
       return `<span class="${isYou ? 'you' : ''}">${esc(p.name)}${isYou ? ' (you)' : ''}${actions}</span>`;
     }).join('') || '<span class="muted">No one</span>';
     const notes = state.notes || [];
@@ -548,6 +549,17 @@ import { pushFifoToast } from './room-3d-core.js';
       if (img) {
         const entry = stage.avatars.get(mirrorId);
         $('mirror-title').textContent = 'Room view · ' + (entry ? entry.name : mirrorId);
+        $('mirror-img').src = img;
+        $('mirror-modal').classList.add('open');
+      }
+      return;
+    }
+    const povId = ev.target.dataset && ev.target.dataset.pov;
+    if (povId && stage) {
+      const img = stage.firstPersonView(povId);
+      if (img) {
+        const entry = stage.avatars.get(povId);
+        $('mirror-title').textContent = `Through ${entry ? entry.name : povId}'s eyes`;
         $('mirror-img').src = img;
         $('mirror-modal').classList.add('open');
       }
