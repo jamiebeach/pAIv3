@@ -79,7 +79,8 @@
                  (:file "overheard")
                  (:file "avatars")
                  (:file "settings-tools")
-                 (:file "provenance")))
+                 (:file "provenance")
+                 (:file "space")))
    (:module "src/trust"
     :serial t
     :components ((:file "package")

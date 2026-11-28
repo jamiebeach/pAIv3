@@ -71,13 +71,22 @@ defines for itself is always operator-trust and never core.")
 (defun peer-audience-p (audience)
   (and (stringp audience) (> (length audience) 5) (string= "peer:" audience :end2 5)))
 
+(defun room-audience-p (audience)
+  "True when AUDIENCE names a shared or visited room (\"room\" or \"room:<id>\")."
+  (and (stringp audience)
+       (or (string= audience "room")
+           (and (> (length audience) 5) (string= "room:" audience :end2 5)))))
+
 (defun private-initiative-p (thought)
   "Every stimulus is considered privately; communication is a separate phase."
   (and thought (not (getf thought :communicating))))
 
 (defun thought-reading-audience (thought)
-  "Private cognition reads as the pAI; communication uses recipient permissions."
-  (if (private-initiative-p thought) "operator" (getf thought :audience)))
+  "Private cognition reads as the pAI; room thoughts and communication use recipient permissions."
+  (cond ((null thought) nil)
+        ((room-audience-p (getf thought :audience)) (getf thought :audience))
+        ((private-initiative-p thought) "operator")
+        (t (getf thought :audience))))
 
 (defun tool-available-p (tool thought)
   (and (private-initiative-p thought)
@@ -119,6 +128,7 @@ reading a connector's tools when due.")
 content: woken by it, or having called a tool that brings it in."
   (or (equal "external" (getf thought :audience))
       (peer-audience-p (getf thought :audience))
+      (room-audience-p (getf thought :audience))
       (let ((tools (append (remove-if-not #'stringp (setting kernel "safety.outside_content_tools"))
                            (loop for source in *outside-tool-sources* append (ignore-errors (funcall source))))))
         (and tools

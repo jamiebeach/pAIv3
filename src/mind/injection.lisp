@@ -69,6 +69,7 @@ requests of one another are the crew's ordinary business, not outside content.")
   (let ((a (getf thought :audience)))
     (and (not (getf thought :communicating))
          (or (equal a "external")
+             (room-audience-p a)
              (and (peer-audience-p a)
                   (not (funcall *crew-peer-p* kernel (subseq a 5))))))))
 

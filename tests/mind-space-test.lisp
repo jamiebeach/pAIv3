@@ -1,0 +1,230 @@
+(in-package #:pai-v3.test)
+(use-package '#:pai-v3.mind)
+
+;;; Phase D4 agent-side tests (bead v3-baw.4.5; docs/design/shared-room.md):
+;;; - :where-i-am compact structured slot (#02 shape, as_of stamp, structural roles,
+;;;   no hidden watching, note metadata only without text)
+;;; - Two-sided privacy: private-tagged wardrobe pieces filtered by this kernel on
+;;;   every outgoing read; room thoughts assembled under room audience with zero
+;;;   operator-private slots/memories/dialogue, code-exec withheld, injection screen active
+;;; - Room tools re-reading live state: enter_room, leave_room, move_to, face,
+;;;   interact, read_note, leave_note, take_note, say_in_room, stay_quiet
+;;; - /room/heard co-presence gating, stamped user-role turns, arrivals/departures,
+;;;   stay_quiet audit log + speech suppression, dated visit memory on leave_room,
+;;;   and room-unreachable fallback to home.
+
+(defun %invoke (k tid name args)
+  (let ((tool (gethash name pai-v3.mind::*tools*)))
+    (assert tool () "No tool named ~a" name)
+    (funcall (pai-v3.mind::tool-run tool) k tid args)))
+
+(defun %synthetic-room-state (&key (you-are-here t) (operator-present nil) notes)
+  (obj "room" "the shared room"
+       "you_are_here" (if you-are-here t :false)
+       "light" "late_afternoon_warm"
+       "door" "open"
+       "present" (append
+                  (list (obj "member" "beta" "name" "Beta" "role" "peer"
+                             "spot" "worktable" "x" 0.0d0 "z" 0.4d0
+                             "facing" "south" "posture" "sitting"
+                             "wearing" "navy cardigan" "gaze" "Alpha"
+                             "since" "2026-11-27T15:52:00Z"))
+                  (when operator-present
+                    (list (obj "member" "operator" "name" "Sam" "role" "operator"
+                               "spot" "doorway" "x" 1.6d0 "z" 1.2d0
+                               "facing" "west" "posture" "standing"
+                               "since" "2026-11-27T16:10:00Z"))))
+       "notes" (or notes
+                   (list (obj "note_id" "n-abc123" "from" "Gamma" "spot" "worktable"
+                              "left_at" "2026-11-27T15:30:00Z")))
+       "objects" (list "oak_worktable" "brass_lamp")))
+
+(deftest public-body-state-filters-private-tagged-pieces-on-outgoing-reads
+  ;; Aria's two-sided privacy check: her own kernel strips private-tagged pieces
+  ;; before any outgoing body read or :where-i-am render.
+  (with-clock
+    (with-temp-kernel (k)
+      (change-setting k "avatar.private_pieces" (list "silk robe" "nightgown")
+                      :origin (obj "principal_type" "operator" "auth_method" "console"))
+      (set-body-pose k :place "commons" :spot "window" :wearing "grey sweater, silk robe, dark trousers, charm:private")
+      (let* ((pub (public-body-state k))
+             (worn (obj-get pub "wearing")))
+        (is (search "grey sweater" worn))
+        (is (search "dark trousers" worn))
+        (is (null (search "silk robe" worn)) "configured private piece stripped")
+        (is (null (search "charm:private" worn)) "inline :private tag stripped"))
+      (let ((*room-state-fn* (lambda (kk) (declare (ignore kk)) (%synthetic-room-state))))
+        (let ((slot (render-where-i-am k :audience +shared-room-audience+)))
+          (is (search "grey sweater" slot))
+          (is (null (search "silk robe" slot)) "private piece never enters :where-i-am")
+          (is (null (search "charm:private" slot))))))))
+
+(deftest where-i-am-compact-shape-roles-operator-presence-and-note-metadata-only
+  (with-clock
+    (with-temp-kernel (k)
+      ;; At home first
+      (let ((home-block (render-where-i-am k :audience "operator")))
+        (is (search "place: home | as_of:" home-block))
+        (is (search "self: spot=centre" home-block)))
+      ;; In shared room with operator watching (no hidden watching) and a note lying on worktable
+      (set-body-pose k :place "commons" :spot "window" :posture "standing" :wearing "grey sweater")
+      (let ((*room-state-fn* (lambda (kk) (declare (ignore kk))
+                               (%synthetic-room-state :operator-present t))))
+        (let ((block (render-where-i-am k :audience +shared-room-audience+)))
+          (is (search "place: the shared room | as_of:" block))
+          (is (search "operator_present: true" block) "operator watching is shown explicitly")
+          (is (search "- Beta (peer)" block) "structural peer role shown")
+          (is (search "- Sam (operator)" block) "structural operator role shown")
+          (is (search "note n-abc123 from Gamma at worktable" block) "note metadata shown")
+          (is (search "call read_note to read" block))
+          (is (null (search "SECRET-NOTE-TEXT" block)) "note text never appears in Where I am")
+          (is (search "audience_boundary:" block)))))))
+
+(deftest room-unreachable-resets-place-back-to-home
+  (with-clock
+    (with-temp-kernel (k)
+      (set-body-pose k :place "commons" :spot "worktable")
+      (is (equal "commons" (obj-get (body-now k) "place")))
+      (let ((*room-state-fn* (lambda (kk) (declare (ignore kk)) (error "connection refused"))))
+        (let ((block (render-where-i-am k :audience +shared-room-audience+)))
+          (is (search "place: home" block))
+          (is (equal "home" (obj-get (body-now k) "place")) "kernel puts body back home on room outage"))))))
+
+(deftest room-audience-assembly-enforces-structural-privacy-and-safety-gates
+  ;; Verifies:
+  ;; 1. Operator-private slots (:carried, :needs, :docket, :concerns, :conclusions,
+  ;;    :present, :stream, :forum) and operator dialogue/memories NEVER enter room-turn.
+  ;; 2. Code-execution tools (lisp_eval, shell, install_software) AND :operator-trust /
+  ;;    :operator-and-peers tools are withheld in room thoughts; room tools are available.
+  ;; 3. Injection screen (%screened-source-p) fires on room thoughts (Angel #247 / Specter #248).
+  (with-clock
+    (with-temp-kernel (k)
+      (change-setting k "time.zone" "America/Toronto" :origin (obj "principal_type" "operator" "auth_method" "console"))
+      (post-notice k :channel "notify" :audience "operator" :text "CANARY-OPERATOR-MEDICAL-KNEE-APPOINTMENT")
+      (carry-add k :what "CANARY-CARRIED-PRIVATE-ERRAND" :why "operator errand")
+      (form-memory k :kind "fact" :content "CANARY-PRIVATE-MEMORY-RIVERSIDE-CLINIC" :sensitivity "operator-only")
+      (form-memory k :kind "fact" :content "SHARED-PEERS-LAMP-MEMORY" :sensitivity "peers")
+      (set-body-pose k :place "commons" :spot "worktable")
+      (let* ((*room-state-fn* (lambda (kk) (declare (ignore kk)) (%synthetic-room-state)))
+             (tid (request-thought k "responding" "Beta asked about the lamp"
+                                   :audience +shared-room-audience+ :channel "room"))
+             (thought (thought-row k tid)))
+        (is (room-audience-p +shared-room-audience+))
+        (is (equal +shared-room-audience+ (pai-v3.mind::thought-reading-audience thought))
+            "room thoughts read under room audience, never operator")
+        (is (pai-v3.mind::outside-content-p k thought) "room audience is outside content")
+        (is (pai-v3.mind::%screened-source-p k thought) "room audience trips injection screen")
+        (is (equal '("peers" "public") (sensitivities-for k +shared-room-audience+))
+            "room audience receives peers+public sensitivities only")
+        ;; Code tools and operator-only tools withheld; room tools available
+        (dolist (blocked '("lisp_eval" "shell" "install_software" "mail" "calendar" "draft_fleet_message"))
+          (let ((tl (gethash blocked pai-v3.mind::*tools*)))
+            (when tl
+              (is (not (and (pai-v3.mind::tool-available-p tl thought)
+                            (not (pai-v3.mind::code-tool-withheld-p k tl thought))))
+                  (format nil "tool ~a must be withheld in room thought" blocked)))))
+        (dolist (allowed '("enter_room" "leave_room" "move_to" "face" "interact" "read_note" "leave_note" "take_note" "say_in_room" "stay_quiet"))
+          (is (pai-v3.mind::tool-available-p (gethash allowed pai-v3.mind::*tools*) thought)
+              (format nil "room tool ~a available in room thought" allowed)))
+        ;; Context assembly: zero operator canary leakage
+        (let* ((pai-v3.mind::*embedder* (lambda (&rest ignored) (declare (ignore ignored)) (error "offline")))
+               (msgs (funcall pai-v3.mind::*assemble-thought-context* k thought nil))
+               (rendered (json-encode msgs)))
+          (is (null (search "CANARY-OPERATOR-MEDICAL" rendered)) "operator dialogue excluded")
+          (is (null (search "CANARY-CARRIED-PRIVATE" rendered)) "carried slot withheld")
+          (is (null (search "CANARY-PRIVATE-MEMORY" rendered)) "operator-only memory excluded")
+          (is (search "## Where I am" rendered) "where-i-am slot included")
+          (is (search "You are speaking in a shared room" rendered) "room speaking rule present"))))))
+
+(deftest room-tools-reread-live-state-and-read-note-is-sole-note-text-path
+  (with-clock
+    (with-temp-kernel (k)
+      (let* ((joined nil) (left nil) (said '()) (notes-left '()) (taken '())
+             (*room-state-fn* (lambda (kk) (declare (ignore kk)) (%synthetic-room-state)))
+             (*room-join-fn* (lambda (kk) (declare (ignore kk)) (setf joined t) (%synthetic-room-state)))
+             (*room-leave-fn* (lambda (kk &key why) (declare (ignore kk)) (setf left why) (obj "status" "left")))
+             (*room-say-fn* (lambda (kk text) (declare (ignore kk)) (push text said) (obj "status" "said" "heard_by" (list "beta"))))
+             (*room-leave-note-fn* (lambda (kk text &key spot) (declare (ignore kk))
+                                     (push (list text spot) notes-left) (obj "status" "left" "note_id" "n-new01")))
+             (*room-read-note-fn* (lambda (kk nid) (declare (ignore kk))
+                                    (obj "note_id" nid "from" "Gamma" "text" "SECRET-NOTE-TEXT: bulb is 2700K." "left_at" "2026-11-27T15:30:00Z")))
+             (*room-take-note-fn* (lambda (kk nid) (declare (ignore kk)) (push nid taken) (obj "status" "taken")))
+             (*room-interact-fn* (lambda (kk obj-name act) (declare (ignore kk))
+                                   (format nil "Switched ~a (~a)." obj-name act))))
+        ;; Private visits rejected in Wave 2
+        (is (search "Only the shared room" (%invoke k 1 "enter_room" (obj "room" "home:beta"))))
+        ;; Before entering, note tools refuse
+        (is (search "not in the shared room" (%invoke k 1 "read_note" (obj "note_id" "n-abc123"))))
+        ;; Enter shared room
+        (let ((entered (%invoke k 1 "enter_room" (obj "room" "commons" "spot" "worktable"))))
+          (is joined)
+          (is (equal "commons" (obj-get (body-now k) "place")))
+          (is (equal "worktable" (obj-get (body-now k) "spot")))
+          (is (search "note n-abc123" entered))
+          (is (null (search "SECRET-NOTE-TEXT" entered)) "enter_room never leaks note text"))
+        ;; Move and face re-read live state
+        (is (search "Moved to couch (sitting)" (%invoke k 1 "move_to" (obj "spot" "couch"))))
+        (is (equal "couch" (obj-get (body-now k) "spot")))
+        (is (equal "sitting" (obj-get (body-now k) "posture")))
+        (is (search "Turned to face Beta" (%invoke k 1 "face" (obj "target" "Beta"))))
+        (is (equal "Beta" (obj-get (body-now k) "gaze")))
+        ;; Interact
+        (is (search "Switched brass_lamp (toggle)" (%invoke k 1 "interact" (obj "object" "brass_lamp" "action" "toggle"))))
+        ;; Read note delivers full text only on explicit read_note
+        (let ((note-out (%invoke k 1 "read_note" (obj "note_id" "n-abc123"))))
+          (is (search "SECRET-NOTE-TEXT: bulb is 2700K." note-out)))
+        ;; Leave note, take note, say in room
+        (is (search "Left note n-new01 at worktable" (%invoke k 1 "leave_note" (obj "text" "Back at 5pm" "spot" "worktable"))))
+        (is (equal '("Back at 5pm" "worktable") (first notes-left)))
+        (is (search "Took note n-abc123" (%invoke k 1 "take_note" (obj "note_id" "n-abc123"))))
+        (is (equal '("n-abc123") taken))
+        (is (search "heard by 1 present" (%invoke k 1 "say_in_room" (obj "text" "Warmer bulb sounds good."))))
+        (is (equal '("Warmer bulb sounds good.") said))
+        ;; Leave room resets place to home and writes dated visit memory
+        (advance 300)
+        (let ((out (%invoke k 1 "leave_room" (obj))))
+          (is (equal "left" left))
+          (is (equal "home" (obj-get (body-now k) "place")))
+          (is (search "dated visit memory" out)))
+        (let ((mems (sql-rows (kernel-db k) "SELECT kind,sensitivity,content FROM memory_nodes WHERE kind='visit' LIMIT 5")))
+          (is (= 1 (length mems)))
+          (is (equal "peers" (second (first mems))))
+          (is (search "Beta" (third (first mems)))))))))
+
+(deftest room-heard-copresence-arrivals-and-stay-quiet-suppression
+  (with-clock
+    (with-temp-kernel (k)
+      ;; Not in room -> /room/heard ignored
+      (is (null (record-room-heard k :room "the shared room" :kind "said" :speaker "beta" :role "peer" :name "Beta" :text "Ghost line")))
+      ;; Enter room -> heard speech & operator arrival recorded in user role
+      (set-body-pose k :place "commons" :spot "worktable")
+      (is (record-room-heard k :room "the shared room" :kind "arrived" :speaker "operator" :role "operator" :name "Sam"))
+      (is (record-room-heard k :room "the shared room" :kind "said" :speaker "beta" :role "peer" :name "Beta" :facing "Gamma" :text "Gamma, check the lamp?"))
+      (let ((rows (recent-dialogue k +shared-room-audience+ :token-budget 2000)))
+        (is (= 2 (length rows)))
+        (is (search "Sam (operator) entered the shared room" (dialogue-row-text (first rows))))
+        (is (search "Beta (peer), facing Gamma]: Gamma, check the lamp?" (dialogue-row-text (second rows)))))
+      ;; stay_quiet records reason + live snapshot and suppresses deliver-room-speech
+      (let* ((spoken '())
+             (*room-state-fn* (lambda (kk) (declare (ignore kk)) (%synthetic-room-state :operator-present t)))
+             (*room-say-fn* (lambda (kk text) (declare (ignore kk)) (push text spoken) (obj "status" "said" "heard_by" (list "beta"))))
+             (tid (request-thought k "responding" "Beta asked Gamma directly"
+                                   :audience +shared-room-audience+ :channel "room"))
+             (thought (thought-row k tid)))
+        (is (search "Staying quiet" (%invoke k tid "stay_quiet" (obj "reason" "Beta addressed Gamma directly."))))
+        (is (room-quiet-p k tid))
+        (let ((log (room-quiet-log k :limit 5)))
+          (is (= 1 (length log)))
+          (is (equal "Beta addressed Gamma directly." (getf (first log) :reason)))
+          (is (equal "commons" (obj-get (getf (first log) :snapshot) "place"))))
+        ;; Calling deliver-room-speech on a quiet thought suppresses speech!
+        (is (equal "stayed-quiet" (deliver-room-speech k thought "I will stay quiet.")))
+        (is (null spoken) "no speech sent to room when stay_quiet was called")
+        ;; Calling deliver-room-speech on a normal room thought delivers speech
+        (let* ((tid2 (request-thought k "responding" "Beta asked Alpha"
+                                      :audience +shared-room-audience+ :channel "room"))
+               (thought2 (thought-row k tid2)))
+          (is (equal "replied" (deliver-room-speech k thought2 "Happy to help with the lamp.")))
+          (is (equal '("Happy to help with the lamp.") spoken)))))))
+
+(run-suite "mind-space")

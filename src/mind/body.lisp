@@ -23,9 +23,11 @@
 
 (defparameter *places*
   '(("home" . (("centre" 0.0d0 0.0d0) ("window" -1.2d0 -0.6d0) ("desk" 1.1d0 -0.4d0)
-               ("chair" 0.9d0 0.6d0 :seat) ("shelf" -0.9d0 0.8d0))))
-  "Each place's named spots: (name x z [:seat]), metres on its floor. One place
-until places become records of their own (Phase D, v3-baw.4).")
+               ("chair" 0.9d0 0.6d0 :seat) ("shelf" -0.9d0 0.8d0)))
+    ("commons" . (("centre" 0.0d0 0.0d0) ("worktable" 0.0d0 0.4d0 :seat)
+                  ("window" -1.4d0 0.8d0) ("bookshelf" 0.2d0 -1.6d0)
+                  ("couch" -1.2d0 -0.8d0 :seat) ("doorway" 1.6d0 1.2d0))))
+  "Each place's named spots: (name x z [:seat]), metres on its floor.")
 
 (defparameter *talk-lingers* (* 10 60) "A conversation with no event for this long has ended: idle.")
 (defparameter *idle-before-rest* (* 90 60) "Idle this long, the body settles: resting.")
@@ -43,20 +45,23 @@ until places become records of their own (Phase D, v3-baw.4).")
 (defun %spot (place name) (assoc name (%spots place) :test #'equal))
 
 (defun make-body-anchor (&key (activity "idle") detail (place "home") (spot "centre") (facing 0d0)
-                              since feeling wearing)
+                              posture gaze since feeling wearing)
   "The record kept for a body: what it is doing (ACTIVITY, with DETAIL such as
 reading, or what an unfinished thing is), where (PLACE, SPOT, FACING in
-radians), what it wears, since when (universal time), and the two numbers of
-FEELING (an object, as BODY-FEELING gives) its time alone depends on:
-boredom and arousal at that moment."
+radians, optional POSTURE and GAZE target), what it wears, since when (universal
+time), and the numbers of FEELING (an object, as BODY-FEELING gives) its time
+alone depends on: boredom and arousal at that moment."
   (assert (member activity +activities+ :test #'equal) () "~s is not an activity" activity)
   (assert (%spot place spot) () "~s is not a spot of ~s" spot place)
-  (obj "activity" activity "detail" (or detail :null) "place" place "spot" spot
-       "facing" (coerce facing 'double-float) "wearing" (or wearing "")
-       "since" (or since (now))
-       "boredom" (coerce (or (and feeling (obj-get feeling "boredom")) 0.2d0) 'double-float)
-       "arousal" (coerce (or (and feeling (obj-get feeling "arousal")) 0.3d0) 'double-float)
-       "valence" (coerce (or (and feeling (obj-get feeling "valence")) 0.5d0) 'double-float)))
+  (let ((a (obj "activity" activity "detail" (or detail :null) "place" place "spot" spot
+                "facing" (coerce facing 'double-float) "wearing" (or wearing "")
+                "since" (or since (now))
+                "boredom" (coerce (or (and feeling (obj-get feeling "boredom")) 0.2d0) 'double-float)
+                "arousal" (coerce (or (and feeling (obj-get feeling "arousal")) 0.3d0) 'double-float)
+                "valence" (coerce (or (and feeling (obj-get feeling "valence")) 0.5d0) 'double-float))))
+    (when (and (stringp posture) (plusp (length posture))) (setf (gethash "posture" a) posture))
+    (when (and (stringp gaze) (plusp (length gaze))) (setf (gethash "gaze" a) gaze))
+    a))
 
 (defun body-anchor-of (state)
   "The anchor a state was derived from (a state carries it), or STATE itself."
@@ -138,7 +143,9 @@ next changes, or null), and the anchor."
                 ((equal activity "idle") (until *idle-before-rest*)))
           (cond
             ((equal activity "away") (setf posture "away" gaze "aside"))
-            ((equal activity "talking") (setf posture "standing" gaze "visitor"))
+            ((equal activity "talking")
+             (setf posture (or (let ((p (obj-get anchor "posture"))) (and (stringp p) p)) "standing")
+                   gaze (or (let ((g (obj-get anchor "gaze"))) (and (stringp g) g)) "visitor")))
             ((member activity '("working" "unfinished") :test #'equal)
              (setf posture (if (equal activity "working") (%work-posture anchor) "thinking") gaze "task"))
             ((equal activity "resting")
@@ -150,7 +157,8 @@ next changes, or null), and the anchor."
                (setf posture (if (member :seat (%spot place spot)) "sitting" "standing") gaze "aside")))
             ((equal activity "idle")
              (let ((moves (%moves anchor x z spot phase-start (+ phase-start *idle-before-rest*))))
-               (setf posture "standing" gaze "aside")
+               (setf posture (or (let ((p (obj-get anchor "posture"))) (and (stringp p) p)) "standing")
+                     gaze (or (let ((g (obj-get anchor "gaze"))) (and (stringp g) g)) "aside"))
                (loop for (leave arrive to tx tz) in moves
                      do (cond ((< elapsed leave) (until leave) (return))
                               ((< elapsed arrive)
@@ -217,6 +225,95 @@ happened, if it is told late). Returns T when it wrote."
                     "INSERT INTO body_state(body,anchor,at) VALUES(?1,?2,?3) ON CONFLICT(body) DO UPDATE SET anchor=excluded.anchor,at=excluded.at"
                     body (json-encode anchor) (iso8601 at)))
         t))))
+
+(defun set-body-pose (kernel &key place spot facing posture gaze activity detail wearing (body "avatar") (at (now)))
+  "Explicitly update BODY's place, spot, facing, posture, gaze, activity or wearing
+in body_state. Used by embodied room tools (enter_room, leave_room, move_to, face)
+and local reflexes. Unspecified fields carry forward from BODY-NOW (with spot
+resetting to \"centre\" when switching places without an explicit spot)."
+  (let* ((current (body-now kernel :body body :at at))
+         (cur-place (obj-get current "place"))
+         (next-place (or place cur-place "home"))
+         (place-changed (not (equal next-place cur-place)))
+         (cur-spot (let ((s (obj-get current "spot")))
+                     (if (stringp s) s (obj-get (body-anchor-of current) "spot"))))
+         (next-spot (or spot (if (and (not place-changed) (%spot next-place cur-spot)) cur-spot "centre")))
+         (next-activity (or activity (obj-get current "activity") "idle"))
+         (next-detail (cond (detail detail)
+                            (activity nil)
+                            (t (let ((d (obj-get current "detail"))) (and (stringp d) d)))))
+         (next-facing (or facing (obj-get current "facing") 0d0))
+         (next-posture (or posture (and (not place-changed) (let ((p (obj-get (body-anchor-of current) "posture"))) (and (stringp p) p)))))
+         (next-gaze (or gaze (and (not place-changed) (let ((g (obj-get (body-anchor-of current) "gaze"))) (and (stringp g) g)))))
+         (next-wearing (or wearing (obj-get (body-anchor-of current) "wearing") ""))
+         (anchor (make-body-anchor :activity next-activity :detail next-detail
+                                   :place next-place :spot next-spot
+                                   :facing next-facing :posture next-posture :gaze next-gaze
+                                   :since at :feeling (body-feeling kernel at)
+                                   :wearing next-wearing)))
+    (bt:with-recursive-lock-held ((pai-v3.kernel::kernel-lock kernel))
+      (sql-exec (kernel-db kernel)
+                "INSERT INTO body_state(body,anchor,at) VALUES(?1,?2,?3) ON CONFLICT(body) DO UPDATE SET anchor=excluded.anchor,at=excluded.at"
+                body (json-encode anchor) (iso8601 at)))
+    (body-at anchor at)))
+
+;;; Outgoing body privacy filter (docs/design/shared-room.md; Aria's two-sided check):
+;;; private-tagged wardrobe pieces are filtered by her own kernel on every read
+;;; sent to a room or visitor, never relying on the room or renderer to hide them.
+
+(define-setting "avatar.private_pieces"
+  :type :array :default nil :group "Avatar"
+  :description "Wardrobe piece or outfit names tagged private. Filtered out by this kernel on every outgoing body read to a shared room or visitor.")
+
+(defun %split-wearing-tokens (wearing)
+  (when (stringp wearing)
+    (loop with s = wearing
+          with len = (length s)
+          with i = 0
+          while (< i len)
+          for sep = (position #\, s :start i)
+          for tok = (string-trim '(#\Space #\Tab #\Newline) (subseq s i (or sep len)))
+          do (setf i (if sep (1+ sep) len))
+          when (plusp (length tok)) collect tok)))
+
+(defun filter-private-wearing (kernel wearing)
+  "Strip any piece/outfit listed in avatar.private_pieces (or tagged with
+\":private\" / \"(private)\") from WEARING before an outgoing room/visitor read."
+  (let* ((private-list (remove-if-not #'stringp (or (setting kernel "avatar.private_pieces") '())))
+         (tokens (%split-wearing-tokens (or wearing "")))
+         (kept (remove-if (lambda (tok)
+                            (let ((low (string-downcase tok)))
+                              (or (search ":private" low)
+                                  (search "(private)" low)
+                                  (some (lambda (p) (and (plusp (length p))
+                                                         (string-equal low (string-trim '(#\Space #\Tab) p))))
+                                        private-list))))
+                          tokens)))
+    (format nil "~{~a~^, ~}" kept)))
+
+(defun public-body-state (kernel &key (body "avatar") (at (now)))
+  "Room- and visitor-safe projection of BODY-NOW: identical coordinates and pose,
+with private-tagged pieces stripped from wearing on this kernel's side."
+  (let* ((b (body-now kernel :body body :at at))
+         (raw-wearing (let ((w (obj-get b "wearing")))
+                        (if (and (stringp w) (plusp (length w)))
+                            w
+                            (or (ignore-errors (setting kernel "avatar.wearing")) ""))))
+         (clean-wearing (filter-private-wearing kernel raw-wearing)))
+    (obj "activity" (obj-get b "activity")
+         "detail" (obj-get b "detail")
+         "place" (obj-get b "place")
+         "spot" (obj-get b "spot")
+         "x" (obj-get b "x")
+         "z" (obj-get b "z")
+         "facing" (obj-get b "facing")
+         "posture" (obj-get b "posture")
+         "gaze" (obj-get b "gaze")
+         "face" (obj-get b "face")
+         "strength" (obj-get b "strength")
+         "wearing" clean-wearing
+         "since" (obj-get b "since")
+         "for" (obj-get b "for"))))
 
 (defun body-words (state)
   "A few plain words for where the body is and what it is doing."

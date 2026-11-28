@@ -40,7 +40,14 @@
    ;; percepts (percepts.lisp)
    #:define-receptor #:emit-percept #:recent-percepts #:habituated-salience #:percept-token-p
    ;; body state (body.lisp)
-   #:make-body-anchor #:body-at #:body-anchor-of #:body-now #:note-body #:body-words
+   #:*places* #:make-body-anchor #:body-at #:body-anchor-of #:body-now #:note-body #:set-body-pose #:body-words
+   #:filter-private-wearing #:public-body-state
+   ;; shared room perception & tools (space.lisp, Phase D / v3-baw.4.5)
+   #:room-audience-p #:+shared-room-place+ #:+shared-room-audience+
+   #:*room-state-fn* #:*room-join-fn* #:*room-leave-fn* #:*room-say-fn*
+   #:*room-leave-note-fn* #:*room-read-note-fn* #:*room-take-note-fn* #:*room-interact-fn*
+   #:*room-answer-hook* #:record-room-heard #:room-quiet-p #:room-quiet-log
+   #:render-where-i-am #:deliver-room-speech
    ;; the reply check's evidence from the senses (thought.lisp)
    #:register-perceived-now #:perceived-now
    ;; who changed a setting (settings-tools.lisp)

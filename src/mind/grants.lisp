@@ -65,7 +65,7 @@ class when TOPIC is \"household\"). ORIGIN must be a verified operator origin."
          (append +sensitivities+ (mapcar #'granted-class (%all-granted-topics kernel))))
         (t
          (let ((topics (%grants-of kernel audience)))
-           (append (if (and (> (length audience) 5) (string= "peer:" audience :end2 5))
+           (append (if (or (peer-audience-p audience) (room-audience-p audience))
                        '("peers" "public")
                        '("public"))
                    (and (member "household" topics :test #'string=) '("household"))

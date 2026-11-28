@@ -14,6 +14,7 @@ list of (text tokens) rows, most relevant first.")
 
 (defparameter *slot-audience-policy*
   '((:clock . :any) (:turn . :any) (:state . :any) (:myself . :any)
+    (:where-i-am . :any)
     (:summary . :any) (:activity . :any) (:dialogue . :any)
     (:recollection . :any) (:seen . :any) (:scheduled . :any) (:restricted . :any) (:left-note . :any)
     (:conclusions "operator") (:concerns "operator") (:docket "operator") (:needs "operator")
@@ -76,6 +77,7 @@ render audited content safe for every audience. Unreviewed sources default to op
           (:stream    :max 600   :source :stream    :title "What I noticed between thoughts")
           (:restricted :max 200  :source :restricted :title "Not for this audience")
           (:state     :max 300   :source :state     :title "How I am")
+          (:where-i-am :max 450  :source :where-i-am :title "Where I am")
           (:left      :max 450   :source :left-note :title "Left from last time")
           (:underway  :max 400   :source :underway  :title "What I am in the middle of")
           (:clock     :max 240   :source :clock     :title "Now")
@@ -99,10 +101,27 @@ render audited content safe for every audience. Unreviewed sources default to op
           (:present   :max 300   :source :present   :title "The operator's day")
           (:stream    :max 600   :source :stream    :title "What I noticed between thoughts")
           (:state     :max 300   :source :state     :title "How I am")
+          (:where-i-am :max 450  :source :where-i-am :title "Where I am")
           (:left      :max 450   :source :left-note :title "Left from last time")
           (:underway  :max 400   :source :underway  :title "What I am in the middle of")
           (:clock     :max 240   :source :clock     :title "Now")
           (:turn      :max 320   :source :turn      :title "Before you answer")))
+
+(define-context-profile "room-turn"
+  ;; Shared/visited room thoughts (Phase D, v3-baw.4.5): assembled strictly under
+  ;; the room audience so operator-private slots (:carried, :needs, :docket,
+  ;; :concerns, :conclusions, :present, :stream, :forum) never enter.
+  :slots ((:myself     :max 120   :source :myself       :title "About me, lately")
+          (:summary    :max 1500  :source :summary      :title "Earlier in this room, in summary")
+          (:activity   :max 2000  :source :activity     :title "What I have been doing here")
+          (:dialogue   :max 4000  :source :dialogue     :title "Conversation" :order :oldest-first :as-messages t)
+          (:recollection :max 3000 :source :recollection :title "What comes to mind")
+          (:seen       :max 300   :source :seen         :title "Images I have seen lately")
+          (:state      :max 300   :source :state        :title "How I am")
+          (:where-i-am :max 500   :source :where-i-am   :title "Where I am")
+          (:left       :max 300   :source :left-note    :title "Left from last time")
+          (:clock      :max 240   :source :clock        :title "Now")
+          (:turn       :max 320   :source :turn         :title "Before you answer")))
 
 (define-context-profile "communication-review"
   :slots ((:clock :max 240 :source :clock :title "Now")))
@@ -162,6 +181,8 @@ animations it can perform.")
 
 (define-slot-source :turn (kernel request max)
   (append
+   (and (room-audience-p (getf request :audience))
+        (list "You are speaking in a shared room. Write plainly in your own voice without echoing timestamp headers, speaker brackets, or raw coordinates. Only people physically present in the room can hear you. If a line was addressed to someone else and you choose not to speak, call stay_quiet with a short reason instead of speaking."))
    (and (%voice-turn-p kernel (getf request :thought-id))
         (cons +voice-rule+
               (append
@@ -542,6 +563,7 @@ for every step of one thought, so the task does not change under it.")
                                  (dialogue-turn-text kernel (getf thought :source-event-id)))))
         (assemble-context kernel
                           (cond ((getf thought :communicating) "communication-review")
+                                ((room-audience-p reading) "room-turn")
                                 (responding "operator-turn")
                                 (t "private-cognition"))
                           (list :audience reading :source-audience (getf thought :audience)

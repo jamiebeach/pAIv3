@@ -996,16 +996,25 @@ trampoline rebuilds them on the next bounce; recurring is re-queuing."
         (string-left-trim '(#\Space #\Newline #\Tab #\. #\! #\-) (subseq trimmed 4))
         text)))
 
+(defvar *room-answer-hook* nil
+  "(lambda (kernel thought text)) -> outcome string (\"replied\" or \"stayed-quiet\"),
+called when a responding room-audience thought finishes answering (space.lisp).")
+
 (defun answer (mind reply)
   (let* ((kernel (mind-kernel mind)) (thought (mind-thought mind))
          (text (let ((text (%without-done (obj-get reply "content" ""))))
                  ;; A reply the output limit cut off says so, rather than passing as whole.
                  (if (equal "length" (obj-get reply "finish_reason"))
                      (format nil "~a … [cut off: I reached my output limit before finishing]" text)
-                     text))))
+                     text)))
+         (room-outcome nil))
     (%activity thought "reply-ready")
     (when (getf thought :communicating)
       (funcall *communication-answer* kernel thought text))
+    (when (and (room-audience-p (getf thought :audience))
+               (equal "responding" (getf thought :origin))
+               *room-answer-hook*)
+      (setf room-outcome (funcall *room-answer-hook* kernel thought text)))
     ;; Words already said with a tool call are not said again as the answer.
     (when (and (direct-reply-p thought) (not (and (mind-said mind) (%said-already-p mind text))))
       (deliver-reply kernel :channel (getf thought :channel) :audience (getf thought :audience)
@@ -1013,7 +1022,7 @@ trampoline rebuilds them on the next bounce; recurring is re-queuing."
     (when (and (mind-said mind) (%said-already-p mind text))
       (setf text (first (mind-said mind))))
     (conclude kernel thought "thought.ended"
-              (obj "outcome" (if (direct-reply-p thought) "replied" "concluded")
+              (obj "outcome" (or room-outcome (if (direct-reply-p thought) "replied" "concluded"))
                    "summary" (subseq text 0 (min 500 (length text))))
               text)))
 

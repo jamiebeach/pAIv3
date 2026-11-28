@@ -1,0 +1,641 @@
+(in-package #:pai-v3.mind)
+
+;;; Shared room perception, audience assembly & embodied tools (Phase D4, bead
+;;; v3-baw.4.5; design docs/design/shared-room.md, Perception).
+;;;
+;;; - :where-i-am context slot: compact structured #02 shape with as_of stamp,
+;;;   showing her own pose (filtered of private-tagged pieces), who is present
+;;;   with verified structural role (operator vs peer; never hidden watching),
+;;;   and notes as visible objects without their text.
+;;; - Room tools (enter_room, leave_room, move_to, face, interact, read_note,
+;;;   leave_note, take_note, say_in_room, stay_quiet): every tool re-reads live
+;;;   body and room state at the moment of the call, never trusting the wake-time
+;;;   slot. Wave 2 scopes enter/leave to the shared room ("commons") only;
+;;;   private places and knocking arrive with D6.
+;;; - Kernel-client hooks (*room-state-fn*, *room-join-fn*, *room-leave-fn*,
+;;;   *room-say-fn*, *room-leave-note-fn*, *room-read-note-fn*, *room-take-note-fn*,
+;;;   *room-interact-fn*): bound by src/api/ once the signed room client loads,
+;;;   and injectable in tests without network I/O.
+
+(defparameter +shared-room-place+ "commons")
+(defparameter +shared-room-audience+ "room:commons")
+(defparameter +room-quiet-log-max+ 256)
+
+;;; Kernel-client seam (bound by src/api/ room client; nil when unconfigured)
+
+(defvar *room-state-fn* nil
+  "(lambda (kernel)) -> room state hash-table or NIL when room is unreachable/unconfigured.")
+(defvar *room-join-fn* nil
+  "(lambda (kernel)) -> room state hash-table on join, or signals/returns error string.")
+(defvar *room-leave-fn* nil
+  "(lambda (kernel &key why)) -> response object.")
+(defvar *room-say-fn* nil
+  "(lambda (kernel text)) -> response object with heard_by.")
+(defvar *room-leave-note-fn* nil
+  "(lambda (kernel text &key spot)) -> response object with note_id.")
+(defvar *room-read-note-fn* nil
+  "(lambda (kernel note-id)) -> response object with note_id, from, text, left_at.")
+(defvar *room-take-note-fn* nil
+  "(lambda (kernel note-id)) -> response object.")
+(defvar *room-interact-fn* nil
+  "(lambda (kernel object action)) -> response object or description string.")
+
+;;; Receptor and bounded scratch tables (percepts + quiet-choice audit + visit memory)
+
+(define-receptor "room"
+  :sense "hearing"
+  :kinds (("heard" "said" "arrived" "left")
+          ("quiet" "stayed-quiet" "listened-quietly"))
+  :retention-seconds 3600)
+
+(define-projection "room_space"
+  :kind :inline
+  :derivation :scratch
+  :consumes ()
+  :tables ("CREATE TABLE IF NOT EXISTS room_quiet_log (id INTEGER PRIMARY KEY AUTOINCREMENT, thought_id INTEGER, audience TEXT NOT NULL, kind TEXT NOT NULL, reason TEXT NOT NULL, snapshot TEXT NOT NULL, at TEXT NOT NULL)"
+           "CREATE INDEX IF NOT EXISTS room_quiet_log_thought_idx ON room_quiet_log(thought_id,id)"
+           "CREATE TABLE IF NOT EXISTS room_visit_state (room TEXT PRIMARY KEY, started_at TEXT NOT NULL, participants TEXT NOT NULL, turns INTEGER NOT NULL DEFAULT 0)")
+  :reduce (lambda (db e) (declare (ignore db e))))
+
+;;; Reading a peer's note brings outside content into a thought, withholding code tools.
+(pushnew (lambda () (list "read_note")) *outside-tool-sources*)
+
+;;; Helpers
+
+(defun %room-token (value &optional (fallback "room"))
+  "Sanitize VALUE to a short lowercase percept token."
+  (let* ((raw (string-downcase (string-trim '(#\Space #\Tab #\Newline) (if (stringp value) value (princ-to-string (or value ""))))))
+         (clean (with-output-to-string (o)
+                  (loop for c across raw
+                        for n from 0 below 48
+                        when (or (char<= #\a c #\z) (char<= #\0 c #\9) (find c "._:-"))
+                          do (write-char c o)))))
+    (if (and (plusp (length clean)) (alphanumericp (char clean 0)))
+        clean
+        fallback)))
+
+(defun %safe-room-call (fn kernel &rest args)
+  "Invoke room client hook FN, returning (values result error-string)."
+  (if (null fn)
+      (values nil "The shared room link is not configured on this kernel.")
+      (handler-case (values (apply fn kernel args) nil)
+        (error (e) (values nil (princ-to-string e))))))
+
+(defun %heading-label (radians)
+  "Human-readable cardinal bearing for RADIANS (0 = +Z/south, pi/2 = +X/east)."
+  (let* ((r (mod (or radians 0d0) (* 2 pi)))
+         (deg (mod (round (* r (/ 180d0 pi))) 360)))
+    (cond ((or (< deg 23) (>= deg 338)) "south")
+          ((< deg 68) "southeast")
+          ((< deg 113) "east")
+          ((< deg 158) "northeast")
+          ((< deg 203) "north")
+          ((< deg 248) "northwest")
+          ((< deg 293) "west")
+          (t "southwest"))))
+
+(defun %spot-coords (place spot-name)
+  (let ((s (and spot-name (assoc spot-name (cdr (assoc place *places* :test #'equal)) :test #'string-equal))))
+    (when s (values (first s) (second s) (third s) (member :seat s)))))
+
+(defun %distance-2d (x1 z1 x2 z2)
+  (sqrt (+ (expt (- (or x2 0d0) (or x1 0d0)) 2)
+           (expt (- (or z2 0d0) (or z1 0d0)) 2))))
+
+(defun %hhmm (kernel iso)
+  (let ((stamp (and (stringp iso) (ignore-errors (local-stamp kernel iso)))))
+    (cond ((and (stringp stamp) (>= (length stamp) 20))
+           (subseq stamp 15 20))
+          ((and (stringp iso) (>= (length iso) 16))
+           (subseq iso 11 16))
+          (t ""))))
+
+(defun %member-role (entry)
+  "Structural speaker/member role from verified payload: \"operator\" or \"peer\"."
+  (let ((role (and (hash-table-p entry) (obj-get entry "role"))))
+    (if (equal role "operator") "operator" "peer")))
+
+(defun %fallback-to-home (kernel)
+  "Room unreachable or membership lapsed: return her own body record to home."
+  (set-body-pose kernel :place "home" :spot "centre" :activity "idle" :posture "standing" :gaze "aside"))
+
+;;; Visit tracking (her own dated scene memory when she leaves the room)
+
+(defun %visit-start (kernel room participants)
+  (let ((at (iso8601 (now)))
+        (names (remove-duplicates (remove-if-not #'stringp participants) :test #'string=)))
+    (bt:with-recursive-lock-held ((pai-v3.kernel::kernel-lock kernel))
+      (sql-exec (kernel-db kernel)
+                "INSERT INTO room_visit_state(room,started_at,participants,turns) VALUES(?1,?2,?3,0) ON CONFLICT(room) DO UPDATE SET started_at=excluded.started_at,participants=excluded.participants,turns=0"
+                room at (json-encode names)))))
+
+(defun %visit-note-participant (kernel room name &key spoken)
+  (when (and (stringp name) (plusp (length name)))
+    (bt:with-recursive-lock-held ((pai-v3.kernel::kernel-lock kernel))
+      (let ((row (sql-row (kernel-db kernel) "SELECT started_at,participants,turns FROM room_visit_state WHERE room=?1 LIMIT 1" room)))
+        (if row
+            (let* ((existing (or (ignore-errors (json-parse (second row))) '()))
+                   (merged (if (member name existing :test #'string=) existing (append existing (list name))))
+                   (turns (+ (or (third row) 0) (if spoken 1 0))))
+              (sql-exec (kernel-db kernel) "UPDATE room_visit_state SET participants=?2,turns=?3 WHERE room=?1"
+                        room (json-encode merged) turns))
+            (sql-exec (kernel-db kernel) "INSERT INTO room_visit_state(room,started_at,participants,turns) VALUES(?1,?2,?3,?4)"
+                      room (iso8601 (now)) (json-encode (list name)) (if spoken 1 0)))))))
+
+(defun %visit-close-and-remember (kernel room room-label)
+  "Close the active visit for ROOM and form one dated visit memory on this kernel."
+  (let ((row (sql-row (kernel-db kernel) "SELECT started_at,participants,turns FROM room_visit_state WHERE room=?1 LIMIT 1" room)))
+    (bt:with-recursive-lock-held ((pai-v3.kernel::kernel-lock kernel))
+      (sql-exec (kernel-db kernel) "DELETE FROM room_visit_state WHERE room=?1" room))
+    (when row
+      (destructuring-bind (started-iso participants-json turns) row
+        (let* ((ended-iso (iso8601 (now)))
+               (start-stamp (or (ignore-errors (local-stamp kernel started-iso)) started-iso))
+               (end-stamp (or (ignore-errors (local-stamp kernel ended-iso)) ended-iso))
+               (people (remove-if-not #'stringp (or (ignore-errors (json-parse participants-json)) '())))
+               (content (format nil "Visited ~a from ~a to ~a. ~a (~d spoken ~:*~[turns~;turn~:;turns~] heard)."
+                                (or room-label room) start-stamp end-stamp
+                                (if people
+                                    (format nil "Present during the visit: ~{~a~^, ~}." people)
+                                    "The room was empty while I was there.")
+                                (or turns 0))))
+          (form-memory kernel :kind "visit" :content content :sensitivity "peers"
+                       :owner "self" :strength 0.55d0 :topic "shared-room"))))))
+
+;;; Quiet-decision audit log (D4 stay_quiet + D5 listen_quietly)
+
+(defun %record-quiet-decision (kernel thought-id audience kind reason snapshot-obj)
+  (let ((at (iso8601 (now)))
+        (snap-json (json-encode (or snapshot-obj (obj)))))
+    (bt:with-recursive-lock-held ((pai-v3.kernel::kernel-lock kernel))
+      (sql-exec (kernel-db kernel)
+                "INSERT INTO room_quiet_log(thought_id,audience,kind,reason,snapshot,at) VALUES(?1,?2,?3,?4,?5,?6)"
+                thought-id (or audience +shared-room-audience+) kind reason snap-json at)
+      (let ((id (sql-value (kernel-db kernel) "SELECT last_insert_rowid()")))
+        (sql-exec (kernel-db kernel) "DELETE FROM room_quiet_log WHERE id<=?1" (- id +room-quiet-log-max+))))
+    (emit-percept kernel "room" "quiet" kind
+                  :subject (if thought-id (format nil "t~d" thought-id) "-")
+                  :salience 0.25d0)))
+
+(defun room-quiet-p (kernel thought-id)
+  "True when THOUGHT-ID called stay_quiet."
+  (and thought-id
+       (sql-value (kernel-db kernel)
+                  "SELECT 1 FROM room_quiet_log WHERE thought_id=?1 AND kind='stayed-quiet' LIMIT 1"
+                  thought-id)
+       t))
+
+(defun room-quiet-log (kernel &key audience (limit 20))
+  "Recent quiet decisions (stay_quiet / listen_quietly), newest first."
+  (loop for (id tid aud kind reason snap at) in
+           (sql-rows (kernel-db kernel)
+                     "SELECT id,thought_id,audience,kind,reason,snapshot,at FROM room_quiet_log WHERE (?1 IS NULL OR audience=?1) ORDER BY id DESC LIMIT ?2"
+                     audience (max 1 (min limit +room-quiet-log-max+)))
+        collect (list :id id :thought-id tid :audience aud :kind kind :reason reason
+                      :snapshot (or (ignore-errors (json-parse snap)) (obj)) :at at)))
+
+;;; Live room snapshot (shared by :where-i-am, stay_quiet audit, and acting tools)
+
+(defun %live-room-snapshot (kernel &key fetch-room)
+  "Read live public body state and (when in the shared room or FETCH-ROOM) live
+room state. Returns (values body room-state room-err)."
+  (let* ((body (public-body-state kernel))
+         (place (obj-get body "place")))
+    (if (or fetch-room (equal place +shared-room-place+))
+        (multiple-value-bind (state err) (%safe-room-call *room-state-fn* kernel)
+          (values body state err))
+        (values body nil nil))))
+
+(defun %format-present-line (kernel self-x self-z entry)
+  (let* ((name (or (obj-get entry "name") (obj-get entry "member") "Someone"))
+         (role (%member-role entry))
+         (spot (obj-get entry "spot"))
+         (ex (obj-get entry "x"))
+         (ez (obj-get entry "z"))
+         (dist (when (and (realp ex) (realp ez))
+                 (format nil "~,1fm" (%distance-2d self-x self-z ex ez))))
+         (facing (let ((f (obj-get entry "facing")))
+                   (cond ((stringp f) f)
+                         ((realp f) (%heading-label f))
+                         (t nil))))
+         (posture (let ((p (obj-get entry "posture"))) (and (stringp p) p)))
+         (wearing (let ((w (obj-get entry "wearing"))) (and (stringp w) (plusp (length w)) w)))
+         (gaze (let ((g (obj-get entry "gaze"))) (and (stringp g) g)))
+         (since (%hhmm kernel (obj-get entry "since"))))
+    (with-output-to-string (o)
+      (format o "- ~a (~a)" name role)
+      (when (or (stringp spot) dist facing posture wearing gaze)
+        (write-string " |" o))
+      (when (stringp spot) (format o " spot=~a" spot))
+      (when dist (format o " dist=~a" dist))
+      (when facing (format o " facing=~a" facing))
+      (when posture (format o " posture=~a" posture))
+      (when wearing (format o " wearing=[~a]" wearing))
+      (when gaze (format o " gaze=~a" gaze))
+      (when (plusp (length since)) (format o " | since=~a" since)))))
+
+(defun render-where-i-am (kernel &key audience)
+  "Compact #02 structured 'Where I am' block with as_of stamp.
+At home: shows her own home pose (private-filtered when AUDIENCE is not operator).
+In the shared room: reads live room state; if unreachable or membership lapsed,
+resets her own body back to home cleanly (failure invariant)."
+  (let* ((now-iso (iso8601 (now)))
+         (stamp (or (ignore-errors (local-stamp kernel now-iso)) now-iso))
+         (self-id (kernel-agent-id kernel))
+         (b (public-body-state kernel))
+         (place (or (obj-get b "place") "home")))
+    (flet ((self-line (body)
+             (let* ((spot (or (let ((s (obj-get body "spot"))) (and (stringp s) s)) "centre"))
+                    (x (or (obj-get body "x") 0d0))
+                    (z (or (obj-get body "z") 0d0))
+                    (facing (let ((f (obj-get body "facing")))
+                              (if (realp f) (%heading-label f) (or f "south"))))
+                    (posture (or (obj-get body "posture") "standing"))
+                    (wearing (or (obj-get body "wearing") ""))
+                    (gaze (or (obj-get body "gaze") "aside")))
+               (format nil "self: spot=~a pos=(~,1f,~,1f) facing=~a posture=~a wearing=[~a] gaze=~a"
+                       spot x z facing posture wearing gaze))))
+      (if (not (equal place +shared-room-place+))
+          (format nil "place: ~a | as_of: ~a~%~a" place stamp (self-line b))
+          (multiple-value-bind (state err) (%safe-room-call *room-state-fn* kernel)
+            (cond
+              ((or err (not (hash-table-p state)) (not (eq t (obj-get state "you_are_here"))))
+               ;; Room down or membership expired -> her own kernel puts her back home.
+               (%fallback-to-home kernel)
+               (let ((home-b (public-body-state kernel)))
+                 (format nil "place: home | as_of: ~a | note: shared room unavailable, back at home~%~a"
+                         stamp (self-line home-b))))
+              (t
+               (let* ((room-name (or (obj-get state "room") "the shared room"))
+                      (light (let ((l (obj-get state "light"))) (and (stringp l) l)))
+                      (door (or (let ((d (obj-get state "door"))) (and (stringp d) d)) "open"))
+                      (present-raw (or (obj-get state "present") '()))
+                      (others (remove-if (lambda (e)
+                                           (and (hash-table-p e)
+                                                (equal self-id (obj-get e "member"))))
+                                         present-raw))
+                      (operator-present (some (lambda (e) (equal "operator" (%member-role e))) present-raw))
+                      (notes (or (obj-get state "notes") '()))
+                      (objects (obj-get state "objects"))
+                      (sx (or (obj-get b "x") 0d0))
+                      (sz (or (obj-get b "z") 0d0)))
+                 (with-output-to-string (o)
+                   (format o "place: ~a | as_of: ~a~@[ | light: ~a~] | door: ~a | operator_present: ~a~%"
+                           room-name stamp light door (if operator-present "true" "false"))
+                   (write-line (self-line b) o)
+                   (if others
+                       (progn
+                         (write-line "present:" o)
+                         (dolist (e others)
+                           (write-line (%format-present-line kernel sx sz e) o)))
+                       (write-line "present: (alone)" o))
+                   (when notes
+                     (write-line "notes:" o)
+                     (dolist (n notes)
+                       (when (hash-table-p n)
+                         ;; Metadata ONLY — note text is never rendered here (use read_note).
+                         (format o "- note ~a from ~a~@[ at ~a~] (~a) [call read_note to read]~%"
+                                 (or (obj-get n "note_id") "?")
+                                 (or (obj-get n "from") "someone")
+                                 (let ((sp (obj-get n "spot"))) (and (stringp sp) sp))
+                                 (%hhmm kernel (obj-get n "left_at"))))))
+                   (when (and (listp objects) objects)
+                     (format o "objects: ~{~a~^, ~}~%"
+                             (mapcar (lambda (x) (if (stringp x) x (or (and (hash-table-p x) (obj-get x "name")) "?")))
+                                     objects)))
+                   (when (or (room-audience-p audience) (not (equal audience "operator")))
+                     (format o "audience_boundary: You are in a shared room~:[ (operator is not here)~; (operator is present alongside peers)~]. Operator-private details stay private to the operator."
+                             operator-present)))))))))))
+
+(define-slot-source :where-i-am (kernel request max)
+  (let ((text (render-where-i-am kernel :audience (getf request :audience))))
+    (when (and (stringp text) (plusp (length text)))
+      (list (list text (estimate-tokens text))))))
+
+;;; Receiving /room/heard from the kernel client (Dagney's D4 client calls this)
+
+(defun record-room-heard (kernel &key room (kind "said") speaker (role "peer") name text facing at line-id)
+  "Record one live /room/heard notification (kind: \"said\", \"arrived\", or \"left\").
+Enforces co-presence: ignored when this kernel's body is not in the shared room.
+Speech enters working_dialogue in the user role under +shared-room-audience+ with
+a verified timestamp, room name, speaker name and structural role (operator|peer)."
+  (let* ((body (body-now kernel))
+         (place (obj-get body "place")))
+    (unless (equal place +shared-room-place+)
+      (return-from record-room-heard nil))
+    (let* ((room-label (or (and (stringp room) (plusp (length room)) room) "the shared room"))
+           (who (or (and (stringp name) (plusp (length name)) name)
+                    (and (stringp speaker) speaker) "Someone"))
+           (clean-role (if (equal role "operator") "operator" "peer"))
+           (stamp (or (and (stringp at) (ignore-errors (local-stamp kernel at)))
+                      (ignore-errors (local-stamp kernel (iso8601 (now))))
+                      (or at (iso8601 (now)))))
+           (origin (obj "principal_type" clean-role
+                        "principal_id" (or speaker who)
+                        "room" room-label
+                        "kind" kind
+                        "line_id" line-id)))
+      (cond
+        ((equal kind "said")
+         (when (and (stringp text) (plusp (length (string-trim '(#\Space #\Newline #\Tab) text))))
+           (let ((stamped (format nil "[~a · ~a · ~a (~a)~@[, facing ~a~]]: ~a"
+                                  stamp room-label who clean-role
+                                  (and (stringp facing) (plusp (length facing)) facing)
+                                  text)))
+             (%visit-note-participant kernel +shared-room-place+ who :spoken t)
+             (emit-percept kernel "room" "heard" "said" :subject (%room-token (or speaker who)) :salience 0.7d0)
+             (receive-turn kernel :channel "room" :audience +shared-room-audience+
+                           :speaker who :text stamped :origin origin))))
+        ((member kind '("arrived" "left") :test #'equal)
+         (when (equal kind "arrived")
+           (%visit-note-participant kernel +shared-room-place+ who :spoken nil))
+         (let ((line (format nil "[~a · Space]: ~a (~a) ~a ~a."
+                             stamp who clean-role
+                             (if (equal kind "arrived") "entered" "left")
+                             room-label)))
+           (emit-percept kernel "room" "heard" kind :subject (%room-token (or speaker who)) :salience 0.5d0)
+           (receive-turn kernel :channel "room" :audience +shared-room-audience+
+                         :speaker "Space" :text line :origin origin)))
+        (t nil)))))
+
+;;; Room speech delivery at end of a responding room thought
+
+(defun deliver-room-speech (kernel thought text)
+  "Called from THOUGHT.LISP ANSWER for responding room-audience thoughts.
+If stay_quiet was called on this thought, suppresses speech and returns
+\"stayed-quiet\". Otherwise pushes TEXT to the room via *room-say-fn* and
+records reply.delivered under the room audience."
+  (let ((tid (getf thought :id))
+        (trimmed (string-trim '(#\Space #\Newline #\Tab) (or text ""))))
+    (cond
+      ((room-quiet-p kernel tid) "stayed-quiet")
+      ((zerop (length trimmed)) "concluded")
+      (t
+       (multiple-value-bind (res err) (%safe-room-call *room-say-fn* kernel trimmed)
+         (declare (ignore res))
+         (when err
+           (emit-percept kernel "room" "heard" "left" :subject "say-failed" :salience 0.4d0))
+         (deliver-reply kernel :channel "room" :audience (getf thought :audience)
+                        :text trimmed :in-reply-to tid)
+         "replied")))))
+
+(setf *room-answer-hook* #'deliver-room-speech)
+
+;;; Room tools (every tool re-reads live body & room state at call time)
+
+(defun %require-in-shared-room (kernel)
+  "Re-read live body state; return NIL if in shared room, else refusal string."
+  (let ((place (obj-get (body-now kernel) "place")))
+    (unless (equal place +shared-room-place+)
+      "You are not in the shared room right now. Call enter_room first.")))
+
+(defun %spot-names (place)
+  (mapcar #'first (cdr (assoc place *places* :test #'equal))))
+
+(define-tool "enter_room"
+  :description "Enter the shared room (commons). Joins the room over the fleet link, moves your body into the shared room, and returns who is currently present and any notes lying about. Wave 2 supports the shared room only; private visits arrive later."
+  :summary "Enter the shared room and see who is there."
+  :available :any
+  :parameters (obj "type" "object"
+                   "properties" (obj "room" (obj "type" "string"
+                                                 "description" "Room to enter (currently \"commons\" / \"shared\").")
+                                     "spot" (obj "type" "string"
+                                                 "description" "Optional starting spot in the room.")))
+  :run (lambda (kernel thought-id args)
+         (declare (ignore thought-id))
+         (let* ((asked (string-downcase (string-trim '(#\Space #\Tab) (or (obj-get args "room") "commons"))))
+                (spot (let ((s (obj-get args "spot")))
+                        (if (and (stringp s) (%spot-coords +shared-room-place+ s))
+                            (first (assoc s (cdr (assoc +shared-room-place+ *places* :test #'equal)) :test #'string-equal))
+                            "doorway"))))
+           (if (not (member asked '("" "commons" "shared" "shared room" "the shared room") :test #'string=))
+               "Only the shared room (\"commons\") can be entered right now; private places and knocking are not enabled yet."
+               (multiple-value-bind (state err) (%safe-room-call *room-join-fn* kernel)
+                 (if err
+                     (format nil "Could not enter the shared room: ~a" err)
+                     (progn
+                       (set-body-pose kernel :place +shared-room-place+ :spot spot :activity "talking" :posture "standing" :gaze "visitor")
+                       (let* ((self-id (kernel-agent-id kernel))
+                              (present (and (hash-table-p state) (obj-get state "present")))
+                              (others (loop for e in present
+                                            when (and (hash-table-p e) (not (equal self-id (obj-get e "member"))))
+                                              collect (or (obj-get e "name") (obj-get e "member")))))
+                         (%visit-start kernel +shared-room-place+ others))
+                       (format nil "Entered the shared room at ~a.~%~a"
+                               spot (render-where-i-am kernel :audience +shared-room-audience+)))))))))
+
+(define-tool "leave_room"
+  :description "Leave the shared room and return to your own place (home). Records a dated visit memory on your own kernel."
+  :summary "Leave the shared room and return home."
+  :available :any
+  :parameters (obj "type" "object" "properties" (obj))
+  :run (lambda (kernel thought-id args)
+         (declare (ignore thought-id args))
+         (let* ((b (body-now kernel))
+                (place (obj-get b "place")))
+           (if (not (equal place +shared-room-place+))
+               "You are already at home."
+               (let ((room-label (multiple-value-bind (st err) (%safe-room-call *room-state-fn* kernel)
+                                   (declare (ignore err))
+                                   (or (and (hash-table-p st) (obj-get st "room")) "the shared room"))))
+                 (ignore-errors (%safe-room-call *room-leave-fn* kernel :why "left"))
+                 (set-body-pose kernel :place "home" :spot "centre" :activity "idle" :posture "standing" :gaze "aside")
+                 (let ((mem-id (%visit-close-and-remember kernel +shared-room-place+ room-label)))
+                   (format nil "Left ~a and returned home.~@[ Kept a dated visit memory (~a).~]" room-label mem-id)))))))
+
+(define-tool "move_to"
+  :description "Move your body to a named spot in your current place (home or the shared room), optionally changing posture (standing or sitting). Re-reads live place and spots at call time."
+  :summary "Move to a named spot in your current room."
+  :available :any
+  :parameters (obj "type" "object"
+                   "properties" (obj "spot" (obj "type" "string" "description" "Named spot in your current place.")
+                                     "posture" (obj "type" "string" "enum" (list "standing" "sitting")))
+                   "required" (list "spot"))
+  :run (lambda (kernel thought-id args)
+         (declare (ignore thought-id))
+         (let* ((b (body-now kernel))
+                (place (or (obj-get b "place") "home"))
+                (asked (string-trim '(#\Space #\Tab) (or (obj-get args "spot") "")))
+                (posture (let ((p (obj-get args "posture"))) (and (member p '("standing" "sitting") :test #'equal) p))))
+           (multiple-value-bind (canon x z seatp) (%spot-coords place asked)
+             (declare (ignore x z))
+             (if (null canon)
+                 (format nil "No spot named ~s in ~a. Available spots: ~{~a~^, ~}." asked place (%spot-names place))
+                 (let ((final-posture (or posture (if seatp "sitting" "standing"))))
+                   (set-body-pose kernel :place place :spot canon :posture final-posture)
+                   (format nil "Moved to ~a (~a) in ~a." canon final-posture place)))))))
+
+(define-tool "face"
+  :description "Turn to face and look at a present member (peer or operator) or a named spot in your current room. Re-reads live positions at call time."
+  :summary "Turn to face a person or spot in your current room."
+  :available :any
+  :parameters (obj "type" "object"
+                   "properties" (obj "target" (obj "type" "string" "description" "Name of a present member or spot to face."))
+                   "required" (list "target"))
+  :run (lambda (kernel thought-id args)
+         (declare (ignore thought-id))
+         (let* ((target (string-trim '(#\Space #\Tab) (or (obj-get args "target") ""))))
+           (if (zerop (length target))
+               "Specify who or what to face."
+               (multiple-value-bind (b state err) (%live-room-snapshot kernel)
+                 (declare (ignore err))
+                 (let* ((place (or (obj-get b "place") "home"))
+                        (sx (or (obj-get b "x") 0d0))
+                        (sz (or (obj-get b "z") 0d0))
+                        (present (and (hash-table-p state) (obj-get state "present")))
+                        (person (find-if (lambda (e)
+                                           (and (hash-table-p e)
+                                                (or (string-equal target (or (obj-get e "name") ""))
+                                                    (string-equal target (or (obj-get e "member") ""))
+                                                    (and (string-equal target "operator")
+                                                         (equal "operator" (%member-role e))))))
+                                         present)))
+                   (cond
+                     (person
+                      (let* ((who (or (obj-get person "name") target))
+                             (px (obj-get person "x"))
+                             (pz (obj-get person "z"))
+                             (facing (if (and (realp px) (realp pz)) (atan (- px sx) (- pz sz)) (or (obj-get b "facing") 0d0))))
+                        (set-body-pose kernel :place place :facing facing :gaze who)
+                        (format nil "Turned to face ~a." who)))
+                     (t
+                      (multiple-value-bind (canon tx tz seatp) (%spot-coords place target)
+                        (declare (ignore seatp))
+                        (if canon
+                            (let ((facing (atan (- tx sx) (- tz sz))))
+                              (set-body-pose kernel :place place :facing facing :gaze canon)
+                              (format nil "Turned to face ~a (~a)." canon (%heading-label facing)))
+                            (format nil "Could not find ~s among present members or spots in ~a." target place)))))))))))
+
+(define-tool "interact"
+  :description "Interact with a visible object in the room (for example lamp, door, whiteboard). Re-reads live room state at call time."
+  :summary "Interact with an object in the room."
+  :available :any
+  :parameters (obj "type" "object"
+                   "properties" (obj "object" (obj "type" "string" "description" "Object name.")
+                                     "action" (obj "type" "string" "description" "Action to perform (e.g. open, close, toggle, inspect)."))
+                   "required" (list "object" "action"))
+  :run (lambda (kernel thought-id args)
+         (declare (ignore thought-id))
+         (let ((object (string-trim '(#\Space #\Tab) (or (obj-get args "object") "")))
+               (action (string-trim '(#\Space #\Tab) (or (obj-get args "action") ""))))
+           (cond
+             ((or (zerop (length object)) (zerop (length action)))
+              "Specify both object and action.")
+             (*room-interact-fn*
+              (multiple-value-bind (res err) (%safe-room-call *room-interact-fn* kernel object action)
+                (if err
+                    (format nil "Could not ~a ~a: ~a" action object err)
+                    (if (stringp res) res (json-encode res)))))
+             (t
+              (format nil "Interacted with ~a (~a) in ~a." object action (or (obj-get (body-now kernel) "place") "home")))))))
+
+(define-tool "read_note"
+  :description "Read the full text of a note lying in the shared room by its note_id. Note text is never shown automatically in Where I am; reading a note is always a deliberate call."
+  :summary "Read a note lying in the shared room."
+  :available :any
+  :parameters (obj "type" "object"
+                   "properties" (obj "note_id" (obj "type" "string" "description" "The note_id shown in Where I am."))
+                   "required" (list "note_id"))
+  :run (lambda (kernel thought-id args)
+         (declare (ignore thought-id))
+         (or (%require-in-shared-room kernel)
+             (let ((note-id (string-trim '(#\Space #\Tab) (or (obj-get args "note_id") ""))))
+               (if (zerop (length note-id))
+                   "Specify note_id."
+                   (multiple-value-bind (res err) (%safe-room-call *room-read-note-fn* kernel note-id)
+                     (cond
+                       (err (format nil "Could not read note ~a: ~a" note-id err))
+                       ((not (hash-table-p res)) (format nil "Note ~a could not be read." note-id))
+                       (t (format nil "Note ~a (from ~a, left ~a):~%~a"
+                                  (or (obj-get res "note_id") note-id)
+                                  (or (obj-get res "from") "someone")
+                                  (or (ignore-errors (local-stamp kernel (obj-get res "left_at")))
+                                      (obj-get res "left_at") "earlier")
+                                  (or (obj-get res "text") ""))))))))))
+
+(define-tool "leave_note"
+  :description "Leave a signed note in the shared room so someone arriving later can read it. You must be in the shared room to leave a note."
+  :summary "Leave a note in the shared room."
+  :available :any
+  :parameters (obj "type" "object"
+                   "properties" (obj "text" (obj "type" "string" "description" "Words to write on the note.")
+                                     "spot" (obj "type" "string" "description" "Optional spot to place the note (e.g. worktable)."))
+                   "required" (list "text"))
+  :run (lambda (kernel thought-id args)
+         (declare (ignore thought-id))
+         (or (%require-in-shared-room kernel)
+             (let ((text (string-trim '(#\Space #\Tab #\Newline) (or (obj-get args "text") "")))
+                   (spot (let ((s (obj-get args "spot"))) (and (stringp s) (plusp (length (string-trim '(#\Space #\Tab) s))) (string-trim '(#\Space #\Tab) s)))))
+               (if (zerop (length text))
+                   "Write something on the note."
+                   (multiple-value-bind (res err) (%safe-room-call *room-leave-note-fn* kernel text :spot spot)
+                     (if err
+                         (format nil "Could not leave note: ~a" err)
+                         (format nil "Left note ~a~@[ at ~a~]."
+                                 (or (and (hash-table-p res) (obj-get res "note_id")) "in the room")
+                                 spot))))))))
+
+(define-tool "take_note"
+  :description "Pick up and clear a note from the shared room by its note_id."
+  :summary "Pick up a note in the shared room."
+  :available :any
+  :parameters (obj "type" "object"
+                   "properties" (obj "note_id" (obj "type" "string" "description" "The note_id to take."))
+                   "required" (list "note_id"))
+  :run (lambda (kernel thought-id args)
+         (declare (ignore thought-id))
+         (or (%require-in-shared-room kernel)
+             (let ((note-id (string-trim '(#\Space #\Tab) (or (obj-get args "note_id") ""))))
+               (if (zerop (length note-id))
+                   "Specify note_id."
+                   (multiple-value-bind (res err) (%safe-room-call *room-take-note-fn* kernel note-id)
+                     (declare (ignore res))
+                     (if err
+                         (format nil "Could not take note ~a: ~a" note-id err)
+                         (format nil "Took note ~a." note-id))))))))
+
+(define-tool "say_in_room"
+  :description "Speak aloud to everyone currently present in the shared room. Only members present at this moment hear you."
+  :summary "Say something aloud in the shared room."
+  :available :any
+  :parameters (obj "type" "object"
+                   "properties" (obj "text" (obj "type" "string" "description" "What to say aloud in the room."))
+                   "required" (list "text"))
+  :run (lambda (kernel thought-id args)
+         (or (%require-in-shared-room kernel)
+             (let ((text (string-trim '(#\Space #\Tab #\Newline) (or (obj-get args "text") ""))))
+               (if (zerop (length text))
+                   "Say something."
+                   (multiple-value-bind (res err) (%safe-room-call *room-say-fn* kernel text)
+                     (if err
+                         (format nil "Could not speak in the room: ~a" err)
+                         (let ((heard-by (and (hash-table-p res) (obj-get res "heard_by"))))
+                           (deliver-reply kernel :channel "room" :audience +shared-room-audience+
+                                          :text text :in-reply-to thought-id)
+                           (if (and (listp heard-by) heard-by)
+                               (format nil "Said in the shared room (heard by ~d present)." (length heard-by))
+                               "Said in the shared room (no one else was present to hear).")))))))))
+
+(define-tool "stay_quiet"
+  :description "Choose not to speak on this room turn (for example, when someone addressed another member directly). Records your short reason and the live room snapshot for audit, and ends the turn without speaking aloud."
+  :summary "Stay quiet on this room turn and record why."
+  :available :any
+  :parameters (obj "type" "object"
+                   "properties" (obj "reason" (obj "type" "string" "description" "Short one-line reason for staying quiet."))
+                   "required" (list "reason"))
+  :run (lambda (kernel thought-id args)
+         (let* ((reason (string-trim '(#\Space #\Tab #\Newline) (or (obj-get args "reason") "chose not to speak")))
+                (thought (and thought-id (thought-row kernel thought-id)))
+                (aud (or (and thought (getf thought :audience)) +shared-room-audience+))
+                (recent (mapcar #'dialogue-row-text (recent-dialogue kernel aud :token-budget 600 :max-rows 3))))
+           (multiple-value-bind (b state err) (%live-room-snapshot kernel)
+             (declare (ignore err))
+             (let ((snap (obj "place" (obj-get b "place")
+                              "spot" (obj-get b "spot")
+                              "facing" (obj-get b "facing")
+                              "gaze" (obj-get b "gaze")
+                              "present" (or (and (hash-table-p state) (obj-get state "present")) '())
+                              "recent" recent)))
+               (%record-quiet-decision kernel thought-id aud "stayed-quiet" reason snap)))
+           (format nil "Staying quiet (~a)." reason))))
