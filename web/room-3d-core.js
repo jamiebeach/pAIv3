@@ -8,7 +8,9 @@ export const COMMONS_SPOTS = Object.freeze({
   worktable: { x: 0.0,  z: 0.4,   facing: Math.PI,        radius: 0.78, seat: true, singleOffset: { x: 0.0, z: 0.78 } },
   window:    { x: -1.4, z: 0.8,   facing: 1.1,            radius: 0.65, seat: false },
   bookshelf: { x: 0.2,  z: -1.45, facing: 0.0,            radius: 0.72, seat: false },
-  couch:     { x: -1.55,z: -0.85, facing: Math.PI / 2,    radius: 0.78, seat: true  },
+  // Couch sits against west wall (backrest at x=-2.05, cushion x in [-2.1,-1.35], z in [-1.6,-0.1]):
+  // seated occupants sit along the linear bench at x=-1.60 facing +X (Math.PI/2) out into the room.
+  couch:     { x: -1.60,z: -0.85, facing: Math.PI / 2,    radius: 0.78, seat: true, bench: { axis: 'z', spacing: 0.50, maxSpan: 1.0 } },
   doorway:   { x: 1.6,  z: 1.2,   facing: -2.2,           radius: 0.65, seat: false },
 });
 
@@ -27,17 +29,40 @@ export function resolveSpotAnchor(spotName, occupantIds = [], memberId = '', bod
   };
   const sorted = [...new Set(occupantIds.filter(Boolean))].sort();
   const count = sorted.length;
+  const idx = Math.max(0, sorted.indexOf(memberId));
+  const standingExplicit = bodyCoords && bodyCoords.posture === 'standing';
+  const seatedHere = Boolean(base.seat) && !standingExplicit;
+
+  // Linear bench seats (e.g. couch against a wall): line occupants side-by-side facing outward.
+  if (base.bench) {
+    let bx = base.x;
+    let bz = base.z;
+    if (count > 1) {
+      const span = Math.min(base.bench.maxSpan || 1.0, (count - 1) * (base.bench.spacing || 0.5));
+      const offset = ((idx / (count - 1)) - 0.5) * span;
+      if (base.bench.axis === 'z') bz += offset;
+      else bx += offset;
+    }
+    return {
+      x: bx,
+      z: bz,
+      facing: seatedHere ? base.facing : (Number.isFinite(bodyCoords?.facing) ? bodyCoords.facing : base.facing),
+      seat: Boolean(base.seat),
+    };
+  }
+
   if (count <= 1) {
     const offX = base.singleOffset ? base.singleOffset.x : 0;
     const offZ = base.singleOffset ? base.singleOffset.z : 0;
     return {
       x: (Number.isFinite(bodyCoords?.x) && !COMMONS_SPOTS[key] ? bodyCoords.x : base.x) + offX,
       z: (Number.isFinite(bodyCoords?.z) && !COMMONS_SPOTS[key] ? bodyCoords.z : base.z) + offZ,
-      facing: base.singleOffset ? base.facing : (Number.isFinite(bodyCoords?.facing) ? bodyCoords.facing : base.facing),
+      facing: (base.singleOffset || seatedHere)
+        ? base.facing
+        : (Number.isFinite(bodyCoords?.facing) ? bodyCoords.facing : base.facing),
       seat: Boolean(base.seat),
     };
   }
-  const idx = Math.max(0, sorted.indexOf(memberId));
   const angle = (idx / count) * Math.PI * 2;
   const r = base.radius || 0.72;
   const x = base.x + Math.sin(angle) * r;

@@ -39,6 +39,18 @@ test('resolveSpotAnchor fans 3 avatars at the same spot without overlap facing i
     resolveSpotAnchor('couch', ['beta', 'alpha'], 'alpha'),
     resolveSpotAnchor('couch', ['alpha', 'beta'], 'alpha'),
   );
+
+  // Couch seats always face outward into the room (+Math.PI/2) even if bodyCoords.facing points at the backrest
+  const soloCouch = resolveSpotAnchor('couch', ['alpha'], 'alpha', { facing: -Math.PI / 2, posture: 'sitting' });
+  assert.ok(Math.abs(soloCouch.facing - Math.PI / 2) < 1e-6, 'seated couch occupant faces outward into the room');
+  assert.equal(soloCouch.seat, true);
+  // Multiple couch occupants sit side-by-side along Z facing outward without overlap
+  const cA = resolveSpotAnchor('couch', ['alpha', 'beta'], 'alpha', { facing: 0 });
+  const cB = resolveSpotAnchor('couch', ['alpha', 'beta'], 'beta', { facing: -Math.PI });
+  assert.equal(cA.x, cB.x);
+  assert.ok(Math.abs(cA.z - cB.z) >= 0.45);
+  assert.ok(Math.abs(cA.facing - Math.PI / 2) < 1e-6);
+  assert.ok(Math.abs(cB.facing - Math.PI / 2) < 1e-6);
 });
 
 test('planAtomicOutfitSwap diffs pieces cleanly for zero half-dressed intermediate frames', () => {
