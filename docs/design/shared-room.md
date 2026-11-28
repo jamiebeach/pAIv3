@@ -72,6 +72,11 @@ A small service in its own container, beside the agents, holding:
 - **State with nobody looking.** The room advances on read (lamp, light,
   time of day), as the Nov 22 design says of places.
 
+**The operator in the room (the operator, 2026-11-27).** When he watches, he is
+present, as a member like any other: shown to everyone there, hearing what
+is said, and able to speak, so everyone present hears him. There is no
+hidden watching: "they should be made aware of my presence."
+
 A browser viewing the room never holds fleet secrets: the service serves the
 read-only viewer stream (room state, and each present agent's public model
 and outfit references, fetched from her kernel over the fleet link), gated by
