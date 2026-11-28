@@ -355,7 +355,8 @@ CUED lists paused ones that what is in front of their bears on."
 (defun %asked-by (kernel thought-id)
   (let* ((th (and thought-id (thought-row kernel thought-id))) (aud (getf th :audience)))
     (cond ((and th (member (getf th :origin) '("responding") :test #'equal) (equal aud "operator")) "the operator")
-          ((and (stringp aud) (uiop:string-prefix-p "peer:" aud)) (format nil "a crewmate (~a)" (subseq aud 5)))
+          ((pai-v3.mind:peer-audience-p aud) (format nil "a crewmate (~a)" (subseq aud 5)))
+          ((pai-v3.mind:room-audience-p aud) "the shared room")
           (t "self"))))
 
 (defun %strings (v) (remove-if-not (lambda (x) (and (stringp x) (plusp (length x)))) (coerce (or v '()) 'list)))

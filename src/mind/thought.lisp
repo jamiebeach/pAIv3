@@ -569,7 +569,7 @@ thought, and never a problem when the judgment fails."
          (text (string-trim '(#\Space #\Newline #\Tab) (or (obj-get reply "content") "")))
          (audience (getf thought :audience))
          (announce (and (<= (length text) *announce-most-chars*)
-                        (or (equal audience "operator") (and (> (length audience) 5) (string= "peer:" audience :end2 5)))))
+                        (or (equal audience "operator") (peer-audience-p audience) (room-audience-p audience))))
          (grounding (equal audience "operator"))
          (perceived (and grounding (eq t (setting kernel "thought.announce_check.senses")) (ignore-errors (perceived-now kernel))))
          ;; Asked only when a call was refused and not recovered: free otherwise.

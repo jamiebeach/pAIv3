@@ -68,10 +68,9 @@ requests of one another are the crew's ordinary business, not outside content.")
 (defun %screened-source-p (kernel thought)
   (let ((a (getf thought :audience)))
     (and (not (getf thought :communicating))
-         (or (equal a "external")
-             (room-audience-p a)
-             (and (peer-audience-p a)
-                  (not (funcall *crew-peer-p* kernel (subseq a 5))))))))
+         (non-operator-audience-p a)
+         (not (and (peer-audience-p a)
+                   (funcall *crew-peer-p* kernel (subseq a 5)))))))
 
 (defun %screen-profile (kernel)
   (or *decision-profile*

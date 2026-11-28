@@ -114,6 +114,12 @@
             "room thoughts read under room audience, never operator")
         (is (pai-v3.mind::outside-content-p k thought) "room audience is outside content")
         (is (pai-v3.mind::%screened-source-p k thought) "room audience trips injection screen")
+        ;; Fail-closed check: any unknown future non-operator prefix is also gated automatically
+        (let* ((fut-id (request-thought k "responding" "Unknown audience turn" :audience "guest:future"))
+               (fut (thought-row k fut-id)))
+          (is (non-operator-audience-p "guest:future"))
+          (is (pai-v3.mind::outside-content-p k fut) "future non-operator prefix is outside content by default")
+          (is (pai-v3.mind::%screened-source-p k fut) "future non-operator prefix is injection-screened by default"))
         (is (equal '("peers" "public") (sensitivities-for k +shared-room-audience+))
             "room audience receives peers+public sensitivities only")
         ;; Code tools and operator-only tools withheld; room tools available

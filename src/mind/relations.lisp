@@ -16,7 +16,7 @@
 
 (defun %relation-who (audience)
   (and (stringp audience)
-       (or (equal audience "operator") (and (> (length audience) 5) (string= "peer:" audience :end2 5)))
+       (or (equal audience "operator") (peer-audience-p audience))
        audience))
 
 (defun %forum-who (author-id)

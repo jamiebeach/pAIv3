@@ -349,7 +349,7 @@ own contact relieves the drive's full satisfaction_drop.")
                              at at-iso))))
         ((string= type "turn.received")
          (let ((audience (obj-get p "audience")))
-           (when (and (stringp audience) (or (equal audience "operator") (and (> (length audience) 5) (string= "peer:" audience :end2 5))))
+           (when (and (stringp audience) (or (equal audience "operator") (peer-audience-p audience) (room-audience-p audience)))
              (%note-contact db at-iso)))
          (when (equal "operator" (obj-get p "audience"))
            (sql-exec db "INSERT INTO affect_now(kind,name,value,as_of) VALUES('anchor','operator_spoke',0,?1) ON CONFLICT(kind,name) DO UPDATE SET as_of=excluded.as_of"

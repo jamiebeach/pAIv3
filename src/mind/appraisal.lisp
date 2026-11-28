@@ -73,7 +73,7 @@
 (defun request-affect-appraisal (kernel source audience speaker text key &key context)
   "Called only by verified intake adapters; identity never comes from model output."
   (when (and (eq t (setting kernel "affect.appraisal.enabled"))
-             (or (equal audience "operator") (and (> (length audience) 5) (string= "peer:" audience :end2 5)))
+             (or (equal audience "operator") (peer-audience-p audience) (room-audience-p audience))
              (not (appraisal-row kernel key)))
     (let* ((clipped (%appraisal-clip text 6000))
            (prior (if (equal audience "operator")

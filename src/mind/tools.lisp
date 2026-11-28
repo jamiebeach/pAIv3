@@ -77,6 +77,12 @@ defines for itself is always operator-trust and never core.")
        (or (string= audience "room")
            (and (> (length audience) 5) (string= "room:" audience :end2 5)))))
 
+(defun non-operator-audience-p (audience)
+  "Fail-closed gate predicate (Dagney #249 / Angel #247 / Specter #248): true for
+any audience other than \"operator\", so every future non-operator prefix is gated
+by default in outside-content-p and %screened-source-p."
+  (and (stringp audience) (plusp (length audience)) (not (equal audience "operator"))))
+
 (defun private-initiative-p (thought)
   "Every stimulus is considered privately; communication is a separate phase."
   (and thought (not (getf thought :communicating))))
@@ -126,9 +132,7 @@ reading a connector's tools when due.")
 (defun outside-content-p (kernel thought)
   "True when THOUGHT, or the thought it belongs to, has taken in outside
 content: woken by it, or having called a tool that brings it in."
-  (or (equal "external" (getf thought :audience))
-      (peer-audience-p (getf thought :audience))
-      (room-audience-p (getf thought :audience))
+  (or (non-operator-audience-p (getf thought :audience))
       (let ((tools (append (remove-if-not #'stringp (setting kernel "safety.outside_content_tools"))
                            (loop for source in *outside-tool-sources* append (ignore-errors (funcall source))))))
         (and tools
