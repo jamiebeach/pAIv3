@@ -24,6 +24,8 @@
   (with-room (k heard)
     (pai-v3.api::room-join k "p-alpha")
     (pai-v3.api::room-join k "p-beta")
+    (is (equal "arrived" (obj-get (cdr (first heard)) "kind")) "Alpha was told Beta came in")
+    (setf heard '())
     (let ((r (pai-v3.api::room-say k "p-alpha" "The lamp is on, come sit.")))
       (is (equal '("p-beta") (obj-get r "heard_by")) "Beta, present, hears it; the speaker is not sent her own words"))
     (is (= 1 (length heard)))
@@ -77,6 +79,24 @@
     (is (equal '("p-alpha") (mapcar #'first (pai-v3.api::room-present k))) "Beta went quiet past the limit and is shown gone")
     (is (equal "gone" (obj-get (event-payload (event-by-id k (first (latest-event-ids k "room.left" 1)))) "why")))
     (signals pai-v3.api::room-error (pai-v3.api::room-here k "p-beta") "she must join again")))
+
+(deftest everyone-present-is-told-who-came-in-the-operator-too
+  ;; the operator, 2026-11-27: "they should be made aware of my presence."
+  (with-room (k heard)
+    (change-setting k "operator.name" "Sam" :origin *room-operator*)
+    (pai-v3.api::room-join k "p-alpha")
+    (pai-v3.api::room-join k "operator")
+    (let ((told (find "p-alpha" heard :key #'car :test #'equal)))
+      (is told "Alpha, present, is told")
+      (is (equal "arrived" (obj-get (cdr told) "kind")))
+      (is (equal "Sam" (obj-get (cdr told) "name")) "by the operator's name"))
+    (setf heard '())
+    (pai-v3.api::room-say k "operator" "Hello, both of you.")
+    (is (equal "said" (obj-get (cdr (first heard)) "kind")))
+    (is (equal "Sam" (obj-get (cdr (first heard)) "name")))
+    (setf heard '())
+    (pai-v3.api::room-leave k "operator")
+    (is (equal "left" (obj-get (cdr (first heard)) "kind")) "and told when he goes")))
 
 (deftest only-the-room-instance-answers
   (with-temp-kernel (k)

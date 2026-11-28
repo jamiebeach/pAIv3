@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#101216">
+<title>The shared room</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<script src="/app-shell.js" defer></script>
+<style>
+  :root { color-scheme: dark light; --bg: #101216; --panel: #161a21; --fg: #e6e8ec; --muted: #9aa3b2; --line: #2a2f3a; --accent: #7aa2ff; }
+  @media (prefers-color-scheme: light) { :root { --bg: #f3f4f7; --panel: #ffffff; --fg: #1b1e24; --muted: #5b6575; --line: #d7dbe2; --accent: #2f5bd8; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: calc(12px + env(safe-area-inset-top)) 16px 32px; }
+  h1 { font-size: 20px; margin: 0 0 4px; }
+  h2 { font-size: 15px; margin: 22px 0 8px; }
+  .sub, .muted { color: var(--muted); font-size: 13px; }
+  .who { display: flex; gap: 8px; flex-wrap: wrap; }
+  .who span { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 2px 10px; }
+  .who span.you { border-color: var(--accent); }
+  .item { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 12px; margin: 0 0 6px; overflow-wrap: anywhere; }
+  .line .name { font-weight: 600; }
+  .line .at, .event { color: var(--muted); font-size: 12px; }
+  #heard { min-height: 120px; }
+  .row { display: flex; gap: 6px; margin-top: 8px; }
+  input { flex: 1; font: inherit; font-size: 16px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+  button { font: inherit; font-size: 14px; padding: 5px 12px; border: 1px solid var(--line); background: transparent; color: var(--fg); border-radius: 6px; cursor: pointer; }
+  button.primary { border-color: var(--accent); color: var(--accent); }
+  #status { min-height: 1.5em; color: var(--muted); }
+</style>
+</head>
+<body>
+<main>
+  <h1 id="title">The shared room</h1>
+  <p class="sub">While this page is open you are in the room: everyone here is told you came in, hears what you say, and you hear them. Closing it, you leave.</p>
+  <div id="status"></div>
+
+  <h2>Here now</h2>
+  <div class="who" id="who"></div>
+
+  <h2>Heard since you came in</h2>
+  <div id="heard"><p class="muted">Nothing yet. What was said before you came in is not here: the room keeps no transcript.</p></div>
+  <form class="row" id="say">
+    <input id="text" autocomplete="off" placeholder="Say something to everyone here">
+    <button class="primary" type="submit">Say</button>
+  </form>
+
+  <h2>Notes in the room</h2>
+  <div id="notes"></div>
+</main>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  const time = (iso) => { try { return new Date(iso).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}); } catch { return ''; } };
+  let first = true;
+
+  async function call(path, body) {
+    const r = await fetch('/api/room/' + path, body === undefined ? {} :
+      {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body), keepalive: path === 'leave'});
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+    return j;
+  }
+
+  function show(state) {
+    $('title').textContent = state.room ? state.room[0].toUpperCase() + state.room.slice(1) : 'The shared room';
+    $('who').innerHTML = (state.present || []).map((p) =>
+      `<span class="${p.member === 'operator' ? 'you' : ''}">${esc(p.name)}${p.member === 'operator' ? ' (you)' : ''}</span>`).join('') ||
+      '<span class="muted">No one</span>';
+    const notes = state.notes || [];
+    $('notes').innerHTML = notes.length ? notes.map((n) =>
+      `<div class="item"><div>A note from <b>${esc(n.from)}</b>${n.spot ? ' on the ' + esc(n.spot) : ''}, left ${esc(time(n.left_at))}</div>
+       <div class="row"><button data-note="${esc(n.note_id)}">Read it</button></div><div class="text" id="t-${esc(n.note_id)}"></div></div>`).join('')
+      : '<p class="muted">No notes lying about.</p>';
+  }
+
+  function heard(html) {
+    if (first) { $('heard').innerHTML = ''; first = false; }
+    $('heard').insertAdjacentHTML('beforeend', html);
+    $('heard').lastElementChild.scrollIntoView({block: 'nearest'});
+  }
+
+  async function refresh() { try { show(await call('state')); } catch (e) { $('status').textContent = e.message; } }
+
+  $('notes').addEventListener('click', async (ev) => {
+    const id = ev.target.dataset && ev.target.dataset.note;
+    if (!id) return;
+    try { const n = await call('read-note', {note_id: id}); $('t-' + id).textContent = n.text; }
+    catch (e) { $('status').textContent = e.message; }
+  });
+
+  $('say').addEventListener('submit', async (ev) => {
+    ev.preventDefault();
+    const text = $('text').value.trim();
+    if (!text) return;
+    try {
+      const r = await call('say', {text});
+      heard(`<div class="item line"><span class="name">You</span> <span class="at">${esc(time(new Date().toISOString()))}</span><div>${esc(text)}</div>
+             <div class="event">heard by ${(r.heard_by || []).length || 'no one'}</div></div>`);
+      $('text').value = '';
+    } catch (e) { $('status').textContent = e.message; }
+  });
+
+  const es = new EventSource('/v1/stream');
+  es.addEventListener('room', (ev) => {
+    const d = JSON.parse(ev.data);
+    if (d.kind === 'said') {
+      heard(`<div class="item line"><span class="name">${esc(d.name)}</span> <span class="at">${esc(time(d.at))}</span><div>${esc(d.text)}</div></div>`);
+    } else {
+      heard(`<div class="event">${esc(d.name)} ${d.kind === 'arrived' ? 'came in' : 'went out'} · ${esc(time(d.at))}</div>`);
+      refresh();
+    }
+  });
+
+  (async () => {
+    try { show(await call('join', {})); $('status').textContent = ''; }
+    catch (e) { $('status').textContent = 'Could not come in: ' + e.message; }
+    setInterval(() => call('here', {}).catch(() => call('join', {}).then(show).catch(() => {})), 60000);
+    setInterval(refresh, 30000);
+  })();
+  window.addEventListener('pagehide', () => { call('leave', {}).catch(() => {}); });
+})();
+</script>
+</body>
+</html>

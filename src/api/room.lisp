@@ -87,18 +87,25 @@
 (defun room-present-p (kernel member)
   (and (sql-value (kernel-db kernel) "SELECT 1 FROM room_presence WHERE member=?1 LIMIT 1" member) t))
 
+(defparameter +room-operator+ "operator"
+  "The member id of the operator, in the room through his own signed-in page.")
+
 (defun %room-member-name (kernel member)
-  (or (second (fleet-peer kernel member)) member))
+  (if (equal member +room-operator+)
+      (let ((n (setting kernel "operator.name"))) (if (plusp (length n)) n "the operator"))
+      (or (second (fleet-peer kernel member)) member)))
 
 (defun room-join (kernel member)
   "MEMBER, a fleet peer, comes in. Joining again while present is a no-op."
   (unless (room-present-p kernel member)
-    (append! kernel "room.joined" (obj "member" member "name" (%room-member-name kernel member))))
+    (append! kernel "room.joined" (obj "member" member "name" (%room-member-name kernel member)))
+    (%room-arrival kernel member "arrived"))
   (room-state kernel member))
 
 (defun room-leave (kernel member &key (why "left"))
   (when (room-present-p kernel member)
-    (append! kernel "room.left" (obj "member" member "why" why)))
+    (append! kernel "room.left" (obj "member" member "why" why))
+    (%room-arrival kernel member "left"))
   (obj "status" "left"))
 
 (defun room-here (kernel member)
@@ -113,7 +120,8 @@ kernel that stopped answering leaves no frozen body behind."
   (when (eq t (setting kernel "room.serve"))
     (let ((cutoff (iso8601 (- (now) (setting kernel "room.gone_after_seconds")))))
       (dolist (row (sql-rows (kernel-db kernel) "SELECT member FROM room_presence WHERE seen_at<?1 LIMIT 50" cutoff))
-        (append! kernel "room.left" (obj "member" (first row) "why" "gone"))))))
+        (append! kernel "room.left" (obj "member" (first row) "why" "gone"))
+        (%room-arrival kernel (first row) "left")))))
 
 (pushnew 'room-sweep *periodic-hooks*)
 
@@ -121,9 +129,26 @@ kernel that stopped answering leaves no frozen body behind."
 
 (defvar *room-deliver*
   (lambda (kernel member payload)
-    (let ((peer (fleet-peer kernel member)))
-      (when peer (%fleet-http kernel (third peer) "/room/heard" payload :peer-id member :read-timeout 10))))
-  "(lambda (kernel member payload)): push one heard line to MEMBER's kernel.")
+    (if (equal member +room-operator+)
+        ;; The operator's page, over the stream every signed-in page reads.
+        (let ((agent (and (boundp '*agent*) (symbol-value '*agent*))))
+          (when agent (broadcast agent "room" payload)))
+        (let ((peer (fleet-peer kernel member)))
+          (when peer (%fleet-http kernel (third peer) "/room/heard" payload :peer-id member :read-timeout 10)))))
+  "(lambda (kernel member payload)): push one thing heard or seen to MEMBER.")
+
+(defun %room-tell (kernel members payload)
+  "Push PAYLOAD to each of MEMBERS; returns those it reached. Best effort,
+never queued: a member who cannot be reached simply misses it."
+  (loop for m in members
+        when (ignore-errors (funcall *room-deliver* kernel m payload) t) collect m))
+
+(defun %room-arrival (kernel member kind)
+  "Everyone present is told who came in or went out: no one is ever in the
+room unseen, the operator included (the operator, 2026-11-27)."
+  (%room-tell kernel (remove member (mapcar #'first (room-present kernel)) :test #'string=)
+              (obj "kind" kind "room" (setting kernel "room.name") "member" member
+                   "name" (%room-member-name kernel member) "at" (now-iso8601))))
 
 (defun room-say (kernel speaker text)
   "SPEAKER, present, says TEXT. It is recorded with who was present and pushed
@@ -137,13 +162,9 @@ to each of them but the speaker; returns who it reached. Nothing serves it again
   (let* ((present (mapcar #'first (room-present kernel)))
          (event (append! kernel "room.said" (obj "speaker" speaker "name" (%room-member-name kernel speaker)
                                                  "text" text "present" present)))
-         (line (obj "room" (setting kernel "room.name") "speaker" speaker "name" (%room-member-name kernel speaker)
-                    "text" text "at" (event-at event) "line_id" (event-id event)))
-         (reached '()))
-    (dolist (member (remove speaker present :test #'string=))
-      (when (ignore-errors (funcall *room-deliver* kernel member line) t)
-        (push member reached)))
-    (obj "status" "said" "heard_by" (nreverse reached))))
+         (line (obj "kind" "said" "room" (setting kernel "room.name") "speaker" speaker "name" (%room-member-name kernel speaker)
+                    "text" text "at" (event-at event) "line_id" (event-id event))))
+    (obj "status" "said" "heard_by" (%room-tell kernel (remove speaker present :test #'string=) line))))
 
 ;;; Notes
 
@@ -217,3 +238,23 @@ Never anything that was said."
           ((string= path "/room/take-note") (reply 200 (room-take-note kernel member (obj-get args "note_id"))))
           (t (reply 404 (obj "status" "not-found"))))
       (room-error (e) (reply 400 (obj "status" "rejected" "reason" (room-error-reason e)))))))
+
+;;; The operator's own page: present like any member (the operator, 2026-11-27)
+
+(defun room-operator-route (agent method path)
+  "The signed-in operator's /api/room/* calls on the room instance."
+  (let* ((k (agent-kernel agent))
+         (body (or (hunchentoot:raw-post-data :force-text t) ""))
+         (args (if (and (eq method :post) (plusp (length body))) (json-parse body) (obj))))
+    (handler-case
+        (cond
+          ((not (eq t (setting k "room.serve"))) (reply 404 (obj "error" "this agent is not the shared room")))
+          ((string= path "/api/room/state") (reply 200 (room-state k +room-operator+)))
+          ((not (eq method :post)) (reply 405 (obj "error" "use POST")))
+          ((string= path "/api/room/join") (reply 200 (room-join k +room-operator+)))
+          ((string= path "/api/room/leave") (reply 200 (room-leave k +room-operator+)))
+          ((string= path "/api/room/here") (reply 200 (room-here k +room-operator+)))
+          ((string= path "/api/room/say") (reply 200 (room-say k +room-operator+ (obj-get args "text"))))
+          ((string= path "/api/room/read-note") (reply 200 (room-read-note k +room-operator+ (obj-get args "note_id"))))
+          (t (reply 404 (obj "error" "no such route"))))
+      (room-error (e) (reply 400 (obj "error" (room-error-reason e)))))))

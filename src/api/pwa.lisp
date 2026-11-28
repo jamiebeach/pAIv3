@@ -307,7 +307,7 @@ assets. Returns the compiler's output."
   '(("/" . "terminal.html") ("/terminal" . "terminal.html") ("/dashboard" . "observability.html")
     ("/graph" . "graph-explorer.html") ("/g" . "graph-explorer.html") ("/affect" . "affect.html")
     ("/notifications" . "notifications.html") ("/settings" . "settings.html")
-    ("/board-view" . "board.html") ("/artifacts" . "artifacts.html") ("/carried" . "carried.html") ("/secrets" . "secrets.html") ("/avatars" . "avatars.html") ("/stats" . "stats.html") ("/senses" . "senses.html"))
+    ("/board-view" . "board.html") ("/artifacts" . "artifacts.html") ("/carried" . "carried.html") ("/secrets" . "secrets.html") ("/avatars" . "avatars.html") ("/stats" . "stats.html") ("/senses" . "senses.html") ("/room-view" . "room.html"))
   "Pages that need a signed-in operator. /login is open.")
 
 (defun %named (name body)
@@ -902,6 +902,14 @@ check ran can be read from inside."
        (values (if (%signed-in agent)
                    (reply 200 (progress-report (agent-kernel agent)))
                    (reply 401 (obj "error" "not signed in")))
+               t))
+
+      ;; The shared room, on the instance that serves it (room.lisp).
+      ((uiop:string-prefix-p "/api/room/" path)
+       (values (let ((origin (%signed-in agent)))
+                 (cond ((null origin) (reply 401 (obj "error" "not signed in")))
+                       ((and (eq method :post) (not (same-origin-p agent))) (reply 403 (obj "error" (%refusal agent))))
+                       (t (room-operator-route agent method path))))
                t))
 
       ((uiop:string-prefix-p "/api/carried" path)
