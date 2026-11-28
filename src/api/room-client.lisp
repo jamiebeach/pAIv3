@@ -199,3 +199,20 @@ she is in it."
   (unless (and (stringp path) (< 0 (length path) 200) (not (search ".." path)))
     (%room-refuse "Name a file."))
   (and *room-asset-fn* (funcall *room-asset-fn* kernel path)))
+
+;;; Free time may go to the room (Angel, 2026-11-28: an aim only reaches the room
+;;; if free time sometimes goes there). One line, offered only when someone she
+;;; could talk to is there and she is not; a choice, never an instruction.
+
+(defun room-invitation (kernel)
+  (when (and (not (eq t (setting kernel "room.serve"))) (room-peer kernel) (not (%in-shared-room-p kernel)))
+    (let* ((state (ignore-errors (%room-state kernel)))
+           (me (fleet-agent-id kernel))
+           (others (and (hash-table-p state)
+                        (loop for p in (obj-get state "present")
+                              unless (equal (obj-get p "member") me) collect (obj-get p "name")))))
+      (when others
+        (format nil "The shared room: ~{~a~^ and ~} ~:[is~;are~] there now. If you would like company, you could go (enter_room) and bring something you are working on, or ask about theirs. Only if you want to; your own pursuits are just as good a use of this time."
+                others (cdr others))))))
+
+(pushnew 'room-invitation pai-v3.mind::*free-time-invitations*)

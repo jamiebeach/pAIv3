@@ -229,4 +229,26 @@ for every signed call, which the stub answers."
              (is (pai-v3.api::room-gate k "Beta" "Still there?") "the cap clears with time"))
         (setf (fdefinition 'pai-v3.mind::decide) orig-decide (fdefinition 'pai-v3.api::%room-gate-profile) orig-profile)))))
 
+(deftest free-time-is-invited-to-the-room-only-when-someone-is-there
+  ;; Angel, 2026-11-28: an aim only reaches the room if free time sometimes goes there.
+  (with-member (k calls)
+    (let ((present '()) (orig (fdefinition 'pai-v3.api::%fleet-http)) (me (pai-v3.api::fleet-agent-id k)))
+      (unwind-protect
+           (progn
+             (setf (fdefinition 'pai-v3.api::%fleet-http)
+                   (lambda (kernel address path payload &rest more) (declare (ignore kernel address payload more))
+                     (if (equal path "/room/state")
+                         (obj "present" (mapcar (lambda (p) (obj "member" (first p) "name" (second p))) present))
+                         (obj "status" "ok"))))
+             (is (null (pai-v3.api::room-invitation k)) "an empty room is not offered")
+             (setf present (list (list me "Me")))
+             (is (null (pai-v3.api::room-invitation k)) "nor a room with only herself in it")
+             (setf present (list (list "p-beta" "Beta") (list "p-gamma" "Gamma")))
+             (let ((line (pai-v3.api::room-invitation k)))
+               (is (search "Beta and Gamma are there now" line) line)
+               (is (search "Only if you want to" line) "an invitation, never an instruction"))
+             (pai-v3.mind:set-body-pose k :place "commons" :spot "worktable")
+             (is (null (pai-v3.api::room-invitation k)) "not when she is already in the room"))
+        (setf (fdefinition 'pai-v3.api::%fleet-http) orig)))))
+
 (run-suite "api-room")

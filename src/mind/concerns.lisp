@@ -480,6 +480,10 @@ once, ahead of the operator's grace period: its evidence is freshest now."
         when (and (stringp outcome) (plusp (length outcome)))
           collect (subseq outcome 0 (min 400 (length outcome)))))
 
+(defvar *free-time-invitations* '()
+  "Functions of the kernel, each returning a line (or NIL) offered in free time as
+one more thing she might do: the shared room when someone is there (room-client.lisp).")
+
 (defun %start-free-time (kernel)
   "Free time, about every quiet.free_time_minutes: the agent's own, for the
 world rather than itself, even with concerns and work open."
@@ -491,7 +495,11 @@ world rather than itself, even with concerns and work open."
                  (prompt (free-time-prompt (%recent-free-time kernel) (mapcar #'second (subseq seeds 0 (min 1 (length seeds))))))
                  ;; Their lanes, ranked, as invitations (v3-yua; src/mind/lanes.lisp).
                  (lanes (ignore-errors (funcall 'lanes-invitation kernel)))
-                 (id (request-thought kernel "introspection" (if lanes (format nil "~a~%~%~a" prompt lanes) prompt))))
+                 (others (loop for f in *free-time-invitations*
+                               for line = (ignore-errors (funcall f kernel))
+                               when (and (stringp line) (plusp (length line))) collect line))
+                 (id (request-thought kernel "introspection"
+                                      (format nil "~a~@[~%~%~a~]~{~%~%~a~}" prompt lanes others))))
             (append! kernel "quiet.ruminated" (obj "thought_id" id "free" t))
             id))))))
 
