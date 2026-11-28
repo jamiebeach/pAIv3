@@ -487,7 +487,10 @@ export class RoomStage {
     const w = Math.max(2, Math.floor(rect.width || this.canvas.clientWidth || 640));
     const h = Math.max(2, Math.floor(rect.height || this.canvas.clientHeight || 360));
     this.renderer.setSize(w, h, false);
-    this.camera.aspect = w / h;
+    const aspect = w / h;
+    this.camera.aspect = aspect;
+    // Widen vertical FOV slightly on portrait phones so the full room fits comfortably.
+    this.camera.fov = aspect < 1 ? Math.min(54, Math.round(34 / Math.pow(aspect, 0.52))) : 34;
     this.camera.updateProjectionMatrix();
   }
 

@@ -153,3 +153,28 @@ export function isWallObstructingCamera(camPos, wall, margin = 0.25) {
     ((camPos.z || 0) - wall.point.z) * wall.normal.z;
   return side <= margin;
 }
+
+/**
+ * Push a live room contribution into a bounded FIFO popup stack (max 2 by default).
+ * Truncates text to MAXCHARS with an ellipsis and evicts oldest entries first.
+ */
+export function pushFifoToast(queue = [], item = {}, maxItems = 2, maxChars = 120) {
+  const list = Array.isArray(queue) ? [...queue] : [];
+  const raw = String(item.text ?? '').replace(/\s+/g, ' ').trim();
+  const limit = Math.max(12, maxChars | 0);
+  const preview = raw.length > limit ? raw.slice(0, limit - 1).trimEnd() + '…' : raw;
+  const entry = {
+    id: item.id ?? `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+    speaker: String(item.speaker || 'Room'),
+    kind: item.kind === 'event' ? 'event' : 'said',
+    text: preview,
+    ttlMs: Math.max(5000, Math.min(9000, 4200 + preview.length * 45)),
+  };
+  list.push(entry);
+  const cap = Math.max(1, maxItems | 0);
+  const evicted = [];
+  while (list.length > cap) {
+    evicted.push(list.shift());
+  }
+  return { queue: list, evicted, entry };
+}

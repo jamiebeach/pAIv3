@@ -13,6 +13,7 @@ import {
   computeRoomMirrorCamera,
   computeHeadGlanceYaw,
   isWallObstructingCamera,
+  pushFifoToast,
 } from '../web/room-3d-core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -153,4 +154,22 @@ test('isWallObstructingCamera hides only walls between observer camera and room 
   for (const wall of Object.values(ROOM_WALLS)) {
     assert.equal(isWallObstructingCamera(insideCam, wall), false);
   }
+});
+
+test('pushFifoToast enforces FIFO max-2 stack and truncates long text cleanly', () => {
+  const r1 = pushFifoToast([], { id: 'a', speaker: 'Alpha', text: 'First short line.' }, 2, 40);
+  assert.equal(r1.queue.length, 1);
+  assert.equal(r1.evicted.length, 0);
+  assert.equal(r1.entry.text, 'First short line.');
+
+  const r2 = pushFifoToast(r1.queue, { id: 'b', speaker: 'Beta', text: 'Second   line   with extra   spaces that is way longer than forty characters total.' }, 2, 40);
+  assert.equal(r2.queue.length, 2);
+  assert.equal(r2.evicted.length, 0);
+  assert.ok(r2.entry.text.length <= 40);
+  assert.ok(r2.entry.text.endsWith('…'));
+
+  // 3rd toast forces oldest ('a') out FIFO, keeping ['b', 'c']
+  const r3 = pushFifoToast(r2.queue, { id: 'c', speaker: 'Gamma', text: 'Third arrives.' }, 2, 40);
+  assert.deepEqual(r3.evicted.map((x) => x.id), ['a']);
+  assert.deepEqual(r3.queue.map((x) => x.id), ['b', 'c']);
 });

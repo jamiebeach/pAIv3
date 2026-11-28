@@ -2,8 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#101216">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1218">
 <title>The shared room</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <script src="/app-shell.js" defer></script>
@@ -15,78 +15,370 @@
 } }
 </script>
 <style>
-  :root { color-scheme: dark light; --bg: #101216; --panel: #161a21; --fg: #e6e8ec; --muted: #9aa3b2; --line: #2a2f3a; --accent: #7aa2ff; }
-  @media (prefers-color-scheme: light) { :root { --bg: #f3f4f7; --panel: #ffffff; --fg: #1b1e24; --muted: #5b6575; --line: #d7dbe2; --accent: #2f5bd8; } }
+  :root {
+    color-scheme: dark;
+    --bg: #0f1218;
+    --glass: rgba(16, 20, 29, 0.80);
+    --glass-strong: rgba(16, 20, 29, 0.92);
+    --card: rgba(25, 31, 44, 0.86);
+    --fg: #edf0f5;
+    --muted: #98a3b5;
+    --line: rgba(148, 163, 184, 0.22);
+    --accent: #7aa2ff;
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--fg); font: 14px/1.5 system-ui, sans-serif; }
-  main { max-width: 1120px; margin: 0 auto; padding: calc(12px + env(safe-area-inset-top)) 16px 32px; }
-  .head-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
-  h1 { font-size: 20px; margin: 0 0 4px; }
-  h2 { font-size: 15px; margin: 18px 0 8px; }
-  .sub, .muted { color: var(--muted); font-size: 13px; }
-  .stage-wrap { position: relative; width: 100%; height: min(52vh, 460px); min-height: 280px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; background: #0f1218; margin: 12px 0 14px; }
+  html, body {
+    margin: 0;
+    width: 100%;
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--bg);
+    color: var(--fg);
+    font: 14px/1.45 system-ui, -apple-system, sans-serif;
+    overscroll-behavior: none;
+  }
+
+  /* Full-viewport 3D room background */
+  .stage-wrap {
+    position: fixed;
+    inset: 0;
+    z-index: 1;
+    background: var(--bg);
+  }
   .stage-wrap.hidden { display: none; }
   #room-canvas { width: 100%; height: 100%; display: block; touch-action: none; }
   #room-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-  .r3d-badge { position: absolute; left: 0; top: 0; padding: 2px 9px; border-radius: 999px; background: rgba(16, 20, 30, 0.84); border: 1px solid rgba(148, 163, 184, 0.35); color: #eef2f8; font-size: 12px; font-weight: 600; white-space: nowrap; transition: border-color .2s, box-shadow .2s; }
-  .r3d-badge.speaking { border-color: #7aa2ff; box-shadow: 0 0 12px rgba(122, 162, 255, 0.55); }
-  .stage-bar { position: absolute; right: 10px; bottom: 10px; display: flex; gap: 6px; z-index: 3; }
-  .stage-bar button { background: rgba(16, 20, 30, 0.8); color: #e6e8ec; border: 1px solid rgba(148, 163, 184, 0.35); font-size: 12px; padding: 4px 9px; border-radius: 6px; cursor: pointer; }
-  #mirror-modal { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72); display: none; align-items: center; justify-content: center; z-index: 20; padding: 16px; }
-  #mirror-modal.open { display: flex; }
-  #mirror-card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 12px; max-width: 440px; width: 100%; text-align: center; }
-  #mirror-card img { width: 100%; max-height: 70vh; object-fit: contain; border-radius: 8px; background: #0f1218; }
-  .who { display: flex; gap: 8px; flex-wrap: wrap; }
-  .who span { border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: 2px 10px; display: inline-flex; align-items: center; gap: 6px; }
+  .r3d-badge {
+    position: absolute; left: 0; top: 0;
+    padding: 2px 9px; border-radius: 999px;
+    background: rgba(16, 20, 30, 0.84);
+    border: 1px solid rgba(148, 163, 184, 0.35);
+    color: #eef2f8; font-size: 12px; font-weight: 600; white-space: nowrap;
+    transition: border-color .2s, box-shadow .2s;
+  }
+  .r3d-badge.speaking { border-color: var(--accent); box-shadow: 0 0 12px rgba(122, 162, 255, 0.55); }
+
+  /* Floating transparent top bar (also hosts app-shell.js menu button in .btns) */
+  #room-topbar {
+    position: fixed;
+    top: 0; left: 0; right: 0;
+    z-index: 15;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: calc(8px + env(safe-area-inset-top)) calc(10px + env(safe-area-inset-right)) 6px calc(10px + env(safe-area-inset-left));
+    pointer-events: none;
+  }
+  #room-topbar > * { pointer-events: auto; }
+  .top-pill {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 5px 11px; border-radius: 999px;
+    background: var(--glass); border: 1px solid var(--line);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    min-width: 0;
+  }
+  .top-pill h1 { margin: 0; font-size: 14px; font-weight: 650; white-space: nowrap; }
+  .top-pill .count { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .top-actions { display: inline-flex; align-items: center; gap: 6px; }
+  .top-actions .btns { display: inline-flex; align-items: center; }
+  .hud-btn {
+    background: var(--glass); color: var(--fg);
+    border: 1px solid var(--line); border-radius: 8px;
+    padding: 5px 9px; font: 12px/1.2 system-ui, sans-serif;
+    cursor: pointer; backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  }
+  .hud-btn:hover { border-color: var(--accent); }
+  #pai-menu-button {
+    background: var(--glass) !important;
+    border-color: var(--line) !important;
+    color: var(--fg) !important;
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+  }
+
+  /* Error / status banner (shown only when non-empty) */
+  #status {
+    position: fixed;
+    top: calc(48px + env(safe-area-inset-top));
+    left: 50%; transform: translateX(-50%);
+    z-index: 16;
+    max-width: min(92vw, 460px);
+    padding: 5px 12px; border-radius: 999px;
+    background: rgba(120, 32, 32, 0.9);
+    border: 1px solid rgba(248, 113, 113, 0.5);
+    color: #fee2e2; font-size: 12px; text-align: center;
+  }
+  #status:empty { display: none; }
+
+  /* Always-on top FIFO popup stack (max 2 in DOM, oldest evicted first) */
+  #toast-stack {
+    position: fixed;
+    top: calc(50px + env(safe-area-inset-top));
+    left: 50%; transform: translateX(-50%);
+    z-index: 14;
+    width: min(92vw, 440px);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    pointer-events: none;
+  }
+  .room-toast {
+    pointer-events: auto;
+    cursor: pointer;
+    padding: 7px 11px;
+    border-radius: 10px;
+    background: var(--glass-strong);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--accent);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+    box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
+    font-size: 13px; line-height: 1.35;
+    opacity: 1;
+    transform: translateY(0);
+    transition: opacity 0.32s ease, transform 0.32s ease;
+  }
+  .room-toast.event {
+    border-left-color: var(--muted);
+    color: var(--muted);
+    font-size: 12px;
+    padding: 5px 10px;
+  }
+  .room-toast .toast-who { font-weight: 650; color: var(--fg); margin-right: 5px; }
+  .room-toast .toast-text {
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+    overflow: hidden; overflow-wrap: anywhere;
+  }
+  .room-toast.fading { opacity: 0; transform: translateY(-6px); pointer-events: none; }
+
+  /* Collapsible bottom sheet (mobile: bottom 50%; minimized: flat closed tab) */
+  #chat-sheet {
+    position: fixed;
+    left: 0; right: 0; bottom: 0;
+    z-index: 12;
+    height: 50dvh;
+    max-height: calc(100dvh - 58px - env(safe-area-inset-top));
+    display: flex;
+    flex-direction: column;
+    background: var(--glass);
+    border-top: 1px solid var(--line);
+    border-radius: 14px 14px 0 0;
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 -8px 28px rgba(0, 0, 0, 0.38);
+    transition: height 0.22s ease, transform 0.22s ease;
+  }
+  #chat-sheet.minimized {
+    height: auto;
+    left: 50%; right: auto;
+    transform: translateX(-50%);
+    width: auto;
+    min-width: 170px;
+    max-width: 92vw;
+    border: 1px solid var(--line);
+    border-bottom: 0;
+    border-radius: 12px 12px 0 0;
+  }
+  #chat-sheet.minimized .sheet-body,
+  #chat-sheet.minimized .tab-btn { display: none; }
+
+  /* Closed/open toggle header bar */
+  .sheet-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 7px 12px;
+    border-bottom: 1px solid var(--line);
+    cursor: pointer;
+    user-select: none;
+    flex-shrink: 0;
+  }
+  #chat-sheet.minimized .sheet-head {
+    border-bottom: 0;
+    padding: 8px 14px calc(8px + env(safe-area-inset-bottom));
+  }
+  .sheet-title-row { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; white-space: nowrap; }
+  .unread-badge {
+    display: inline-flex; align-items: center; justify-content: center;
+    min-width: 18px; height: 18px; padding: 0 5px;
+    border-radius: 999px;
+    background: var(--accent); color: #0b1020;
+    font-size: 11px; font-weight: 700;
+  }
+  .unread-badge:empty { display: none; }
+  .sheet-tabs { display: inline-flex; align-items: center; gap: 5px; flex-shrink: 0; }
+  .tab-btn {
+    border: 1px solid var(--line); background: transparent; color: var(--muted);
+    border-radius: 999px; padding: 2px 9px; font-size: 12px; cursor: pointer; white-space: nowrap;
+  }
+  .tab-btn.active { border-color: var(--accent); color: var(--fg); background: rgba(122, 162, 255, 0.14); }
+  #sheet-toggle {
+    border: 1px solid var(--line); background: transparent; color: var(--fg);
+    border-radius: 6px; padding: 2px 8px; font-size: 12px; cursor: pointer;
+  }
+
+  .sheet-body {
+    flex: 1;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    padding: 6px 10px calc(8px + env(safe-area-inset-bottom));
+    gap: 6px;
+  }
+  .who {
+    display: flex; gap: 6px; overflow-x: auto; flex-shrink: 0;
+    padding-bottom: 2px; scrollbar-width: none;
+  }
+  .who::-webkit-scrollbar { display: none; }
+  .who span {
+    flex-shrink: 0;
+    border: 1px solid var(--line); background: var(--card);
+    border-radius: 999px; padding: 2px 9px; font-size: 12px;
+    display: inline-flex; align-items: center; gap: 5px;
+  }
   .who span.you { border-color: var(--accent); }
-  .who button.mini { border: 0; background: transparent; color: var(--accent); font-size: 12px; padding: 0 2px; cursor: pointer; }
-  .item { border: 1px solid var(--line); border-radius: 8px; background: var(--panel); padding: 8px 12px; margin: 0 0 6px; overflow-wrap: anywhere; }
+  .who button.mini {
+    border: 0; background: transparent; color: var(--accent);
+    font-size: 11px; padding: 0 2px; cursor: pointer;
+  }
+
+  .pane {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+    padding-right: 2px;
+  }
+  .pane.hidden { display: none; }
+  .muted { color: var(--muted); font-size: 12.5px; margin: 6px 2px; }
+  .item {
+    border: 1px solid var(--line); border-radius: 8px;
+    background: var(--card); padding: 7px 10px; margin: 0 0 6px;
+    overflow-wrap: anywhere;
+  }
   .line .name { font-weight: 600; }
-  .line .at, .event { color: var(--muted); font-size: 12px; }
-  #heard { min-height: 120px; }
-  .row { display: flex; gap: 6px; margin-top: 8px; }
-  input { flex: 1; font: inherit; font-size: 16px; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
-  button { font: inherit; font-size: 14px; padding: 5px 12px; border: 1px solid var(--line); background: transparent; color: var(--fg); border-radius: 6px; cursor: pointer; }
-  button.primary { border-color: var(--accent); color: var(--accent); }
-  #status { min-height: 1.5em; color: var(--muted); }
+  .line .at, .event { color: var(--muted); font-size: 11.5px; }
+
+  .say-row {
+    display: flex; gap: 6px; flex-shrink: 0;
+  }
+  .say-row input {
+    flex: 1; min-width: 0;
+    font: inherit; font-size: 16px;
+    color: var(--fg); background: rgba(11, 14, 21, 0.85);
+    border: 1px solid var(--line); border-radius: 8px;
+    padding: 7px 10px;
+  }
+  .say-row button {
+    font: inherit; font-size: 14px; padding: 6px 14px;
+    border: 1px solid var(--accent); background: rgba(122, 162, 255, 0.14);
+    color: var(--fg); border-radius: 8px; cursor: pointer;
+  }
+  .note-btn {
+    margin-top: 5px; font-size: 12px; padding: 3px 9px;
+    border: 1px solid var(--line); background: transparent; color: var(--fg);
+    border-radius: 6px; cursor: pointer;
+  }
+
+  /* When 3D is hidden, give the conversation sheet the full viewport */
+  body.no-3d #chat-sheet {
+    height: calc(100dvh - 50px - env(safe-area-inset-top));
+    max-height: none;
+    border-radius: 0;
+  }
+  body.no-3d #chat-sheet.minimized {
+    height: auto;
+  }
+
+  /* Wide desktop layout: dock open panel to right side so center 3D view stays clear */
+  @media (min-width: 920px) {
+    body:not(.no-3d) #chat-sheet:not(.minimized) {
+      left: auto;
+      right: 12px;
+      bottom: 12px;
+      top: calc(54px + env(safe-area-inset-top));
+      width: 370px;
+      height: auto;
+      max-height: none;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+    }
+    body:not(.no-3d) #toast-stack {
+      left: 16px;
+      transform: none;
+      width: min(420px, calc(100vw - 410px));
+    }
+  }
+
+  /* Room view snapshot modal */
+  #mirror-modal {
+    position: fixed; inset: 0; background: rgba(0, 0, 0, 0.72);
+    display: none; align-items: center; justify-content: center;
+    z-index: 30; padding: 16px;
+  }
+  #mirror-modal.open { display: flex; }
+  #mirror-card {
+    background: #161a21; border: 1px solid var(--line);
+    border-radius: 12px; padding: 12px; max-width: 440px; width: 100%; text-align: center;
+  }
+  #mirror-card .head-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  #mirror-card img { width: 100%; max-height: 70vh; object-fit: contain; border-radius: 8px; background: #0f1218; }
 </style>
 </head>
 <body>
-<main>
-  <div class="head-row">
-    <h1 id="title">The shared room</h1>
-    <button id="toggle-3d" type="button">Hide 3D</button>
-  </div>
-  <p class="sub">While this page is open you are in the room: everyone here is told you came in, hears what you say, and you hear them. Closing it, you leave.</p>
-  <div id="status"></div>
+<div class="stage-wrap" id="stage-wrap">
+  <canvas id="room-canvas"></canvas>
+  <div id="room-labels"></div>
+</div>
 
-  <div class="stage-wrap" id="stage-wrap">
-    <canvas id="room-canvas"></canvas>
-    <div id="room-labels"></div>
-    <div class="stage-bar">
-      <button id="reset-cam" type="button">Reset view</button>
+<header id="room-topbar">
+  <div class="top-pill">
+    <h1 id="title">The shared room</h1>
+    <span class="count" id="present-count"></span>
+  </div>
+  <div class="top-actions">
+    <button class="hud-btn" id="reset-cam" type="button" title="Reset 3D camera">Reset</button>
+    <button class="hud-btn" id="toggle-3d" type="button">Hide 3D</button>
+    <div class="btns"></div>
+  </div>
+</header>
+
+<div id="status" role="status"></div>
+<div id="toast-stack" aria-live="polite" aria-label="Recent room activity"></div>
+
+<section id="chat-sheet" aria-label="Room conversation">
+  <div class="sheet-head" id="sheet-head">
+    <div class="sheet-title-row">
+      <span id="sheet-label">Room chat</span>
+      <span class="unread-badge" id="unread-badge"></span>
+    </div>
+    <div class="sheet-tabs">
+      <button class="tab-btn active" id="tab-chat" type="button">Chat</button>
+      <button class="tab-btn" id="tab-notes" type="button">Notes</button>
+      <button id="sheet-toggle" type="button" aria-expanded="true" title="Minimize chat">▾</button>
     </div>
   </div>
 
-  <h2>Here now</h2>
-  <div class="who" id="who"></div>
-
-  <h2>Heard since you came in</h2>
-  <div id="heard"><p class="muted">Nothing yet. What was said before you came in is not here: the room keeps no transcript.</p></div>
-  <form class="row" id="say">
-    <input id="text" autocomplete="off" placeholder="Say something to everyone here">
-    <button class="primary" type="submit">Say</button>
-  </form>
-
-  <h2>Notes in the room</h2>
-  <div id="notes"></div>
-</main>
+  <div class="sheet-body">
+    <div class="who" id="who"></div>
+    <div class="pane" id="heard">
+      <p class="muted">You're in the room — everyone here hears what you say, and you hear them. Nothing from before you came in is kept.</p>
+    </div>
+    <div class="pane hidden" id="notes">
+      <p class="muted">No notes lying about.</p>
+    </div>
+    <form class="say-row" id="say">
+      <input id="text" autocomplete="off" placeholder="Say something to everyone here">
+      <button type="submit">Say</button>
+    </form>
+  </div>
+</section>
 
 <div id="mirror-modal" role="dialog" aria-label="Room view snapshot">
   <div id="mirror-card">
-    <div class="head-row" style="margin-bottom:8px;">
+    <div class="head-row">
       <strong id="mirror-title">Room view</strong>
-      <button id="mirror-close" type="button">Close</button>
+      <button class="hud-btn" id="mirror-close" type="button">Close</button>
     </div>
     <img id="mirror-img" alt="Room view snapshot">
   </div>
@@ -94,13 +386,20 @@
 
 <script type="module">
 import { RoomStage } from './room-3d.js';
+import { pushFifoToast } from './room-3d-core.js';
 
 (() => {
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
   const time = (iso) => { try { return new Date(iso).toLocaleTimeString([], {hour: '2-digit', minute: '2-digit'}); } catch { return ''; } };
+
   let first = true;
   let stage = null;
+  let minimized = false;
+  let unread = 0;
+  let activeTab = 'chat';
+  let toastQueue = [];
+  const toastNodes = new Map(); // id -> { el, fadeTimer, removeTimer }
 
   try {
     stage = new RoomStage({ canvas: $('room-canvas'), labelsEl: $('room-labels') });
@@ -108,11 +407,49 @@ import { RoomStage } from './room-3d.js';
   } catch (e) {
     console.warn('[room] 3D view unavailable:', e && e.message);
     $('stage-wrap').classList.add('hidden');
+    document.body.classList.add('no-3d');
   }
+
+  if (window.visualViewport) {
+    window.visualViewport.addEventListener('resize', () => { if (stage) stage.resize(); });
+  }
+
+  function setMinimized(next) {
+    minimized = Boolean(next);
+    $('chat-sheet').classList.toggle('minimized', minimized);
+    $('sheet-toggle').textContent = minimized ? '▴' : '▾';
+    $('sheet-toggle').setAttribute('aria-expanded', String(!minimized));
+    $('sheet-toggle').title = minimized ? 'Open chat' : 'Minimize chat';
+    if (!minimized) {
+      unread = 0;
+      $('unread-badge').textContent = '';
+      if (activeTab === 'chat') {
+        $('heard').scrollTop = $('heard').scrollHeight;
+      }
+    }
+  }
+
+  function setTab(tab) {
+    activeTab = tab;
+    $('tab-chat').classList.toggle('active', tab === 'chat');
+    $('tab-notes').classList.toggle('active', tab === 'notes');
+    $('heard').classList.toggle('hidden', tab !== 'chat');
+    $('notes').classList.toggle('hidden', tab !== 'notes');
+    if (minimized) setMinimized(false);
+  }
+
+  $('sheet-head').addEventListener('click', (ev) => {
+    if (ev.target.closest('.tab-btn')) return;
+    setMinimized(!minimized);
+  });
+  $('tab-chat').addEventListener('click', (ev) => { ev.stopPropagation(); setTab('chat'); });
+  $('tab-notes').addEventListener('click', (ev) => { ev.stopPropagation(); setTab('notes'); });
 
   $('toggle-3d').addEventListener('click', () => {
     const hidden = $('stage-wrap').classList.toggle('hidden');
+    document.body.classList.toggle('no-3d', hidden);
     $('toggle-3d').textContent = hidden ? 'Show 3D' : 'Hide 3D';
+    $('reset-cam').style.display = hidden ? 'none' : '';
     if (!hidden && stage) stage.resize();
   });
   $('reset-cam').addEventListener('click', () => {
@@ -124,6 +461,55 @@ import { RoomStage } from './room-3d.js';
   $('mirror-close').addEventListener('click', () => $('mirror-modal').classList.remove('open'));
   $('mirror-modal').addEventListener('click', (ev) => { if (ev.target === $('mirror-modal')) $('mirror-modal').classList.remove('open'); });
 
+  // Always-on top FIFO toast stack (max 2 popups in DOM, oldest evicted first)
+  function dismissToast(id, immediate = false) {
+    const rec = toastNodes.get(id);
+    if (!rec) return;
+    clearTimeout(rec.fadeTimer);
+    clearTimeout(rec.removeTimer);
+    toastQueue = toastQueue.filter((t) => t.id !== id);
+    if (immediate) {
+      rec.el.remove();
+      toastNodes.delete(id);
+    } else {
+      rec.el.classList.add('fading');
+      rec.removeTimer = setTimeout(() => {
+        rec.el.remove();
+        toastNodes.delete(id);
+      }, 340);
+    }
+  }
+
+  function showToast(speaker, text, kind = 'said') {
+    const res = pushFifoToast(toastQueue, { speaker, text, kind }, 2, 120);
+    toastQueue = res.queue;
+    for (const old of res.evicted) dismissToast(old.id, true);
+
+    const entry = res.entry;
+    const el = document.createElement('div');
+    el.className = 'room-toast' + (entry.kind === 'event' ? ' event' : '');
+    if (entry.kind === 'event') {
+      el.innerHTML = `<div class="toast-text">${esc(entry.text)}</div>`;
+    } else {
+      el.innerHTML = `<div class="toast-text"><span class="toast-who">${esc(entry.speaker)}:</span>${esc(entry.text)}</div>`;
+    }
+    el.addEventListener('click', () => {
+      dismissToast(entry.id, true);
+      setTab('chat');
+      setMinimized(false);
+    });
+    $('toast-stack').appendChild(el);
+
+    const rec = {
+      el,
+      fadeTimer: setTimeout(() => dismissToast(entry.id, false), entry.ttlMs),
+      removeTimer: null,
+    };
+    toastNodes.set(entry.id, rec);
+  }
+
+  window.roomShowToast = showToast;
+
   async function call(path, body) {
     const r = await fetch('/api/room/' + path, body === undefined ? {} :
       {method: 'POST', headers: {'Content-Type': 'application/json', 'X-PAI-Request': 'same-origin'}, body: JSON.stringify(body), keepalive: path === 'leave'});
@@ -133,8 +519,12 @@ import { RoomStage } from './room-3d.js';
   }
 
   function show(state) {
-    $('title').textContent = state.room ? state.room[0].toUpperCase() + state.room.slice(1) : 'The shared room';
-    $('who').innerHTML = (state.present || []).map((p) => {
+    const roomName = state.room ? state.room[0].toUpperCase() + state.room.slice(1) : 'The shared room';
+    $('title').textContent = roomName;
+    const present = state.present || [];
+    $('present-count').textContent = present.length ? `${present.length} here` : 'empty';
+    $('sheet-label').textContent = present.length ? `${roomName} · ${present.length} here` : roomName;
+    $('who').innerHTML = present.map((p) => {
       const isYou = p.member === 'operator';
       const actions = isYou ? '' :
         `<button class="mini" data-focus="${esc(p.member)}" title="Focus camera">focus</button>` +
@@ -142,9 +532,10 @@ import { RoomStage } from './room-3d.js';
       return `<span class="${isYou ? 'you' : ''}">${esc(p.name)}${isYou ? ' (you)' : ''}${actions}</span>`;
     }).join('') || '<span class="muted">No one</span>';
     const notes = state.notes || [];
+    $('tab-notes').textContent = notes.length ? `Notes (${notes.length})` : 'Notes';
     $('notes').innerHTML = notes.length ? notes.map((n) =>
       `<div class="item"><div>A note from <b>${esc(n.from)}</b>${n.spot ? ' on the ' + esc(n.spot) : ''}, left ${esc(time(n.left_at))}</div>
-       <div class="row"><button data-note="${esc(n.note_id)}">Read it</button></div><div class="text" id="t-${esc(n.note_id)}"></div></div>`).join('')
+       <div><button class="note-btn" data-note="${esc(n.note_id)}">Read it</button></div><div class="text" id="t-${esc(n.note_id)}"></div></div>`).join('')
       : '<p class="muted">No notes lying about.</p>';
   }
 
@@ -163,10 +554,18 @@ import { RoomStage } from './room-3d.js';
     }
   });
 
-  function heard(html) {
-    if (first) { $('heard').innerHTML = ''; first = false; }
-    $('heard').insertAdjacentHTML('beforeend', html);
-    $('heard').lastElementChild.scrollIntoView({block: 'nearest'});
+  function heard(html, countUnread = true) {
+    const box = $('heard');
+    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 64;
+    if (first) { box.innerHTML = ''; first = false; }
+    box.insertAdjacentHTML('beforeend', html);
+    if (nearBottom && !minimized && activeTab === 'chat') {
+      box.scrollTop = box.scrollHeight;
+    }
+    if (countUnread && minimized) {
+      unread++;
+      $('unread-badge').textContent = String(unread);
+    }
   }
 
   async function refreshAvatars() {
@@ -196,7 +595,8 @@ import { RoomStage } from './room-3d.js';
     try {
       const r = await call('say', {text});
       heard(`<div class="item line"><span class="name">You</span> <span class="at">${esc(time(new Date().toISOString()))}</span><div>${esc(text)}</div>
-             <div class="event">heard by ${(r.heard_by || []).length || 'no one'}</div></div>`);
+             <div class="event">heard by ${(r.heard_by || []).length || 'no one'}</div></div>`, false);
+      showToast('You', text, 'said');
       $('text').value = '';
     } catch (e) { $('status').textContent = e.message; }
   });
@@ -206,9 +606,12 @@ import { RoomStage } from './room-3d.js';
     const d = JSON.parse(ev.data);
     if (d.kind === 'said') {
       heard(`<div class="item line"><span class="name">${esc(d.name)}</span> <span class="at">${esc(time(d.at))}</span><div>${esc(d.text)}</div></div>`);
+      showToast(d.name || 'Someone', d.text || '', 'said');
       if (stage && d.speaker) stage.pulseSpeech(d.speaker, d.text);
     } else {
-      heard(`<div class="event">${esc(d.name)} ${d.kind === 'arrived' ? 'came in' : 'went out'} · ${esc(time(d.at))}</div>`);
+      const msg = `${d.name} ${d.kind === 'arrived' ? 'came in' : 'went out'}`;
+      heard(`<div class="event">${esc(msg)} · ${esc(time(d.at))}</div>`);
+      showToast('Room', msg, 'event');
       refresh();
     }
   });
