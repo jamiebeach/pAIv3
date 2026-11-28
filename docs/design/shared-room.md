@@ -150,8 +150,8 @@ until built and tested (Aria).
 4. **The fast layer: floor gate and reflexes.** Event-driven only, never on
    a clock: it fires on `room.said`, `room.joined`, `room.left` and (with
    private places) `place.knock`. Movement is a percept, never a wake (Angel). Before
-   a full thought, a small local judgement (the same local model the agents
-   already use; nothing remote) sees the room block and the last two or
+   a full thought, a quick judgement by the same decisions judge the agents
+   already use for their other screens (zero retention, about 0.2 s; room.gate.profile) sees the room block and the last two or
    three utterances and decides `wake_thought` or `listen_quietly`.
    - It is biased to wake. Waking when she needn't have is recoverable;
      staying silent when she was addressed is a lost turn (Aria).
