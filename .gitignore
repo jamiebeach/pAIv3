@@ -6,3 +6,4 @@ __pycache__/
 /private/
 dist/
 services/relay-hub/.wrangler/
+/services/gateway/config-specter.json
