@@ -8,7 +8,7 @@
 ;;;   with verified structural role (operator vs peer; never hidden watching),
 ;;;   and notes as visible objects without their text.
 ;;; - Room tools (enter_room, leave_room, move_to, face, interact, read_note,
-;;;   leave_note, take_note, say_in_room, stay_quiet): every tool re-reads live
+;;;   leave_room_note, take_note, say_in_room, stay_quiet): every tool re-reads live
 ;;;   body and room state at the moment of the call, never trusting the wake-time
 ;;;   slot. Wave 2 scopes enter/leave to the shared room ("commons") only;
 ;;;   private places and knocking arrive with D6.
@@ -504,16 +504,44 @@ interrupts active working/unfinished posture. Never runs on a clock or on moveme
 
 ;;; Room speech delivery at end of a responding room thought
 
+(defun %said-in-room-p (kernel thought-id)
+  "True when THOUGHT-ID already spoke with say_in_room."
+  (and thought-id
+       (sql-value (kernel-db kernel)
+                  "SELECT 1 FROM thought_steps WHERE thought_id=?1 AND kind='tool_call' AND tool='say_in_room' LIMIT 1"
+                  thought-id)
+       t))
+
+;; A reply that only says it is staying quiet (the operator, 2026-11-28: "Staying
+;; quiet — a thank-you needs no reply" was said aloud, several times). Only
+;; that opening, so a reply that merely mentions quiet is still said.
+(defparameter +quiet-narration+
+  "^\\W*(i'?m |i am |i'?ll |i will |choosing to |i'?d rather )?(stay(ing)? quiet|keep(ing)? quiet|stay(ing)? silent)\\b\\W*")
+
+(defun %quiet-narration (text)
+  "The reason, or \"\", when TEXT only says it is staying quiet; else NIL."
+  (multiple-value-bind (start end)
+      (cl-ppcre:scan (cl-ppcre:create-scanner +quiet-narration+ :case-insensitive-mode t) text)
+    (and start (string-trim '(#\Space #\Newline #\Tab #\. #\( #\)) (subseq text end)))))
+
 (defun deliver-room-speech (kernel thought text)
   "Called from THOUGHT.LISP ANSWER for responding room-audience thoughts.
 If stay_quiet was called on this thought, suppresses speech and returns
 \"stayed-quiet\". Otherwise pushes TEXT to the room via *room-say-fn* and
 records reply.delivered under the room audience."
-  (let ((tid (getf thought :id))
-        (trimmed (string-trim '(#\Space #\Newline #\Tab) (or text ""))))
+  (let* ((tid (getf thought :id))
+         (trimmed (string-trim '(#\Space #\Newline #\Tab) (strip-turn-time-echo (or text ""))))
+         (quiet (and (plusp (length trimmed)) (%quiet-narration trimmed))))
     (cond
       ((room-quiet-p kernel tid) "stayed-quiet")
       ((zerop (length trimmed)) "concluded")
+      ;; Already said with say_in_room: the final text is its wrap-up, not more
+      ;; speech (Specter said the same thing twice in one thought, 2026-11-28).
+      ((%said-in-room-p kernel tid) "concluded")
+      (quiet
+       (%record-quiet-decision kernel tid (getf thought :audience) "stayed-quiet"
+                               (if (plusp (length quiet)) quiet "chose not to speak") nil)
+       "stayed-quiet")
       (t
        (multiple-value-bind (res err) (%safe-room-call *room-say-fn* kernel trimmed)
          (declare (ignore res))
@@ -698,7 +726,7 @@ records reply.delivered under the room audience."
                                       (obj-get res "left_at") "earlier")
                                   (or (obj-get res "text") ""))))))))))
 
-(define-tool "leave_note"
+(define-tool "leave_room_note"
   :description "Leave a signed note in the shared room so someone arriving later can read it. You must be in the shared room to leave a note."
   :summary "Leave a note in the shared room."
   :available :any
@@ -748,9 +776,14 @@ records reply.delivered under the room audience."
                    "required" (list "text"))
   :run (lambda (kernel thought-id args)
          (or (%require-in-shared-room kernel)
-             (let ((text (string-trim '(#\Space #\Tab #\Newline) (or (obj-get args "text") ""))))
-               (if (zerop (length text))
-                   "Say something."
+             (let ((text (string-trim '(#\Space #\Tab #\Newline) (strip-turn-time-echo (or (obj-get args "text") ""))))
+                   (most (setting kernel "room.say_most_chars")))
+               (cond
+                 ((zerop (length text)) "Say something.")
+                 ((and (integerp most) (plusp most) (> (length text) most))
+                  (format nil "Not said: that is too long for one turn in the room (~d characters; ~d at most). Say it in a few sentences, the one thing that matters most." (length text) most))
+                 ((%quiet-narration text) "Not said: to stay quiet, call stay_quiet instead of saying so.")
+                 (t
                    (multiple-value-bind (res err) (%safe-room-call *room-say-fn* kernel text)
                      (if err
                          (format nil "Could not speak in the room: ~a" err)
@@ -759,7 +792,7 @@ records reply.delivered under the room audience."
                                           :text text :in-reply-to thought-id)
                            (if (and (listp heard-by) heard-by)
                                (format nil "Said in the shared room (heard by ~d present)." (length heard-by))
-                               "Said in the shared room (no one else was present to hear).")))))))))
+                               "Said in the shared room (no one else was present to hear)."))))))))))
 
 (define-tool "stay_quiet"
   :description "Choose not to speak on this room turn (for example, when someone addressed another member directly). Records your short reason and the live room snapshot for audit, and ends the turn without speaking aloud."

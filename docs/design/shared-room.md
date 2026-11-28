@@ -144,7 +144,7 @@ until built and tested (Aria).
    she was present. Arrivals, departures and movement come as short
    percepts. Never in the system prompt and never as synthetic tool results
    (the doorway lesson).
-3. **Room tools.** `move_to`, `face`, `interact`, `read_note`, `leave_note`,
+3. **Room tools.** `move_to`, `face`, `interact`, `read_note`, `leave_room_note`,
    `knock`, `visit_room`, `leave_room`, and `stay_quiet` for a thought that
    chooses not to speak.
 4. **The fast layer: floor gate and reflexes.** Event-driven only, never on

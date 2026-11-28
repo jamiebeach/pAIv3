@@ -8,7 +8,7 @@
 ;;;   every outgoing read; room thoughts assembled under room audience with zero
 ;;;   operator-private slots/memories/dialogue, code-exec withheld, injection screen active
 ;;; - Room tools re-reading live state: enter_room, leave_room, move_to, face,
-;;;   interact, read_note, leave_note, take_note, say_in_room, stay_quiet
+;;;   interact, read_note, leave_room_note, take_note, say_in_room, stay_quiet
 ;;; - /room/heard co-presence gating, stamped user-role turns, arrivals/departures,
 ;;;   stay_quiet audit log + speech suppression, dated visit memory on leave_room,
 ;;;   and room-unreachable fallback to home.
@@ -137,7 +137,7 @@
               (is (not (and (pai-v3.mind::tool-available-p tl thought)
                             (not (pai-v3.mind::code-tool-withheld-p k tl thought))))
                   (format nil "tool ~a must be withheld in room thought" blocked)))))
-        (dolist (allowed '("enter_room" "leave_room" "move_to" "face" "interact" "read_note" "leave_note" "take_note" "say_in_room" "stay_quiet"))
+        (dolist (allowed '("enter_room" "leave_room" "move_to" "face" "interact" "read_note" "leave_room_note" "take_note" "say_in_room" "stay_quiet"))
           (is (pai-v3.mind::tool-available-p (gethash allowed pai-v3.mind::*tools*) thought)
               (format nil "room tool ~a available in room thought" allowed)))
         ;; Context assembly: zero operator canary leakage
@@ -188,7 +188,7 @@
         (let ((note-out (%invoke k 1 "read_note" (obj "note_id" "n-abc123"))))
           (is (search "SECRET-NOTE-TEXT: bulb is 2700K." note-out)))
         ;; Leave note, take note, say in room
-        (is (search "Left note n-new01 at worktable" (%invoke k 1 "leave_note" (obj "text" "Back at 5pm" "spot" "worktable"))))
+        (is (search "Left note n-new01 at worktable" (%invoke k 1 "leave_room_note" (obj "text" "Back at 5pm" "spot" "worktable"))))
         (is (equal '("Back at 5pm" "worktable") (first notes-left)))
         (is (search "Took note n-abc123" (%invoke k 1 "take_note" (obj "note_id" "n-abc123"))))
         (is (equal '("n-abc123") taken))
@@ -240,6 +240,62 @@
                (thought2 (thought-row k tid2)))
           (is (equal "replied" (deliver-room-speech k thought2 "Happy to help with the lamp.")))
           (is (equal '("Happy to help with the lamp.") spoken)))))))
+
+(deftest only-speech-reaches-the-room
+  ;; the operator, 2026-11-28: "Staying quiet — ..." said aloud, the stamp echoed on
+  ;; the end of lines, one thought saying the same thing twice, and
+  ;; four-paragraph answers.
+  (with-clock
+    (with-temp-kernel (k)
+      (set-body-pose k :place "commons" :spot "worktable")
+      (let* ((spoken '())
+             (*room-state-fn* (lambda (kk) (declare (ignore kk)) (%synthetic-room-state :operator-present t)))
+             (*room-say-fn* (lambda (kk text) (declare (ignore kk)) (push text spoken) (obj "status" "said" "heard_by" (list "beta")))))
+        (flet ((room-thought () (thought-row k (request-thought k "responding" "Operator spoke to you in the shared room."
+                                                                :audience +shared-room-audience+ :channel "room"))))
+          ;; A written "staying quiet" is a quiet decision, with its reason, not speech.
+          (let ((th (room-thought)))
+            (is (equal "stayed-quiet" (deliver-room-speech k th "Staying quiet — a thank-you needs no reply from me.")))
+            (is (null spoken))
+            (is (room-quiet-p k (getf th :id)))
+            (is (equal "a thank-you needs no reply from me" (getf (first (room-quiet-log k :limit 1)) :reason))))
+          (is (equal "replied" (deliver-room-speech k (room-thought) "Quiet rooms suit me, honestly.")) "a reply that mentions quiet is still said")
+          ;; The echoed stamp comes off, with or without the room's name after it.
+          (setf spoken '())
+          (deliver-room-speech k (room-thought) "Mostly yes, when you're not here. · Sat 2026-11-28 10:43 EST")
+          (deliver-room-speech k (room-thought) "Answered above. · Sat 2026-11-28 10:43 EST · the shared room")
+          (is (equal '("Answered above." "Mostly yes, when you're not here.") spoken))
+          ;; Spoken with say_in_room already: the final text is not said again.
+          (setf spoken '())
+          (let ((th (room-thought)))
+            (is (search "heard by 1" (%invoke k (getf th :id) "say_in_room" (obj "text" "Done on my side, the operator."))))
+            (append! k "thought.step" (obj "thought_id" (getf th :id) "kind" "tool_call" "part" 0 "text" "" "tool" "say_in_room"))
+            (is (equal "concluded" (deliver-room-speech k th "Done on my side, the operator — filed as a memory.")))
+            (is (equal '("Done on my side, the operator.") spoken)))
+          ;; say_in_room refuses a speech too long for one turn, and a quiet narration.
+          (setf spoken '())
+          (let ((tid (getf (room-thought) :id)))
+            (is (search "too long for one turn" (%invoke k tid "say_in_room" (obj "text" (make-string 900 :initial-element #\a)))))
+            (is (search "call stay_quiet" (%invoke k tid "say_in_room" (obj "text" "(Staying quiet: nothing new.)"))))
+            (is (null spoken))))))))
+
+(deftest a-docket-item-can-be-opened-from-the-room-and-nothing-more
+  ;; the operator, 2026-11-28: asked each of them in the room for a docket item; none could open one.
+  (with-clock
+    (with-temp-kernel (k)
+      (let* ((tool (gethash "work_docket" pai-v3.mind::*tools*))
+             (tid (request-thought k "responding" "Operator spoke to you in the shared room."
+                                   :audience +shared-room-audience+ :channel "room"))
+             (thought (thought-row k tid)))
+        (is (pai-v3.mind::tool-available-p tool thought) "work_docket is offered in a room thought")
+        (let ((opened (%invoke k tid "work_docket" (obj "action" "open" "title" "Unprompted initiative"
+                                                         "purpose" "find out whether a want survives into a quiet wake"
+                                                         "operator_benefit" "the operator asked for it in the room"
+                                                         "next_step" "check the standing note at the next quiet wake"))))
+          (is (search "Opened " opened)))
+        (dolist (action '("list" "update" "complete" "cancel"))
+          (is (search "only open an item" (%invoke k tid "work_docket" (obj "action" action "work_id" "x" "note" "n")))
+              (format nil "~a is refused in the room" action)))))))
 
 (deftest room-reflexes-respect-facing-posture-ownership-and-cap-visibility
   (with-clock

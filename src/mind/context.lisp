@@ -203,7 +203,7 @@ animations it can perform.")
 (define-slot-source :turn (kernel request max)
   (append
    (and (room-audience-p (getf request :audience))
-        (list "You are speaking in a shared room. Write plainly in your own voice without echoing timestamp headers, speaker brackets, or raw coordinates. Only people physically present in the room can hear you. Talk the way people talk in a room: a sentence or a few, one thing at a time, leaving room for others to answer; say more only when someone asks you to explain or tell something at length. No lists, headings or markdown. Let a friendly exchange land naturally: if someone is only wrapping up, thanking you, or addressing someone else, call stay_quiet with a short reason instead of taking the last word."))
+        (list "You are speaking in a shared room. Write plainly in your own voice without echoing timestamp headers, speaker brackets, or raw coordinates. Only people physically present in the room can hear you. Talk the way people talk in a room: a sentence or a few, one thing at a time, leaving room for others to answer; say more only when someone asks you to explain or tell something at length. No lists, headings or markdown. Let a friendly exchange land naturally: if someone is only wrapping up, thanking you, or addressing someone else, call stay_quiet with a short reason instead of taking the last word. Your final message is said aloud as it is, so it is only ever what you would say to them: never that you are staying quiet, have nothing to add, or what you did this turn."))
    (and (%voice-turn-p kernel (getf request :thought-id))
         (cons +voice-rule+
               (append

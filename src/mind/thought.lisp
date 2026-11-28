@@ -419,7 +419,7 @@ returns true, or returns NIL to let the thought go on (fastpath.lisp).")
                         (when said (%record-text (mind-kernel mind) (getf (mind-thought mind) :id) "said_note" +already-said-note+))
                         (recur mind (append messages (list reply) results
                                             (and said (list (obj "role" "user" "content" +already-said-note+))))))))
-                   (t (let* ((problem (%reply-problem mind reply))
+                   (t (let* ((problem (or (%room-too-long mind reply) (%reply-problem mind reply)))
                              (thought (mind-thought mind))
                              ;; What it read, checked or saw, set against its own records, once.
                              (sources (and (null problem) *provenance-hook* (direct-reply-p thought)
@@ -435,7 +435,7 @@ returns true, or returns NIL to let the thought go on (fastpath.lisp).")
                             (answer mind reply))
                           (t
                             (let* ((kernel (mind-kernel mind)) (thought (mind-thought mind))
-                                   (nudge (case problem (:announces +announce-nudge+) (:false-receipt +receipt-nudge+) (:repeats +repeat-nudge+) (:absent +absence-nudge+) (t +grounding-nudge+))))
+                                   (nudge (case problem (:room-long +room-long-nudge+) (:announces +announce-nudge+) (:false-receipt +receipt-nudge+) (:repeats +repeat-nudge+) (:absent +absence-nudge+) (t +grounding-nudge+))))
                               ;; A reply that only says what it is about to do
                               ;; is said as status and the thought goes on; one
                               ;; that states the operator's state unsupported
@@ -508,6 +508,25 @@ returns true, or returns NIL to let the thought go on (fastpath.lisp).")
 (defparameter +repeat-nudge+
   ;; Alpha's request (v3-km3): a check on their own recent turns, before any model change.
   "Your reply repeats a point or phrase you already made to them recently, or says the same thing twice. That reply has not been sent. Write it again without the repetition: if the earlier point still matters, a word pointing back to it is enough. Keep the rest as it was, and do not mention the change.")
+
+(define-setting "room.say_most_chars"
+  :type :integer :default 700 :group "Room"
+  :description "Longest reply said aloud in the shared room at once, in characters. A longer one is sent back once to be said in a few sentences (the operator, 2026-11-28: four-paragraph answers in the room).")
+
+(defparameter +room-long-nudge+
+  "This is said aloud in the shared room, and it is too long for one turn there. That reply has not been said. Say it again in a few sentences: the one thing that matters most now, leaving room for the others; offer more if they want it. Do not mention the change.")
+
+(defun %room-too-long (mind reply)
+  "(:room-long) when REPLY, a final reply in the shared room, is longer than
+room.say_most_chars and this thought has not been sent back yet."
+  (let* ((kernel (mind-kernel mind)) (thought (mind-thought mind))
+         (text (string-trim '(#\Space #\Newline #\Tab) (or (obj-get reply "content") "")))
+         (most (setting kernel "room.say_most_chars")))
+    (and (room-audience-p (getf thought :audience))
+         (integerp most) (plusp most)
+         (> (length text) most)
+         (not (%nudged-p kernel (getf thought :id)))
+         :room-long)))
 
 (defparameter +grounding-nudge+
   "Your reply states something about the operator's present state, plans or doings (that they are tired, going to bed, busy, or did something) as if you knew it, but nothing they said, and nothing your senses perceive now, tells you so. That reply has not been sent: they have not seen it. Write the whole reply again: ask, say it plainly as a guess, or leave it out. Keep the rest as it was, and do not mention the change.")

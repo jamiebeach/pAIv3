@@ -19,7 +19,7 @@
 ;;;   a retention setting.
 
 (define-setting "room.serve"
-  :type :boolean :default nil :group "Shared room"
+  :type :boolean :default :false :group "Shared room"
   :description "This instance is the crew's shared room: it answers signed /room/* requests from fleet peers. Off on every agent.")
 (define-setting "room.name"
   :type :string :default "the shared room" :group "Shared room"

@@ -1106,4 +1106,20 @@ perception says someone is present, keeping every request it was sent."
         (is (equal '(1 3) (mapcar (lambda (o) (obj-get o "minutes_ago")) (subseq got 0 2))) "freshest first, each its own age")
         (is (notany (lambda (o) (member (obj-get o "what") '("stale" "malformed") :test #'equal)) got))))))
 
+(deftest a-room-reply-too-long-to-say-is-sent-back-once
+  ;; the operator, 2026-11-28: four-paragraph answers in the room.
+  (with-thinking (k)
+    (let* ((long (format nil "~{~a~^ ~}" (loop repeat 200 collect "word")))
+           (*script* (list (obj "content" long) (obj "content" "Mostly yes, and that's fine by me.")))
+           (spoken '())
+           (pai-v3.mind::*room-say-fn* (lambda (kk text) (declare (ignore kk)) (push text spoken) (obj "status" "said" "heard_by" (list "beta"))))
+           (turn (receive-turn k :channel "room" :audience +shared-room-audience+ :speaker "Operator"
+                                 :text "Do you three just hang out here?" :origin (obj "principal_type" "peer" "said_by" "operator"))))
+      (request-thought k "responding" "Operator spoke to you in the shared room." :channel "room"
+                                                                                  :audience +shared-room-audience+
+                                                                                  :source-event-id (event-id turn))
+      (run-until-idle k)
+      (is (sql-value (kernel-db k) "SELECT 1 FROM thought_steps WHERE kind='nudge' AND tool='reply-check:room-long' LIMIT 1"))
+      (is (equal '("Mostly yes, and that's fine by me.") spoken) "only the shortened reply is said"))))
+
 (run-suite "mind-thought")

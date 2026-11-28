@@ -197,9 +197,15 @@
 in quiet time. action: open (title, purpose, operator_benefit, next_step, optionally priority normal|high), list,
 update (work_id, note: what was done, next_step), wait (work_id, note, next_step, revisit_after_seconds), complete
 (work_id, note), cancel (work_id, note). Open items are capped, and each item has a step and cost allowance; an item
-that spends it is parked until the operator reopens it. A parked item can only be completed or cancelled."
+that spends it is parked until the operator reopens it. A parked item can only be completed or cancelled.
+In the shared room only open is allowed: the item is worked on later in a thought of your own, and your docket is not read out where others can hear."
   :summary "Keep work that should outlive this conversation, and record progress on it."
-  :available '("operator")
+  ;; The shared room too, open only (the operator, 2026-11-28: asked in the room for a
+  ;; docket item each, and all three had no way to file one). As with carry from
+  ;; mail, an item written from a room is in the agent's own words and is worked
+  ;; on later in a thought of its own; listing or changing items would read the
+  ;; operator's docket out to the room, so those stay out of it.
+  :available '("operator" "room:commons")
   :parameters (obj "type" "object"
                    "properties" (obj "action" (obj "type" "string" "enum" (list "open" "list" "update" "wait" "complete" "cancel"))
                                      "work_id" (obj "type" "string") "title" (obj "type" "string")
@@ -209,8 +215,12 @@ that spends it is parked until the operator reopens it. A parked item can only b
                    "required" (list "action"))
   :run (lambda (kernel thought-id args)
          (let* ((action (obj-get args "action")) (id (obj-get args "work_id"))
-                (item (and (stringp id) (%docket-item kernel id))))
+                (item (and (stringp id) (%docket-item kernel id)))
+                (thought (and thought-id (ignore-errors (thought-row kernel thought-id))))
+                (in-room (and thought (room-audience-p (getf thought :audience)))))
            (cond
+             ((and in-room (not (equal action "open")))
+              "In the shared room you can only open an item; list, update and close it in a thought of your own.")
              ((equal action "open")
               (multiple-value-bind (new refusal)
                   (open-work kernel :title (obj-get args "title") :purpose (obj-get args "purpose")

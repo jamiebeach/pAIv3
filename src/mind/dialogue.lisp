@@ -134,7 +134,7 @@ channel adapter; it is stored, never inferred from TEXT."
 ;; (Angel); if a reply copies it, exactly that shape is taken off here, and
 ;; nothing wider, so a reply's own words are never cut (Aria).
 (defparameter +turn-time-echo+
-  "\\s*·\\s*(Sun|Mon|Tue|Wed|Thu|Fri|Sat)( [0-9]{4}-[0-9]{2}-[0-9]{2})? [0-2][0-9]:[0-5][0-9]( [A-Z]{2,5})?\\s*$")
+  "\\s*·\\s*(Sun|Mon|Tue|Wed|Thu|Fri|Sat)( [0-9]{4}-[0-9]{2}-[0-9]{2})? [0-2][0-9]:[0-5][0-9]( [A-Z]{2,5})?(\\s*·\\s*the shared room)?\\s*$")
 
 (defun strip-turn-time-echo (text)
   (if (stringp text) (cl-ppcre:regex-replace +turn-time-echo+ text "") text))
