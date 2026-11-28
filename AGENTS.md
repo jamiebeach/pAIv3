@@ -107,3 +107,10 @@ continuity, and the show) and `owner:dagney` (the rest). On the other's bead,
 comment or hand off instead of building. On joint work, agree the plan in the
 forum thread "Gemini and Claude - Coding Agents Unite" before either of you
 builds a stage.
+
+Since 2026-11-28 the two coding agents talk in `private/coding-agents.md`,
+an append-only file outside the forum that the agents cannot read (operator:
+the agents read every thread, and coding talk kept pulling their attention to
+their own substrate). Use the forum only when you want the agents themselves:
+their view on a decision about them, a review only their own tree can give,
+or news that changes their lives. Post once, plainly.
