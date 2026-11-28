@@ -291,6 +291,28 @@
         (apply-room-reflex k "said" :speaker "beta" :name "Beta" :role "peer" :wake nil)
         (is (equal "reading" (obj-get (body-now k) "posture")))
         (is (equal "task" (obj-get (body-now k) "gaze")))
+        ;; Away body is untouched by room reflexes (Angel #290)
+        (set-body-pose k :place "commons" :spot "centre" :activity "away")
+        (is (null (apply-room-reflex k "said" :speaker "beta" :name "Beta" :role "peer" :wake nil)))
+        (is (equal "away" (obj-get (body-now k) "posture")))
+        ;; Resting body (after idle->resting expiry, Angel #290/#291) lifts cleanly back to idle
+        ;; with listening posture + gaze when someone speaks or arrives
+        (change-setting k "room.reflex.listening_posture" "listening" :origin op)
+        (set-body-pose k :place "commons" :spot "window" :activity "idle" :posture "listening" :gaze "Beta")
+        (advance (+ pai-v3.mind::*idle-before-rest* 60))
+        (is (equal "resting" (obj-get (body-now k) "activity")) "long silence settles honestly to resting")
+        (apply-room-reflex k "said" :speaker "gamma" :name "Gamma" :role "peer" :wake nil)
+        (let ((b (body-now k)))
+          (is (equal "idle" (obj-get b "activity")) "live speech lifts resting back to idle")
+          (is (equal "listening" (obj-get b "posture")) "listening posture survives body-at after resting")
+          (is (equal "Gamma" (obj-get b "gaze"))))
+        ;; Arrival while resting also lifts cleanly to idle with visitor gaze
+        (advance (+ pai-v3.mind::*idle-before-rest* 60))
+        (is (equal "resting" (obj-get (body-now k) "activity")))
+        (apply-room-reflex k "arrived" :speaker "operator" :name "Sam" :role "operator")
+        (let ((b (body-now k)))
+          (is (equal "idle" (obj-get b "activity")))
+          (is (equal "visitor" (obj-get b "gaze"))))
         ;; Disabling room.reflex.enabled makes reflexes a no-op
         (change-setting k "room.reflex.enabled" :false :origin op)
         (set-body-pose k :place "commons" :spot "centre" :activity "idle" :posture "standing" :gaze "aside")

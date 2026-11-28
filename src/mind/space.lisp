@@ -408,7 +408,10 @@ interrupts active working/unfinished posture. Never runs on a clock or on moveme
                          (clean-name clean-name)
                          (clean-speaker clean-speaker)
                          (t "visitor")))
-           (busy-work (member cur-activity '("working" "unfinished") :test #'equal)))
+           (busy-work (member cur-activity '("working" "unfinished") :test #'equal))
+           (resting (equal cur-activity "resting")))
+      (when (equal cur-activity "away")
+        (return-from apply-room-reflex nil))
       (cond
         ((equal kind "said")
          (if wake
@@ -418,6 +421,8 @@ interrupts active working/unfinished posture. Never runs on a clock or on moveme
                             :gaze (if glance-on target cur-gaze))
              ;; Listened quietly: soft glance (never turning body facing) and her chosen
              ;; listening posture when not already seated or actively working.
+             ;; If she had settled into resting (idle -> resting expiry, Angel #290/#291),
+             ;; lift activity back to idle so the stored posture & gaze survive body-at.
              (let* ((raw-lp (setting kernel "room.reflex.listening_posture"))
                     (lp (and (stringp raw-lp)
                              (let ((tr (string-trim '(#\Space #\Tab) raw-lp)))
@@ -427,16 +432,21 @@ interrupts active working/unfinished posture. Never runs on a clock or on moveme
                                         (lp lp)
                                         (t cur-posture)))
                     (next-gaze (if (and glance-on (not busy-work)) target cur-gaze)))
-               (when (or (not (equal next-posture cur-posture))
+               (when (or resting
+                         (not (equal next-posture cur-posture))
                          (not (equal next-gaze cur-gaze)))
                  ;; Keep anchor since on gaze-only shifts (Angel #277) so a chatty room
-                 ;; never resets "for N minutes"; reset when posture actually transitions.
-                 (set-body-pose kernel :place place :posture next-posture :gaze next-gaze
-                                :preserve-since (equal next-posture cur-posture))))))
+                 ;; never resets "for N minutes"; reset on posture or resting->idle transition.
+                 (set-body-pose kernel :place place
+                                :activity (if resting "idle" nil)
+                                :posture next-posture :gaze next-gaze
+                                :preserve-since (and (not resting) (equal next-posture cur-posture)))))))
         ((equal kind "arrived")
          ;; Brief attentive glance toward someone arriving, unless busy working or glance disabled.
          (when (and glance-on (not busy-work))
-           (set-body-pose kernel :place place :gaze target :preserve-since t)))
+           (set-body-pose kernel :place place
+                          :activity (if resting "idle" nil)
+                          :gaze target :preserve-since (not resting))))
         ((equal kind "left")
          ;; Relax gaze back to aside if she was glancing at the member who just left.
          (when (or (string-equal cur-gaze target)
