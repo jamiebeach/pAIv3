@@ -16,7 +16,7 @@
 
 (defparameter +activities+ '("talking" "working" "unfinished" "idle" "resting" "away")
   "What the agent is doing, as far as its body is concerned.")
-(defparameter +postures+ '("standing" "walking" "sitting" "reading" "writing" "thinking" "away")
+(defparameter +postures+ '("standing" "walking" "sitting" "listening" "reading" "writing" "thinking" "away")
   "Named classes, not clips: how a view shows each is the view's business.")
 (defparameter +gazes+ '("visitor" "aside" "task" "waypoint"))
 (defparameter +work-details+ '("reading" "writing" "thinking"))

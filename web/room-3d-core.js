@@ -113,3 +113,18 @@ export function computeRoomMirrorCamera(pos = { x: 0, y: 0, z: 0 }, facingRad = 
     height: view === 'close' ? 768 : 1152,
   };
 }
+
+/**
+ * Compute a soft, clamped head/neck glance yaw (radians, local to the avatar's
+ * body facing) toward TARGETPOS so reflexive glances do not spin the avatar's
+ * torso into another conversation (Phase D5, v3-baw.4.6; Aria #274).
+ */
+export function computeHeadGlanceYaw(selfPos, selfFacing = 0, targetPos = null, maxYaw = 0.48) {
+  if (!selfPos || !targetPos) return 0;
+  const dx = (targetPos.x || 0) - (selfPos.x || 0);
+  const dz = (targetPos.z || 0) - (selfPos.z || 0);
+  if (Math.hypot(dx, dz) < 0.05) return 0;
+  const worldYaw = Math.atan2(dx, dz);
+  const rel = Math.atan2(Math.sin(worldYaw - (selfFacing || 0)), Math.cos(worldYaw - (selfFacing || 0)));
+  return Math.max(-maxYaw, Math.min(maxYaw, rel));
+}

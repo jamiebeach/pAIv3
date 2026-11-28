@@ -83,8 +83,18 @@ joined again, and its state read back."
     (unless raw (error "The room gate's profile is not configured."))
     (pai-v3.mind::%profile raw)))
 
+(defun room-peer-wake-status (kernel)
+  "Current peer-reply cap usage: (values used limit window-seconds capped-p)."
+  (let* ((key (kernel-agent-id kernel))
+         (now (now))
+         (wakes (remove-if (lambda (at) (> (- now at) *room-peer-wakes-window*)) (gethash key *room-peer-wakes*)))
+         (used (length wakes)))
+    (values used *room-peer-wakes-most* *room-peer-wakes-window* (>= used *room-peer-wakes-most*))))
+
+(setf pai-v3.mind:*room-gate-status-fn* #'room-peer-wake-status)
+
 (defun room-gate (kernel name text)
-  "Whether a peer's line, NAME saying TEXT, is for her: (values wake reason snapshot)."
+  "Whether a peer's line, NAME saying TEXT, is for her: (values wake reason snapshot capped-p)."
   (let* ((me (fleet-own-name kernel))
          (recent (%room-recent-lines kernel))
          (snapshot (obj "me" me "speaker" name "line" text "recent" recent))
@@ -93,7 +103,7 @@ joined again, and its state read back."
          (wakes (remove-if (lambda (at) (> (- now at) *room-peer-wakes-window*)) (gethash key *room-peer-wakes*))))
     (setf (gethash key *room-peer-wakes*) wakes)
     (if (>= (length wakes) *room-peer-wakes-most*)
-        (values nil (format nil "listened: ~d replies to peers in ~d minutes already" (length wakes) (floor *room-peer-wakes-window* 60)) snapshot)
+        (values nil (format nil "listened: ~d replies to peers in ~d minutes already" (length wakes) (floor *room-peer-wakes-window* 60)) snapshot t)
         (let ((not-mine
                 (handler-case
                     (let* ((r (pai-v3.mind::decide kernel (%room-gate-profile kernel) (format nil "room-gate:~a" (get-universal-time))
@@ -111,9 +121,9 @@ joined again, and its state read back."
                   ;; An unavailable judge wakes her: a missed turn is worse than an extra one.
                   (error () nil))))
           (if (and (realp not-mine) (>= not-mine (setting kernel "room.gate.quiet_at")))
-              (values nil (format nil "listened: the line seemed not for me (~,2f)" not-mine) snapshot)
+              (values nil (format nil "listened: the line seemed not for me (~,2f)" not-mine) snapshot nil)
               (progn (push now (gethash key *room-peer-wakes*))
-                     (values t (format nil "woke~@[: not-for-me ~,2f~]" not-mine) snapshot)))))))
+                     (values t (format nil "woke~@[: not-for-me ~,2f~]" not-mine) snapshot nil)))))))
 
 (defun room-heard (kernel peer parsed)
   "The room pushed something heard or seen. Only the paired room may push,
@@ -123,34 +133,43 @@ and the line reaches her only while her body is in the room."
       (%room-refuse "Only the shared room pushes to /room/heard."))
     (let* ((kind (obj-get parsed "kind"))
            (speaker (or (obj-get parsed "speaker") (obj-get parsed "member")))
+           (role (if (equal speaker "operator") "operator" "peer"))
+           (name (obj-get parsed "name"))
            (heard
              (pai-v3.mind::record-room-heard
        kernel :room (obj-get parsed "room") :kind kind
        :speaker speaker
-       :role (if (equal speaker "operator") "operator" "peer")
-       :name (obj-get parsed "name") :text (obj-get parsed "text")
+       :role role
+       :name name :text (obj-get parsed "text")
        :at (obj-get parsed "at") :line-id (obj-get parsed "line_id"))))
       ;; The operator speaking to her in the room starts a reply, as his turn
       ;; on any of his own channels does (the operator, 2026-11-27: he said hello and
       ;; she did not answer). A peer's line goes through the floor gate.
-      (when (and (equal kind "said") heard (ignore-errors (event-id heard)))
-        (if (equal speaker "operator")
-            (request-thought kernel "responding"
-                             (format nil "~a spoke to you in ~a." (or (obj-get parsed "name") "The operator")
-                                     (or (obj-get parsed "room") "the shared room"))
-                             :audience pai-v3.mind:+shared-room-audience+ :channel "room"
-                             :source-event-id (event-id heard))
-            (multiple-value-bind (wake reason snapshot)
-                (room-gate kernel (or (obj-get parsed "name") speaker) (or (obj-get parsed "text") ""))
-              (if wake
-                  (request-thought kernel "responding"
-                                   (format nil "~a spoke in ~a, and it may be for you." (or (obj-get parsed "name") "Someone")
-                                           (or (obj-get parsed "room") "the shared room"))
-                                   :audience pai-v3.mind:+shared-room-audience+ :channel "room"
-                                   :source-event-id (event-id heard))
-                  ;; Heard and kept in her memory; the choice not to answer is recorded with what it saw.
-                  (ignore-errors (pai-v3.mind::%record-quiet-decision kernel nil pai-v3.mind:+shared-room-audience+
-                                                                       "listened-quietly" reason snapshot))))))
+      (cond
+        ((and (equal kind "said") heard (ignore-errors (event-id heard)))
+         (if (equal speaker "operator")
+             (progn
+               (ignore-errors (pai-v3.mind:apply-room-reflex kernel "said" :speaker speaker :name name :role role :wake t))
+               (request-thought kernel "responding"
+                                (format nil "~a spoke to you in ~a." (or name "The operator")
+                                        (or (obj-get parsed "room") "the shared room"))
+                                :audience pai-v3.mind:+shared-room-audience+ :channel "room"
+                                :source-event-id (event-id heard)))
+             (multiple-value-bind (wake reason snapshot capped)
+                 (room-gate kernel (or name speaker) (or (obj-get parsed "text") ""))
+               (ignore-errors (pai-v3.mind:apply-room-reflex kernel "said" :speaker speaker :name name :role role :wake wake))
+               (if wake
+                   (request-thought kernel "responding"
+                                    (format nil "~a spoke in ~a, and it may be for you." (or name "Someone")
+                                            (or (obj-get parsed "room") "the shared room"))
+                                    :audience pai-v3.mind:+shared-room-audience+ :channel "room"
+                                    :source-event-id (event-id heard))
+                   ;; Heard and kept in her memory; the choice not to answer is recorded with what it saw.
+                   (ignore-errors (pai-v3.mind::%record-quiet-decision kernel nil pai-v3.mind:+shared-room-audience+
+                                                                        (if capped "peer-cap-reached" "listened-quietly")
+                                                                        reason snapshot))))))
+        ((and (member kind '("arrived" "left") :test #'equal) heard)
+         (ignore-errors (pai-v3.mind:apply-room-reflex kernel kind :speaker speaker :name name :role role))))
       (obj "status" "heard"))))
 
 ;;; What the room may see of her body, for the operator's room view (D3)

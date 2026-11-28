@@ -241,4 +241,58 @@
           (is (equal "replied" (deliver-room-speech k thought2 "Happy to help with the lamp.")))
           (is (equal '("Happy to help with the lamp.") spoken)))))))
 
+(deftest room-reflexes-respect-facing-posture-ownership-and-cap-visibility
+  (with-clock
+    (with-temp-kernel (k)
+      (let ((op (obj "principal_type" "operator" "auth_method" "console")))
+        ;; Not in room -> reflex is a no-op
+        (is (null (apply-room-reflex k "said" :speaker "beta" :name "Beta" :role "peer" :wake nil)))
+        ;; Enter room at window facing 1.2 rad; quiet peer speech sets gaze + listening posture
+        ;; WITHOUT altering her chosen spot or body facing (Aria #274).
+        (set-body-pose k :place "commons" :spot "window" :facing 1.2d0 :posture "standing" :gaze "aside")
+        (apply-room-reflex k "said" :speaker "beta" :name "Beta" :role "peer" :wake nil)
+        (let ((b (body-now k)))
+          (is (equal "window" (obj-get b "spot")))
+          (is (= 1.2d0 (obj-get b "facing")) "reflex glance never overwrites deliberate body facing")
+          (is (equal "listening" (obj-get b "posture")))
+          (is (equal "Beta" (obj-get b "gaze")))
+          (is (search "listening at the window" (body-words b))))
+        ;; Seated body stays seated on quiet listening reflex
+        (set-body-pose k :place "commons" :spot "couch" :facing 0.5d0 :posture "sitting" :gaze "aside")
+        (apply-room-reflex k "said" :speaker "gamma" :name "Gamma" :role "peer" :wake nil)
+        (let ((b (body-now k)))
+          (is (equal "sitting" (obj-get b "posture")) "seated body never stands up on reflex")
+          (is (equal "Gamma" (obj-get b "gaze")))
+          (is (= 0.5d0 (obj-get b "facing"))))
+        ;; Agent owns her own listening posture word (Angel #275)
+        (change-setting k "room.reflex.listening_posture" "attentive" :origin op)
+        (set-body-pose k :place "commons" :spot "centre" :posture "standing" :gaze "aside")
+        (apply-room-reflex k "said" :speaker "beta" :name "Beta" :role "peer" :wake nil)
+        (is (equal "attentive" (obj-get (body-now k) "posture")))
+        ;; Departure relaxes gaze back to aside when she was glancing at that member
+        (apply-room-reflex k "left" :speaker "beta" :name "Beta" :role "peer")
+        (is (equal "aside" (obj-get (body-now k) "gaze")))
+        ;; Arrival glances toward visitor without overwriting posture
+        (apply-room-reflex k "arrived" :speaker "operator" :name "Sam" :role "operator")
+        (is (equal "visitor" (obj-get (body-now k) "gaze")))
+        ;; Active working posture is never interrupted by side talk
+        (set-body-pose k :place "commons" :spot "worktable" :activity "working" :detail "reading" :gaze "task")
+        (apply-room-reflex k "said" :speaker "beta" :name "Beta" :role "peer" :wake nil)
+        (is (equal "reading" (obj-get (body-now k) "posture")))
+        (is (equal "task" (obj-get (body-now k) "gaze")))
+        ;; Disabling room.reflex.enabled makes reflexes a no-op
+        (change-setting k "room.reflex.enabled" :false :origin op)
+        (set-body-pose k :place "commons" :spot "centre" :activity "idle" :posture "standing" :gaze "aside")
+        (apply-room-reflex k "said" :speaker "beta" :name "Beta" :role "peer" :wake nil)
+        (is (equal "standing" (obj-get (body-now k) "posture")))
+        (is (equal "aside" (obj-get (body-now k) "gaze")))
+        ;; Peer-reply cap visibility in :where-i-am (Angel #275): hidden when uncapped, shown when capped
+        (let ((*room-state-fn* (lambda (kk) (declare (ignore kk)) (%synthetic-room-state)))
+              (*room-gate-status-fn* (lambda (kk) (declare (ignore kk)) (values 2 6 600 nil))))
+          (is (not (search "floor_gate:" (render-where-i-am k :audience +shared-room-audience+)))))
+        (let ((*room-state-fn* (lambda (kk) (declare (ignore kk)) (%synthetic-room-state)))
+              (*room-gate-status-fn* (lambda (kk) (declare (ignore kk)) (values 6 6 600 t))))
+          (let ((slot (render-where-i-am k :audience +shared-room-audience+)))
+            (is (search "floor_gate: peer-reply cap active (6/6 in 10m" slot))))))))
+
 (run-suite "mind-space")

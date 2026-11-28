@@ -46,7 +46,8 @@
    #:peer-audience-p #:room-audience-p #:non-operator-audience-p #:+shared-room-place+ #:+shared-room-audience+
    #:*room-state-fn* #:*room-join-fn* #:*room-leave-fn* #:*room-say-fn*
    #:*room-leave-note-fn* #:*room-read-note-fn* #:*room-take-note-fn* #:*room-interact-fn*
-   #:*room-answer-hook* #:record-room-heard #:room-quiet-p #:room-quiet-log
+   #:*room-answer-hook* #:*room-gate-status-fn* #:record-room-heard #:apply-room-reflex
+   #:room-quiet-p #:room-quiet-log
    #:render-where-i-am #:deliver-room-speech
    ;; the reply check's evidence from the senses (thought.lisp)
    #:register-perceived-now #:perceived-now

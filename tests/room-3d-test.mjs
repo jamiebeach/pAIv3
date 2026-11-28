@@ -10,6 +10,7 @@ import {
   resolveSpotAnchor,
   planAtomicOutfitSwap,
   computeRoomMirrorCamera,
+  computeHeadGlanceYaw,
 } from '../web/room-3d-core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -106,4 +107,18 @@ test('web/room-3d.js hides baked Outfit_* shells and binds GLB garments detached
   assert.match(src, /function hideOutfitMeshes\(/);
   assert.match(src, /o\.bindMode\s*=\s*['"]detached['"]/);
   assert.doesNotMatch(src, /entry\.vrm\.scene\.add\(root\)/);
+  assert.match(src, /computeHeadGlanceYaw\(/);
+  assert.doesNotMatch(src, /entry\.targetFacing\s*=\s*Math\.atan2/);
+});
+
+test('computeHeadGlanceYaw clamps local glance angle without turning torso', () => {
+  // Aligned straight ahead (+Z, facing 0) -> 0
+  assert.ok(Math.abs(computeHeadGlanceYaw({ x: 0, z: 0 }, 0, { x: 0, z: 2 })) < 1e-6);
+  // Target 90deg to +X side -> clamped at +0.48 rad
+  assert.ok(Math.abs(computeHeadGlanceYaw({ x: 0, z: 0 }, 0, { x: 2, z: 0 }) - 0.48) < 1e-6);
+  // Target 90deg to -X side -> clamped at -0.48 rad
+  assert.ok(Math.abs(computeHeadGlanceYaw({ x: 0, z: 0 }, 0, { x: -2, z: 0 }) + 0.48) < 1e-6);
+  // Small 0.2 rad offset stays unclamped
+  const small = computeHeadGlanceYaw({ x: 0, z: 0 }, 0, { x: Math.sin(0.2), z: Math.cos(0.2) });
+  assert.ok(Math.abs(small - 0.2) < 1e-5);
 });

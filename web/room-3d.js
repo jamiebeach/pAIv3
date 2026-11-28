@@ -14,6 +14,7 @@ import {
   resolveSpotAnchor,
   planAtomicOutfitSwap,
   computeRoomMirrorCamera,
+  computeHeadGlanceYaw,
 } from './room-3d-core.js';
 
 const {
@@ -486,6 +487,7 @@ export class RoomStage {
         entry.seated = body.posture === 'sitting' || (body.posture !== 'standing' && anchor.seat);
         entry.faceName = typeof body.face === 'string' ? body.face : 'neutral';
         entry.faceStrength = Number.isFinite(body.strength) ? body.strength : 0;
+        entry.posture = typeof body.posture === 'string' ? body.posture : 'standing';
         entry.gazeTarget = typeof body.gaze === 'string' ? body.gaze : null;
         if (entry.badgeEl) entry.badgeEl.textContent = entry.name;
       }
@@ -497,22 +499,6 @@ export class RoomStage {
         entry.lastWearingSig = wearingSig;
         entry.lastWearingPoll = now;
         this._pollWearing(entry);
-      }
-    }
-
-    // Resolve gaze targets toward other present avatars after targets are updated.
-    for (const entry of this.avatars.values()) {
-      if (entry.gazeTarget) {
-        const targetEntry = [...this.avatars.values()].find(
-          (o) => o.memberId !== entry.memberId &&
-                 (o.name.toLowerCase() === entry.gazeTarget.toLowerCase() || o.memberId === entry.gazeTarget)
-        );
-        if (targetEntry) {
-          entry.targetFacing = Math.atan2(
-            targetEntry.targetPos.x - entry.targetPos.x,
-            targetEntry.targetPos.z - entry.targetPos.z
-          );
-        }
       }
     }
   }
@@ -535,10 +521,13 @@ export class RoomStage {
       disposed: false,
       targetPos: new THREE.Vector3(anchor.x, 0, anchor.z),
       targetFacing: anchor.facing,
+      posture: typeof body.posture === 'string' ? body.posture : 'standing',
       seated: body.posture === 'sitting' || (body.posture !== 'standing' && anchor.seat),
       faceName: typeof body.face === 'string' ? body.face : 'neutral',
       faceStrength: Number.isFinite(body.strength) ? body.strength : 0,
       gazeTarget: typeof body.gaze === 'string' ? body.gaze : null,
+      headGlanceYaw: 0,
+      headTiltX: 0,
       breathPhase: Math.random() * Math.PI * 2,
       nextBlink: 2 + Math.random() * 3,
       blinkUntil: 0,
@@ -847,10 +836,38 @@ export class RoomStage {
       applyIdleArms(entry.vrm, entry.seated);
       if (entry.mixer) entry.mixer.update(dt);
 
-      // Breathing, blinking, facial expression, and speech mouth pulse
+      // Breathing, soft head glance (never spins body facing), listening head tilt,
+      // blinking, facial expression, and speech mouth pulse.
       entry.breathPhase += dt * 1.6;
       const spine = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('spine');
       if (spine) spine.rotation.x = Math.sin(entry.breathPhase) * 0.02;
+
+      let desiredGlance = 0;
+      if (entry.gazeTarget) {
+        const low = entry.gazeTarget.toLowerCase();
+        if (low === 'visitor') {
+          desiredGlance = computeHeadGlanceYaw(root.position, root.rotation.y, this.camera.position);
+        } else if (low !== 'aside' && low !== 'task' && low !== 'waypoint') {
+          const targetEntry = [...this.avatars.values()].find(
+            (o) => o.memberId !== entry.memberId &&
+                   (o.name.toLowerCase() === low || o.memberId.toLowerCase() === low)
+          );
+          if (targetEntry) {
+            const tPos = targetEntry.vrm ? targetEntry.vrm.scene.position : targetEntry.targetPos;
+            desiredGlance = computeHeadGlanceYaw(root.position, root.rotation.y, tPos);
+          }
+        }
+      }
+      entry.headGlanceYaw += (desiredGlance - entry.headGlanceYaw) * Math.min(1, dt * 5);
+      const desiredTilt = entry.posture === 'listening' ? 0.05 : 0;
+      entry.headTiltX += (desiredTilt - entry.headTiltX) * Math.min(1, dt * 4);
+      const neck = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('neck');
+      const head = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('head');
+      if (neck) neck.rotation.y = entry.headGlanceYaw * 0.35;
+      if (head) {
+        head.rotation.y = entry.headGlanceYaw * 0.65;
+        head.rotation.x = entry.headTiltX;
+      }
 
       const em = entry.vrm.expressionManager;
       if (em) {
@@ -910,4 +927,10 @@ export class RoomStage {
   }
 }
 
-export { COMMONS_SPOTS, resolveSpotAnchor, planAtomicOutfitSwap, computeRoomMirrorCamera };
+export {
+  COMMONS_SPOTS,
+  resolveSpotAnchor,
+  planAtomicOutfitSwap,
+  computeRoomMirrorCamera,
+  computeHeadGlanceYaw,
+};

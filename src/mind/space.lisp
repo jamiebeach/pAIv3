@@ -39,13 +39,30 @@
   "(lambda (kernel note-id)) -> response object.")
 (defvar *room-interact-fn* nil
   "(lambda (kernel object action)) -> response object or description string.")
+(defvar *room-gate-status-fn* nil
+  "(lambda (kernel)) -> (values used limit window-seconds capped-p), bound by src/api/room-client.lisp.")
+
+;;; Fast-layer reflex settings (Phase D5, v3-baw.4.6; Angel #275, Aria #274).
+;;; Each agent owns her own reflex toggles and listening-posture vocabulary.
+
+(define-setting "room.reflex.enabled"
+  :type :boolean :default t :group "Shared room"
+  :description "When true, event-driven room reflexes (glance, listening posture) write to this agent's own body record while in the shared room.")
+
+(define-setting "room.reflex.glance"
+  :type :boolean :default t :group "Shared room"
+  :description "When true, room reflexes gently shift gaze (never body facing) toward a speaker or arrival.")
+
+(define-setting "room.reflex.listening_posture"
+  :type :string :default "listening" :group "Shared room"
+  :description "Posture word written to this agent's own body record when listening quietly in the shared room. Empty string leaves posture unchanged.")
 
 ;;; Receptor and bounded scratch tables (percepts + quiet-choice audit + visit memory)
 
 (define-receptor "room"
   :sense "hearing"
   :kinds (("heard" "said" "arrived" "left")
-          ("quiet" "stayed-quiet" "listened-quietly"))
+          ("quiet" "stayed-quiet" "listened-quietly" "peer-cap-reached"))
   :retention-seconds 3600)
 
 (define-projection "room_space"
@@ -304,6 +321,12 @@ resets her own body back to home cleanly (failure invariant)."
                      (format o "objects: ~{~a~^, ~}~%"
                              (mapcar (lambda (x) (if (stringp x) x (or (and (hash-table-p x) (obj-get x "name")) "?")))
                                      objects)))
+                   (when *room-gate-status-fn*
+                     (multiple-value-bind (used limit window-sec capped-p)
+                         (ignore-errors (funcall *room-gate-status-fn* kernel))
+                       (when capped-p
+                         (format o "floor_gate: peer-reply cap active (~d/~d in ~dm; listening quietly to peers until window clears — operator still wakes you)~%"
+                                 (or used 0) (or limit 0) (max 1 (floor (or window-sec 600) 60))))))
                    (when (or (room-audience-p audience) (not (equal audience "operator")))
                      (format o "audience_boundary: You are in a shared room~:[ (operator is not here)~; (operator is present alongside peers)~]. Operator-private details stay private to the operator."
                              operator-present)))))))))))
@@ -360,6 +383,63 @@ a verified timestamp, room name, speaker name and structural role (operator|peer
            (emit-percept kernel "room" "heard" kind :subject (%room-token (or speaker who)) :salience 0.5d0)
            (receive-turn kernel :channel "room" :audience +shared-room-audience+
                          :speaker "Space" :text line :origin origin)))
+        (t nil)))))
+
+;;; Event-driven fast-layer body reflexes (Phase D5, v3-baw.4.6)
+
+(defun apply-room-reflex (kernel kind &key speaker name role wake)
+  "Write small event-driven reflexes (glance, listening posture) to her own
+body_state while she is in the shared room. Never moves her spot, never
+overwrites her deliberate body facing, never stands up a seated body, and never
+interrupts active working/unfinished posture. Never runs on a clock or on movement."
+  (unless (eq t (setting kernel "room.reflex.enabled"))
+    (return-from apply-room-reflex nil))
+  (let* ((b (body-now kernel))
+         (place (obj-get b "place")))
+    (unless (equal place +shared-room-place+)
+      (return-from apply-room-reflex nil))
+    (let* ((glance-on (eq t (setting kernel "room.reflex.glance")))
+           (cur-activity (or (obj-get b "activity") "idle"))
+           (cur-posture (or (obj-get b "posture") "standing"))
+           (cur-gaze (or (obj-get b "gaze") "aside"))
+           (clean-name (and (stringp name) (let ((tr (string-trim '(#\Space #\Tab) name))) (and (plusp (length tr)) tr))))
+           (clean-speaker (and (stringp speaker) (let ((tr (string-trim '(#\Space #\Tab) speaker))) (and (plusp (length tr)) tr))))
+           (target (cond ((equal role "operator") "visitor")
+                         (clean-name clean-name)
+                         (clean-speaker clean-speaker)
+                         (t "visitor")))
+           (busy-work (member cur-activity '("working" "unfinished") :test #'equal)))
+      (cond
+        ((equal kind "said")
+         (if wake
+             ;; Addressed or operator spoke: glance toward speaker and mark talking,
+             ;; keeping her spot, facing, and posture intact.
+             (set-body-pose kernel :place place :activity "talking"
+                            :gaze (if glance-on target cur-gaze))
+             ;; Listened quietly: soft glance (never turning body facing) and her chosen
+             ;; listening posture when not already seated or actively working.
+             (let* ((raw-lp (setting kernel "room.reflex.listening_posture"))
+                    (lp (and (stringp raw-lp)
+                             (let ((tr (string-trim '(#\Space #\Tab) raw-lp)))
+                               (and (plusp (length tr)) (< (length tr) 40) tr))))
+                    (next-posture (cond (busy-work cur-posture)
+                                        ((equal cur-posture "sitting") "sitting")
+                                        (lp lp)
+                                        (t cur-posture)))
+                    (next-gaze (if (and glance-on (not busy-work)) target cur-gaze)))
+               (when (or (not (equal next-posture cur-posture))
+                         (not (equal next-gaze cur-gaze)))
+                 (set-body-pose kernel :place place :posture next-posture :gaze next-gaze)))))
+        ((equal kind "arrived")
+         ;; Brief attentive glance toward someone arriving, unless busy working or glance disabled.
+         (when (and glance-on (not busy-work))
+           (set-body-pose kernel :place place :gaze target)))
+        ((equal kind "left")
+         ;; Relax gaze back to aside if she was glancing at the member who just left.
+         (when (or (string-equal cur-gaze target)
+                   (and clean-name (string-equal cur-gaze clean-name))
+                   (and clean-speaker (string-equal cur-gaze clean-speaker)))
+           (set-body-pose kernel :place place :gaze "aside")))
         (t nil)))))
 
 ;;; Room speech delivery at end of a responding room thought
