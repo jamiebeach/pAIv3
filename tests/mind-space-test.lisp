@@ -78,7 +78,15 @@
           (is (search "note n-abc123 from Gamma at worktable" block) "note metadata shown")
           (is (search "call read_note to read" block))
           (is (null (search "SECRET-NOTE-TEXT" block)) "note text never appears in Where I am")
-          (is (search "audience_boundary:" block)))))))
+          (is (search "audience_boundary:" block))))
+      ;; Also verify room-state entries carrying member="operator" without explicit role field
+      (let ((*room-state-fn* (lambda (kk) (declare (ignore kk))
+                               (obj "room" "the shared room" "you_are_here" t
+                                    "present" (list (obj "member" "operator" "name" "Sam" "since" "2026-11-27T16:10:00Z"))
+                                    "notes" '()))))
+        (let ((block (render-where-i-am k :audience +shared-room-audience+)))
+          (is (search "operator_present: true" block))
+          (is (search "- Sam (operator)" block)))))))
 
 (deftest room-unreachable-resets-place-back-to-home
   (with-clock

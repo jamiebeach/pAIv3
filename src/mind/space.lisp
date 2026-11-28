@@ -112,8 +112,9 @@
 
 (defun %member-role (entry)
   "Structural speaker/member role from verified payload: \"operator\" or \"peer\"."
-  (let ((role (and (hash-table-p entry) (obj-get entry "role"))))
-    (if (equal role "operator") "operator" "peer")))
+  (let ((role (and (hash-table-p entry) (obj-get entry "role")))
+        (member (and (hash-table-p entry) (obj-get entry "member"))))
+    (if (or (equal role "operator") (equal member "operator")) "operator" "peer")))
 
 (defun %fallback-to-home (kernel)
   "Room unreachable or membership lapsed: return her own body record to home."
