@@ -1,0 +1,72 @@
+(in-package #:pai-v3.api)
+
+;;; An agent's side of the shared room (D4, bead v3-baw.4.5; docs/design/shared-room.md).
+;;; Binds the hooks in src/mind/space.lisp to signed fleet calls on the room
+;;; instance, answers the room's pushes (/room/heard), and keeps her present
+;;; with a check-in from the runtime loop, never from her thinking.
+
+(define-setting "room.peer_id"
+  :type :string :default "" :group "Shared room"
+  :description "The fleet peer id of the shared room. Empty: the peer that calls itself \"Shared room\".")
+
+(defparameter *room-checkin-seconds* 60 "How often a present member says she is still here.")
+(defvar *room-last-checkin* (make-hash-table :test 'equal) "Kernel agent id -> universal time of the last check-in.")
+
+(defun room-peer (kernel)
+  "The shared room as a fleet peer row, or NIL when this agent is not paired with one."
+  (let ((id (setting kernel "room.peer_id")))
+    (if (plusp (length id))
+        (fleet-peer kernel id)
+        (find "Shared room" (fleet-peers kernel) :key #'second :test #'string=))))
+
+(defun %room-call (kernel path &optional payload (method :post))
+  "Call PATH on the room, signed. Signals when the room is unreachable or refuses."
+  (let ((peer (or (room-peer kernel) (error "I am not paired with the shared room."))))
+    (%fleet-http kernel (third peer) path payload :peer-id (first peer) :method method :read-timeout 15)))
+
+(defun %room-state (kernel) (%room-call kernel "/room/state" nil :get))
+
+(setf pai-v3.mind::*room-state-fn* #'%room-state
+      ;; Joining reads the room's state back: occupancy always comes from it,
+      ;; never from the arrivals this kernel happened to hear (Angel).
+      pai-v3.mind::*room-join-fn* (lambda (kernel)
+                                    (prog1 (%room-call kernel "/room/join" (obj))
+                                      (setf (gethash (kernel-agent-id kernel) *room-last-checkin*) (get-universal-time))))
+      pai-v3.mind::*room-leave-fn* (lambda (kernel &key why) (declare (ignore why)) (%room-call kernel "/room/leave" (obj)))
+      pai-v3.mind::*room-say-fn* (lambda (kernel text) (%room-call kernel "/room/say" (obj "text" text)))
+      pai-v3.mind::*room-leave-note-fn* (lambda (kernel text &key spot)
+                                          (%room-call kernel "/room/note" (let ((o (obj "text" text))) (when spot (setf (gethash "spot" o) spot)) o)))
+      pai-v3.mind::*room-read-note-fn* (lambda (kernel note-id) (%room-call kernel "/room/read-note" (obj "note_id" note-id)))
+      pai-v3.mind::*room-take-note-fn* (lambda (kernel note-id) (%room-call kernel "/room/take-note" (obj "note_id" note-id))))
+
+(defun %in-shared-room-p (kernel)
+  (equal (obj-get (pai-v3.mind:body-now kernel) "place") pai-v3.mind:+shared-room-place+))
+
+(defun room-checkin (kernel)
+  "While her body is in the shared room, say she is still here about every
+minute. A room that has shown her gone (a restart, a long silence) is
+joined again, and its state read back."
+  (when (and (not (eq t (setting kernel "room.serve"))) (%in-shared-room-p kernel) (room-peer kernel))
+    (let ((key (kernel-agent-id kernel)))
+      (when (> (- (get-universal-time) (gethash key *room-last-checkin* 0)) *room-checkin-seconds*)
+        (setf (gethash key *room-last-checkin*) (get-universal-time))
+        (handler-case (%room-call kernel "/room/here" (obj))
+          (error ()
+            (ignore-errors (funcall pai-v3.mind::*room-join-fn* kernel))))))))
+
+(pushnew 'room-checkin *periodic-hooks*)
+
+(defun room-heard (kernel peer parsed)
+  "The room pushed something heard or seen. Only the paired room may push,
+and the line reaches her only while her body is in the room."
+  (let ((room (room-peer kernel)))
+    (unless (and room (equal (first room) (first peer)))
+      (%room-refuse "Only the shared room pushes to /room/heard."))
+    (let ((kind (obj-get parsed "kind")))
+      (pai-v3.mind::record-room-heard
+       kernel :room (obj-get parsed "room") :kind kind
+       :speaker (or (obj-get parsed "speaker") (obj-get parsed "member"))
+       :role (if (equal (or (obj-get parsed "speaker") (obj-get parsed "member")) "operator") "operator" "peer")
+       :name (obj-get parsed "name") :text (obj-get parsed "text")
+       :at (obj-get parsed "at") :line-id (obj-get parsed "line_id"))
+      (obj "status" "heard"))))

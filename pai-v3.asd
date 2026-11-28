@@ -109,6 +109,7 @@
                  (:file "plugins")
                  (:file "fleet")
                  (:file "room")
+                 (:file "room-client")
                  (:file "boards")
                  (:file "drafts")
                  (:file "notify")

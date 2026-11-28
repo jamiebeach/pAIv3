@@ -104,4 +104,50 @@
     (pai-v3.api::room-sweep k)
     (is (null (latest-event-ids k "room.left" 1)))))
 
+(defmacro with-member ((k calls) &body body)
+  "A member kernel paired with a synthetic room; CALLS collects (path . payload)
+for every signed call, which the stub answers."
+  `(with-clock
+     (with-temp-kernel (,k)
+       (append! ,k "fleet.peer.joined" (obj "peer_id" "room-1" "name" "Shared room" "address" "http://room.invalid" "how" "test"))
+       (append! ,k "fleet.peer.joined" (obj "peer_id" "p-beta" "name" "Beta" "address" "http://beta.invalid" "how" "test"))
+       (let ((,calls '()) (orig (fdefinition 'pai-v3.api::%fleet-http)))
+         (unwind-protect
+              (progn (setf (fdefinition 'pai-v3.api::%fleet-http)
+                           (lambda (kernel address path payload &rest more) (declare (ignore kernel address more))
+                             (push (cons path payload) ,calls)
+                             (if (equal path "/room/here") (error "You are not in the shared room; join first.") (obj "status" "ok"))))
+                     ,@body)
+           (setf (fdefinition 'pai-v3.api::%fleet-http) orig))))))
+
+(deftest only-the-paired-room-may-push-and-only-while-she-is-there
+  (with-member (k calls)
+    (let ((room (pai-v3.api::fleet-peer k "room-1")) (beta (pai-v3.api::fleet-peer k "p-beta"))
+          (line (obj "kind" "said" "room" "the shared room" "speaker" "p-beta" "name" "Beta" "text" "Anyone here?" "at" (now-iso8601))))
+      (signals pai-v3.api::room-error (pai-v3.api::room-heard k beta line) "a peer cannot pose as the room")
+      (pai-v3.api::room-heard k room line)
+      (is (null (sql-value (kernel-db k) "SELECT 1 FROM working_dialogue WHERE audience=?1 LIMIT 1" "room:commons"))
+          "not in the room: nothing heard")
+      (pai-v3.mind:set-body-pose k :place "commons" :spot "worktable")
+      (pai-v3.api::room-heard k room line)
+      (is (search "Anyone here?" (sql-value (kernel-db k) "SELECT rendered FROM working_dialogue WHERE audience=?1 ORDER BY event_id DESC LIMIT 1" "room:commons")))
+      (let ((origin (obj-get (event-payload (event-by-id k (first (latest-event-ids k "turn.received" 1)))) "origin")))
+        (is (equal "peer" (obj-get origin "principal_type")) "the room's word about a speaker is never an operator credential"))
+      (pai-v3.api::room-heard k room (obj "kind" "said" "speaker" "operator" "name" "Sam" "text" "Hello" "at" (now-iso8601)))
+      (let ((origin (obj-get (event-payload (event-by-id k (first (latest-event-ids k "turn.received" 1)))) "origin")))
+        (is (equal "peer" (obj-get origin "principal_type")) "not even when it says the operator spoke")
+        (is (equal "operator" (obj-get origin "said_by")) "who it says spoke is kept as its claim")))))
+
+(deftest a-member-checks-in-from-the-runtime-and-rejoins-when-shown-gone
+  (with-member (k calls)
+    (pai-v3.api::room-checkin k)
+    (is (null calls) "not in the room: no check-in")
+    (pai-v3.mind:set-body-pose k :place "commons" :spot "worktable")
+    (clrhash pai-v3.api::*room-last-checkin*)
+    (pai-v3.api::room-checkin k)
+    (is (equal '("/room/join" "/room/here") (mapcar #'car calls)) "the room said she was gone, so she joined again")
+    (setf calls '())
+    (pai-v3.api::room-checkin k)
+    (is (null calls) "and not again within the minute")))
+
 (run-suite "api-room")

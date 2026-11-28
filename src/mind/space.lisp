@@ -330,8 +330,11 @@ a verified timestamp, room name, speaker name and structural role (operator|peer
            (stamp (or (and (stringp at) (ignore-errors (local-stamp kernel at)))
                       (ignore-errors (local-stamp kernel (iso8601 (now))))
                       (or at (iso8601 (now)))))
-           (origin (obj "principal_type" clean-role
+           ;; The room is a fleet peer: who it says spoke is its claim, never an
+           ;; operator credential (trust is structural; spec 16.5).
+           (origin (obj "principal_type" "peer"
                         "principal_id" (or speaker who)
+                        "said_by" clean-role
                         "room" room-label
                         "kind" kind
                         "line_id" line-id)))

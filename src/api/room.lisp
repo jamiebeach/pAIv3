@@ -226,6 +226,9 @@ Never anything that was said."
         (args (if (and (eq method :post) (plusp (length body))) (json-parse body) (obj))))
     (handler-case
         (cond
+          ;; A member's kernel hears what the room pushes (room-client.lisp).
+          ((and (string= path "/room/heard") (not (eq t (setting kernel "room.serve"))))
+           (reply 200 (room-heard kernel peer args)))
           ((not (eq t (setting kernel "room.serve"))) (reply 404 (obj "status" "not-found")))
           ((string= path "/room/state") (reply 200 (room-state kernel member)))
           ((not (eq method :post)) (reply 405 (obj "status" "rejected" "reason" "use POST")))
