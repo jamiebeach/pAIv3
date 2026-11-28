@@ -220,6 +220,20 @@ model over them, and the newest events within them."
 
 (defun %age (iso now) (max 0 (- now (%universal iso))))
 
+(defun aims-report (kernel &key (limit 20))
+  "Aims as JSON-ready objects, active first, then retired."
+  (mapcar (lambda (a)
+            (obj "lane_id" (getf a :lane-id) "title" (getf a :title) "thesis" (or (getf a :thesis) "")
+                 "inward" (if (getf a :inward) t :false)
+                 "steps" (getf a :steps)
+                 "state" (getf a :state) "opened_kind" (or (getf a :opened-kind) "")
+                 "visits" (getf a :visits)
+                 "last_visited_at" (or (getf a :last-visited-at) :null)
+                 "aim_set_at" (or (getf a :aim-set-at) :null)
+                 "last_moved_at" (or (getf a :last-moved-at) :null)
+                 "shared_with" (getf a :shared-with)))
+          (or (ignore-errors (active-aims kernel :include-retired t :limit limit)) '())))
+
 (defun observed-live (kernel)
   "The page's live snapshot: what is being attended to, the work docket,
 runtime parameters, and messages from coding agents."
@@ -270,6 +284,9 @@ runtime parameters, and messages from coding agents."
          "work_docket" (let ((o (obj)))
                          (setf (gethash "items" o) (docket-items kernel :states '("active" "waiting" "completed" "cancelled")))
                          o)
+         ;; What the agent is working towards: aims over its lanes (lanes.lisp),
+         ;; retired ones after, for the operator to watch (the operator, 2026-11-28).
+         "aims" (aims-report kernel)
          ;; The agent's own view of what the operator needs (needs.lisp).
          "operator_needs" (or (ignore-errors (operator-needs-report kernel)) '())
          "runtime_parameters" parameters

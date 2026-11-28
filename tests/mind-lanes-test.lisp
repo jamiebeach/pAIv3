@@ -169,6 +169,15 @@
           ;; Resting a lane quietly hides it from active-aims
           (lane-tool k (obj "action" "rest" "lane_id" l1 "note" "resting"))
           (is (null (find l1 (active-aims k) :key (lambda (x) (getf x :lane-id)) :test #'equal)))
-          (is (find l1 (active-aims k :include-retired t) :key (lambda (x) (getf x :lane-id)) :test #'equal)))))))
+          (is (find l1 (active-aims k :include-retired t) :key (lambda (x) (getf x :lane-id)) :test #'equal))
+          ;; The dashboard and peek what=aims read the same aims as JSON (the operator: observable on /dashboard)
+          (let* ((live (json-parse (json-encode (pai-v3.mind::observed-live k))))
+                 (shown (coerce (obj-get live "aims") 'list))
+                 (inward (find l3 shown :key (lambda (x) (obj-get x "lane_id")) :test #'equal)))
+            (is (find l1 shown :key (lambda (x) (obj-get x "lane_id")) :test #'equal) "a resting aim still shows on the dashboard")
+            (is inward)
+            (is (eq t (obj-get inward "inward")))
+            (is (equal '() (coerce (obj-get inward "steps") 'list)) "no steps reads as an empty list, not null")
+            (is (stringp (obj-get inward "last_moved_at")))))))))
 
 (run-suite "mind-lanes")

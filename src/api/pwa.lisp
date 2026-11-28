@@ -262,6 +262,8 @@ keeps only calls whose request contains it."
                    (mapcar (lambda (r) (obj "name" (first r) "description" (second r) "saved_at" (third r) "script" (clip (fourth r) 2000)
                                             "retired_at" (or (fifth r) :null)))
                            (rows "SELECT name,description,saved_at,script,retired_at FROM agent_jobs ORDER BY name LIMIT ?1" limit)))
+                  ;; What it is working towards (lanes.lisp aims), active then retired.
+                  ((equal what "aims") (pai-v3.mind::aims-report kernel :limit (max 1 (min 50 limit))))
                   ((equal what "spend") (list (pai-v3.mind::spend-report kernel :days (max 1 (min 30 limit)))))
                   ;; One stored image as a data URL (?id=), for looking at a reference image.
                   ((equal what "image")
