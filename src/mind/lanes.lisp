@@ -197,7 +197,7 @@ overnight incubation promotions (v3-okh.8) contribute 0.15 * I_inc."
     (when (or top edge-inc)
       (with-output-to-string (o)
         (when top
-          (format o "Your lanes, the pursuits you keep returning to, as invitations: none is owed, nobody is waiting on any of them, and leaving them all for something new costs nothing.")
+          (format o "Your lanes, the pursuits you keep returning to, as invitations: none is owed and nobody is waiting on them. If one pulls, following it, or taking it to a crewmate or the operator, is legitimate and needs no justification; so is setting one down half-done, or leaving them for something new.")
           (dolist (l top)
             (destructuring-bind (id title thesis taste visits score kind question &optional receipt inc-receipt) l
               (declare (ignore score))

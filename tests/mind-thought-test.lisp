@@ -88,7 +88,23 @@
       (run-until-idle k)
       (is (equal "parked" (getf (thought-row k id) :status)))
       (is (search "allowance" (getf (thought-row k id) :outcome)))
+      (is (search "closing call, with no tools, failed" (getf (thought-row k id) :outcome))
+          "the closing call's failure is said, not swallowed (Angel, v3-uga)")
       (is (= 2 (count "model" (thought-steps k id) :key #'first :test #'equal)) "both steps kept"))))
+
+(deftest an-empty-closing-call-is-named-when-a-thought-parks
+  (with-thinking (k)
+    (let* ((*thought-policy* '(("private" :private 2 1000000)))
+           (loop-call (obj "content" "thinking" "tool_calls"
+                           (list (obj "id" "c" "type" "function"
+                                      "function" (obj "name" "clock" "arguments" "{}")))))
+           (*script* (list loop-call loop-call (obj "content" "")))
+           (id (request-thought k "private" "ruminate")))
+      (run-until-idle k)
+      (is (equal "parked" (getf (thought-row k id) :status)))
+      (let ((outcome (getf (thought-row k id) :outcome)))
+        (is (and (search "closing call" outcome) (search "empty" outcome)) "an empty closing answer is named, whether it came back empty or failed as empty"))
+      (is (search "not a fault" (getf (thought-row k id) :outcome)) "and the limit still reads as a limit"))))
 
 (defun call (id name &optional (arguments "{}"))
   (obj "id" id "type" "function" "function" (obj "name" name "arguments" arguments)))

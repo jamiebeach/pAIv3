@@ -484,6 +484,20 @@ once, ahead of the operator's grace period: its evidence is freshest now."
   "Functions of the kernel, each returning a line (or NIL) offered in free time as
 one more thing she might do: the shared room when someone is there (room-client.lisp).")
 
+(defun %free-time-rhythm (kernel minutes last)
+  "One factual line on her own rhythm between wakes, from her own schedule:
+how often free time comes, when the last began, how many this past week, and
+what carries (the crew, 2026-11-29: say the question carries, not the want)."
+  (let ((week (or (sql-value (kernel-db kernel)
+                             "SELECT count(*) FROM thoughts WHERE audience=?1 AND origin=?2 AND reason LIKE ?3 AND created_at>=?4 LIMIT 1"
+                             "operator" "introspection" "Free time.%" (iso8601 (- (now) (* 7 86400))))
+                  0)))
+    (format nil "Your rhythm, from your own schedule: free time comes about every ~a~:[~*~;; the last one began ~a~]~[, and this is your first this past week~:;, and you have had ~:*~d this past week~]. Between your wakes, what carries is what you wrote down: your lanes and their open questions, your aims, concerns, docket and notes."
+            (if (< minutes 120) (format nil "~d minutes" minutes)
+                (let ((h (/ minutes 60))) (if (integerp h) (format nil "~d hours" h) (format nil "~,1f hours" (/ minutes 60.0)))))
+            last (and last (ignore-errors (local-stamp kernel last)))
+            week)))
+
 (defun %start-free-time (kernel)
   "Free time, about every quiet.free_time_minutes: the agent's own, for the
 world rather than itself, even with concerns and work open."
@@ -498,8 +512,9 @@ world rather than itself, even with concerns and work open."
                  (others (loop for f in *free-time-invitations*
                                for line = (ignore-errors (funcall f kernel))
                                when (and (stringp line) (plusp (length line))) collect line))
+                 (rhythm (ignore-errors (%free-time-rhythm kernel minutes last)))
                  (id (request-thought kernel "introspection"
-                                      (format nil "~a~@[~%~%~a~]~{~%~%~a~}" prompt lanes others))))
+                                      (format nil "~a~@[~%~%~a~]~{~%~%~a~}~@[~%~%~a~]" prompt lanes others rhythm))))
             (append! kernel "quiet.ruminated" (obj "thought_id" id "free" t))
             id))))))
 

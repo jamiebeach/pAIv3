@@ -975,23 +975,29 @@ no tools; if even that fails, it parks."
   (let* ((kernel (mind-kernel mind)) (thought (mind-thought mind))
          (max (getf (%policy kernel (getf thought :origin)) :max-calls)))
     (%activity thought "allowance-spent" "model_calls" max)
-    (let ((reply (handler-case (consult mind (append messages
-                                                     (list (obj "role" "user" "content"
-                                                                (format nil "~a~@[~%~%~a~]" +wrap-up+
-                                                                        (and *wrap-up-facts-hook*
-                                                                             (ignore-errors (funcall *wrap-up-facts-hook* kernel thought)))))))
-                                        :tools nil)
-                   (error () nil))))
+    (let* ((why nil)
+           (reply (handler-case (consult mind (append messages
+                                                      (list (obj "role" "user" "content"
+                                                                 (format nil "~a~@[~%~%~a~]" +wrap-up+
+                                                                         (and *wrap-up-facts-hook*
+                                                                              (ignore-errors (funcall *wrap-up-facts-hook* kernel thought)))))))
+                                         :tools nil)
+                    (error (e) (setf why (let ((m (princ-to-string e))) (subseq m 0 (min 200 (length m))))) nil))))
       (when (and reply (plusp (length (obj-get reply "content" ""))))
         (when (and *wrap-up-hook* (null (getf thought :parent-id)))
           (ignore-errors (funcall *wrap-up-hook* kernel thought (obj-get reply "content"))))
         (answer mind reply)
-        (return-from rest-here)))
-    (conclude kernel thought "thought.parked"
-              ;; A limit reached, not a fault: read as one, it made a normal end
-              ;; of a run sound like a failure to the agent parked (v3-lxg).
-              (obj "reason" (format nil "used its allowance of ~d model calls, a limit by design, not a fault; work on it can continue in a later thought" max))
-              "(This sub-thought ran out of allowance before it reached an answer.)")))
+        (return-from rest-here))
+      (conclude kernel thought "thought.parked"
+                ;; A limit reached, not a fault: read as one, it made a normal end
+                ;; of a run sound like a failure to the agent parked (v3-lxg). But
+                ;; when the last call is what kept it from answering, say so, or
+                ;; the cause is lost (Angel, v3-uga).
+                (obj "reason" (format nil "used its allowance of ~d model calls, a limit by design, not a fault; ~a; work on it can continue in a later thought"
+                                      max (cond (why (format nil "its closing call, with no tools, failed (~a), so it could not answer" why))
+                                                (reply "its closing call, with no tools, came back empty, so it could not answer")
+                                                (t "its closing call, with no tools, gave nothing back"))))
+                "(This sub-thought ran out of allowance before it reached an answer.)"))))
 
 (defun recur (mind messages)
   "Recur with the enriched MESSAGES. They are already recorded, so the
