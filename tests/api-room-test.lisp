@@ -89,6 +89,15 @@
       (is (not (find id (pai-v3.api::room-notes k) :key (lambda (n) (obj-get n "note_id")) :test #'equal))
           "and she can pick it back up"))))
 
+(deftest the-shared-room-link-goes-where-the-browser-can-reach-it
+  (with-temp-kernel (k)
+    (is (equal "http://localhost:8093/room-view" (pai-v3.api::room-view-url k "localhost:8090")) "this host, the room's port")
+    (is (equal "http://pai.local:8093/room-view" (pai-v3.api::room-view-url k "pai.local")) "a host with no port")
+    (is (equal "http://[::1]:8093/room-view" (pai-v3.api::room-view-url k "[::1]:8091")) "an IPv6 host keeps its brackets")
+    (is (null (pai-v3.api::room-view-url k nil)) "no host, no guess")
+    (change-setting k "room.view_url" "https://room.example.ts.net/room-view" :origin *room-operator*)
+    (is (equal "https://room.example.ts.net/room-view" (pai-v3.api::room-view-url k "localhost:8090")) "the setting wins")))
+
 (deftest a-member-who-stops-answering-is-gone-not-frozen
   (with-room (k heard)
     (pai-v3.api::room-join k "p-alpha")

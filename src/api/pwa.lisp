@@ -1133,7 +1133,9 @@ check ran can be read from inside."
 
       ((and (eq method :get) (assoc path +pages+ :test #'string=))
        (if (%signed-in agent)
-           (values (%asset (cdr (assoc path +pages+ :test #'string=))) t)
+           (if (and (string= path "/") (eq t (setting (agent-kernel agent) "room.serve")))
+               (values (see-other "/room-view") t)   ; the shared room opens on the room
+               (values (%asset (cdr (assoc path +pages+ :test #'string=))) t))
            (values (see-other (format nil "/login?next=~a" (hunchentoot:url-encode path))) t)))
 
       ((and (eq method :get) (gethash (subseq path 1) *web-assets*)
@@ -1153,6 +1155,24 @@ check ran can be read from inside."
                        (setf (gethash "events" page) events)
                        (reply 200 page)))
                    (reply 401 (obj "error" "not signed in")))
+               t))
+
+      ;; What the menu should offer here: the shared room itself has its own
+      ;; short menu, and every agent a way to it (the operator, 2026-11-29).
+      ((and (eq method :get) (string= path "/api/v2/shell"))
+       (values (if (%signed-in agent)
+                   (let* ((k (agent-kernel agent)) (room (eq t (setting k "room.serve"))))
+                     (reply 200 (obj "room" (if room t :false)
+                                     "room_url" (if room "/room-view" (or (room-view-url k (hunchentoot:host)) :null)))))
+                   (reply 401 (obj "error" "not signed in")))
+               t))
+      ((and (eq method :get) (string= path "/shared-room"))
+       (values (if (%signed-in agent)
+                   (let ((k (agent-kernel agent)))
+                     (see-other (if (eq t (setting k "room.serve"))
+                                    "/room-view"
+                                    (or (room-view-url k (hunchentoot:host)) "/"))))
+                   (see-other "/login?next=%2Fshared-room"))
                t))
 
       ;; Plugin pages offered in the menu (plugins.lisp).

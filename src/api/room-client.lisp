@@ -9,6 +9,25 @@
   :type :string :default "" :group "Shared room"
   :description "The fleet peer id of the shared room. Empty: the peer that calls itself \"Shared room\".")
 
+(define-setting "room.view_url"
+  :type :string :default "" :group "Shared room"
+  :description "Where your browser opens the shared room, for the menu's Shared room link and the avatar's away notice. Empty: this page's own host on port 8093.")
+
+(defun room-view-url (kernel &optional host)
+  "The shared room's page as the operator's browser reaches it: room.view_url,
+or else HOST (this request's, as host[:port]) on the room's port 8093."
+  (let ((set (string-trim " " (or (setting kernel "room.view_url") ""))))
+    (cond ((plusp (length set)) set)
+          ((and (stringp host) (plusp (length host)))
+           (let* ((bracket (position #\] host))
+                  (colon (position #\: host :from-end t))
+                  (bare (if (and colon (or (null bracket) (> colon bracket))) (subseq host 0 colon) host))
+                  (scheme (let ((p (and (boundp 'hunchentoot:*request*) hunchentoot:*request*
+                                        (hunchentoot:header-in* :x-forwarded-proto))))
+                            (if (equal p "https") "https" "http"))))
+             (format nil "~a://~a:8093/room-view" scheme bare)))
+          (t nil))))
+
 (defparameter *room-checkin-seconds* 60 "How often a present member says she is still here.")
 (defvar *room-last-checkin* (make-hash-table :test 'equal) "Kernel agent id -> universal time of the last check-in.")
 

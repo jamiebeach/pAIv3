@@ -124,6 +124,24 @@
     register({id:'secrets', label:'Secrets', href:'/secrets', current:path === '/secrets'});
     register({id:'avatars', label:'Avatars', href:'/avatars', current:path === '/avatars'});
     register({id:'senses', label:'Senses', href:'/senses', current:path === '/senses'});
+    // The shared room is a place, not a person: its menu keeps only what a
+    // place has, and every agent's menu has a way to it (the operator, 2026-11-29).
+    fetch('/api/v2/shell', {credentials:'same-origin'})
+      .then(r => r.ok ? r.json() : null)
+      .then(shell => {
+        if (!shell) return;
+        if (shell.room) {
+          ['terminal', 'graph', 'affect', 'board', 'artifacts', 'carried', 'avatars', 'senses']
+            .forEach(id => entries.delete(id));
+          const room = {id:'room', label:'Shared room', href:'/room-view', current:path === '/room-view'};
+          const rest = [...entries.values()];
+          entries.clear(); entries.set('room', room); rest.forEach(e => entries.set(e.id, e));
+          render();
+        } else if (shell.room_url) {
+          register({id:'room', label:'Shared room', href:'/shared-room', current:false});
+        }
+      })
+      .catch(() => {});
     // Plugin pages that asked for a place in the menu (plugin-menu-entry).
     fetch('/api/v2/plugins', {credentials:'same-origin'})
       .then(r => r.ok ? r.json() : {entries:[]})
