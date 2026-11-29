@@ -442,6 +442,25 @@ ambient light/weather, and passive radio headline metadata. Never anything that 
 
 ;;; The operator's own page: present like any member (the operator, 2026-11-27)
 
+(defparameter *room-operator-note-most* 500
+  "Longest note the operator's drop box leaves: a line on the table, not a letter.")
+
+(defun room-operator-leave-note (kernel text &key spot)
+  "The operator's drop box (Gemini's Coffee-Table Drop, 2026-11-29): a note
+left like any member's, so she must be present, as the room page is while it
+is open. SPOT, when given, must be one of the commons' named spots, so the
+note lies somewhere the agents can be told about; adding a spot to *places*
+makes it a place to leave notes too."
+  (let ((spot (and (stringp spot) (plusp (length (string-trim " " spot))) (string-trim " " spot)))
+        (spots (mapcar #'first (cdr (assoc "commons" pai-v3.mind:*places* :test #'equal)))))
+    (when (and spot (not (member spot spots :test #'string-equal)))
+      (%room-refuse "There is no ~a in ~a; leave it on one of: ~{~a~^, ~}."
+                    spot (setting kernel "room.name") spots))
+    (when (and (stringp text) (> (length text) *room-operator-note-most*))
+      (%room-refuse "A note from the drop box holds ~d characters at most." *room-operator-note-most*))
+    (room-leave-note kernel +room-operator+ text
+                     :spot (and spot (find spot spots :test #'string-equal)))))
+
 (defun room-operator-route (agent method path)
   "The signed-in operator's /api/room/* calls on the room instance."
   (let* ((k (agent-kernel agent))
@@ -475,5 +494,8 @@ ambient light/weather, and passive radio headline metadata. Never anything that 
           ((string= path "/api/room/here") (reply 200 (room-here k +room-operator+)))
           ((string= path "/api/room/say") (reply 200 (room-say k +room-operator+ (obj-get args "text"))))
           ((string= path "/api/room/read-note") (reply 200 (room-read-note k +room-operator+ (obj-get args "note_id"))))
+          ((string= path "/api/room/note")
+           (reply 200 (room-operator-leave-note k (obj-get args "text") :spot (obj-get args "spot"))))
+          ((string= path "/api/room/take-note") (reply 200 (room-take-note k +room-operator+ (obj-get args "note_id"))))
           (t (reply 404 (obj "error" "no such route"))))
       (room-error (e) (reply 400 (obj "error" (room-error-reason e)))))))

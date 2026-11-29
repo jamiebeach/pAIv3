@@ -68,6 +68,27 @@
       (is (null (pai-v3.api::room-notes k)))
       (signals pai-v3.api::room-error (pai-v3.api::room-read-note k "p-gamma" id) "and no one outside can read one"))))
 
+(deftest the-operator-drops-a-note-on-a-named-spot-while-present
+  (with-room (k heard)
+    (signals pai-v3.api::room-error (pai-v3.api::room-operator-leave-note k "Back soon.")
+             "only while present, like anyone")
+    (pai-v3.api::room-join k pai-v3.api::+room-operator+)
+    (signals pai-v3.api::room-error (pai-v3.api::room-operator-leave-note k "Hi." :spot "fridge")
+             "a spot the room does not have is refused")
+    (signals pai-v3.api::room-error (pai-v3.api::room-operator-leave-note k (make-string 501 :initial-element #\a))
+             "a line, not a letter")
+    (let ((id (obj-get (pai-v3.api::room-operator-leave-note k "Coffee's on." :spot "Worktable") "note_id")))
+      (pai-v3.api::room-join k "p-alpha")
+      (let ((note (find id (pai-v3.api::room-notes k) :key (lambda (n) (obj-get n "note_id")) :test #'equal)))
+        (is note "the note lies in the room")
+        (is (equal "worktable" (obj-get note "spot")) "on the spot's own name")
+        (is (not (search "Coffee" (format nil "~a" (pai-v3.api::room-notes k)))) "seen as a note, not read"))
+      (is (search "Coffee" (obj-get (pai-v3.api::room-read-note k "p-alpha" id) "text")) "read on purpose")
+      (is (obj-get (pai-v3.api::room-operator-leave-note k "No spot named.") "note_id") "the spot is optional")
+      (pai-v3.api::room-take-note k pai-v3.api::+room-operator+ id)
+      (is (not (find id (pai-v3.api::room-notes k) :key (lambda (n) (obj-get n "note_id")) :test #'equal))
+          "and she can pick it back up"))))
+
 (deftest a-member-who-stops-answering-is-gone-not-frozen
   (with-room (k heard)
     (pai-v3.api::room-join k "p-alpha")
