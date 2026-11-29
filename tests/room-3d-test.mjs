@@ -109,6 +109,7 @@ test('web/room-3d-core.js and web/room-3d.js parse cleanly under V8 SourceTextMo
   `;
   const files = [
     path.join(rootDir, 'web', 'room-3d-core.js'),
+    path.join(rootDir, 'web', 'room-3d-scene.js'),
     path.join(rootDir, 'web', 'room-3d.js'),
   ];
   execFileSync(process.execPath, ['--experimental-vm-modules', '-e', script, ...files], { stdio: 'pipe' });
@@ -213,4 +214,12 @@ test('computeRoomAtmosphere maps time-of-day, lamp, and weather into 3D lighting
   const snowyDay = computeRoomAtmosphere({ hour: 10.0, weather: 'snow', weather_label: 'snow', temp_c: -3 });
   assert.equal(snowyDay.precip, 'snow');
   assert.ok(snowyDay.clouds > 0.5);
+});
+
+test('COMMONS_SPOTS includes coffee_table and room.html wires POST /api/room/note and take-note', () => {
+  assert.ok(COMMONS_SPOTS.coffee_table, 'coffee_table spot defined for 3D room');
+  const html = fs.readFileSync(path.join(rootDir, 'web', 'room.html'), 'utf8');
+  assert.ok(html.includes("call('note'"), 'Coffee-Table Drop posts to /api/room/note');
+  assert.ok(html.includes("call('take-note'"), 'Notes tab supports /api/room/take-note');
+  assert.ok(html.includes('value="coffee_table"'), 'coffee_table spot selectable in note form');
 });

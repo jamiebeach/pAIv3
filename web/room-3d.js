@@ -21,6 +21,7 @@ import {
   computeRoomAtmosphere,
   paintRoomWindow,
 } from './room-3d-core.js';
+import { buildCommonsRoom } from './room-3d-scene.js';
 
 const {
   VRMLoaderPlugin,
@@ -292,216 +293,6 @@ function buildClipFromJson(vrm, data) {
   return tracks.length ? new THREE.AnimationClip(data.name || 'clip', data.duration || -1, tracks) : null;
 }
 
-function buildCommonsRoom(scene) {
-  const group = new THREE.Group();
-  group.name = 'CommonsRoom';
-
-  const roomW = 4.55; // x in [-2.4, 2.15], centered at x = -0.125
-  const roomD = 4.8;  // z in [-2.2, 2.6], centered at z = 0.2
-  const wallH = 2.8;
-  const wallT = 0.1;
-
-  // Warm hardwood floor flush with all four enclosure walls
-  const floorMat = new THREE.MeshStandardMaterial({ color: 0x26211e, roughness: 0.78, metalness: 0.05 });
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(roomW, roomD), floorMat);
-  floor.rotation.x = -Math.PI / 2;
-  floor.position.set(-0.125, 0, 0.2);
-  floor.receiveShadow = true;
-  group.add(floor);
-
-  // Subtle floor rug under centre/worktable
-  const rug = new THREE.Mesh(
-    new THREE.PlaneGeometry(3.0, 2.5),
-    new THREE.MeshStandardMaterial({ color: 0x352e2b, roughness: 0.95 })
-  );
-  rug.rotation.x = -Math.PI / 2;
-  rug.position.set(-0.15, 0.004, 0.05);
-  rug.receiveShadow = true;
-  group.add(rug);
-
-  // All four enclosure walls (observer cutaway hides any wall between camera & interior)
-  const wallMat = new THREE.MeshStandardMaterial({ color: 0x1c202a, roughness: 0.9 });
-  const walls = [];
-  const registerWall = (name, def, obj) => {
-    obj.name = name;
-    group.add(obj);
-    walls.push({ name, def, obj });
-  };
-
-  // North wall (z = -2.2)
-  const northGroup = new THREE.Group();
-  const northMesh = new THREE.Mesh(new THREE.BoxGeometry(roomW + wallT, wallH, wallT), wallMat);
-  northMesh.position.set(-0.125, wallH / 2, -2.2 - wallT / 2);
-  northMesh.receiveShadow = true;
-  northGroup.add(northMesh);
-  registerWall('WallNorth', ROOM_WALLS.north, northGroup);
-
-  // South wall (z = +2.6)
-  const southGroup = new THREE.Group();
-  const southMesh = new THREE.Mesh(new THREE.BoxGeometry(roomW + wallT, wallH, wallT), wallMat);
-  southMesh.position.set(-0.125, wallH / 2, 2.6 + wallT / 2);
-  southMesh.receiveShadow = true;
-  southGroup.add(southMesh);
-  registerWall('WallSouth', ROOM_WALLS.south, southGroup);
-
-  // West wall (x = -2.4) carrying the warm afternoon window panel
-  const westGroup = new THREE.Group();
-  const westMesh = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, roomD + wallT), wallMat);
-  westMesh.position.set(-2.4 - wallT / 2, wallH / 2, 0.2);
-  westMesh.receiveShadow = true;
-  westGroup.add(westMesh);
-  const windowCanvas = document.createElement('canvas');
-  windowCanvas.width = 256;
-  windowCanvas.height = 256;
-  const windowCtx = windowCanvas.getContext('2d');
-  const windowTex = new THREE.CanvasTexture(windowCanvas);
-  windowTex.colorSpace = THREE.SRGBColorSpace;
-  const winGlow = new THREE.Mesh(
-    new THREE.PlaneGeometry(1.6, 1.35),
-    new THREE.MeshBasicMaterial({ map: windowTex })
-  );
-  winGlow.rotation.y = Math.PI / 2;
-  winGlow.position.set(-2.39, 1.5, 0.6);
-  westGroup.add(winGlow);
-  registerWall('WallWest', ROOM_WALLS.west, westGroup);
-
-  // East wall (x = +2.15) with open doorway cutout at z in [0.74, 1.66], y in [0, 2.2]
-  const eastGroup = new THREE.Group();
-  const eastX = 2.15 + wallT / 2;
-  // North segment of east wall: z in [-2.2, 0.74] -> length 2.94, center -0.73
-  const eastNorth = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, 2.94), wallMat);
-  eastNorth.position.set(eastX, wallH / 2, -0.73);
-  eastNorth.receiveShadow = true;
-  eastGroup.add(eastNorth);
-  // South segment of east wall: z in [1.66, 2.6] -> length 0.94, center 2.13
-  const eastSouth = new THREE.Mesh(new THREE.BoxGeometry(wallT, wallH, 0.94), wallMat);
-  eastSouth.position.set(eastX, wallH / 2, 2.13);
-  eastSouth.receiveShadow = true;
-  eastGroup.add(eastSouth);
-  // Header above doorway: z in [0.74, 1.66] (0.92), y in [2.2, 2.8] (0.6)
-  const eastTop = new THREE.Mesh(new THREE.BoxGeometry(wallT, 0.6, 0.92), wallMat);
-  eastTop.position.set(eastX, 2.5, 1.2);
-  eastTop.receiveShadow = true;
-  eastGroup.add(eastTop);
-  // Wooden doorway frame mounted on east wall
-  const frameMat = new THREE.MeshStandardMaterial({ color: 0x4b3b30, roughness: 0.7 });
-  for (const dz of [-0.46, 0.46]) {
-    const post = new THREE.Mesh(new THREE.BoxGeometry(0.11, 2.2, 0.09), frameMat);
-    post.position.set(2.15, 1.1, 1.2 + dz);
-    eastGroup.add(post);
-  }
-  const lintel = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.1, 1.02), frameMat);
-  lintel.position.set(2.15, 2.22, 1.2);
-  eastGroup.add(lintel);
-  registerWall('WallEast', ROOM_WALLS.east, eastGroup);
-
-  // Oak worktable at (0, 0.4) + warm brass lamp
-  const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c402c, roughness: 0.62 });
-  const tableTop = new THREE.Mesh(new THREE.BoxGeometry(1.35, 0.06, 0.78), woodMat);
-  tableTop.position.set(0, 0.74, 0.4);
-  tableTop.castShadow = true;
-  tableTop.receiveShadow = true;
-  group.add(tableTop);
-  for (const [lx, lz] of [[-0.6, 0.08], [0.6, 0.08], [-0.6, 0.72], [0.6, 0.72]]) {
-    const leg = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.74, 0.06), woodMat);
-    leg.position.set(lx, 0.37, lz);
-    leg.castShadow = true;
-    group.add(leg);
-  }
-
-  // Oak dining/worktable chairs around the worktable (seat height 0.44m)
-  const chairPadMat = new THREE.MeshStandardMaterial({ color: 0x3a4254, roughness: 0.85 });
-  const addChair = (cx, cz, facingYaw) => {
-    const ch = new THREE.Group();
-    ch.position.set(cx, 0, cz);
-    ch.rotation.y = facingYaw;
-    const seat = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.05, 0.42), chairPadMat);
-    seat.position.set(0, 0.425, -0.02);
-    seat.castShadow = true;
-    seat.receiveShadow = true;
-    ch.add(seat);
-    const back = new THREE.Mesh(new THREE.BoxGeometry(0.42, 0.38, 0.045), woodMat);
-    back.position.set(0, 0.64, -0.21);
-    back.rotation.x = -0.08;
-    back.castShadow = true;
-    ch.add(back);
-    for (const [lx, lz] of [[-0.18, -0.19], [0.18, -0.19], [-0.18, 0.15], [0.18, 0.15]]) {
-      const cleg = new THREE.Mesh(new THREE.BoxGeometry(0.036, 0.41, 0.036), woodMat);
-      cleg.position.set(lx, 0.205, lz);
-      cleg.castShadow = true;
-      ch.add(cleg);
-    }
-    group.add(ch);
-  };
-  addChair(0.0, 1.18, Math.PI);        // south side (singleOffset chair)
-  addChair(0.0, -0.38, 0);             // north side
-  addChair(-0.88, 0.4, Math.PI / 2);   // west side
-  addChair(0.88, 0.4, -Math.PI / 2);   // east side
-  const brassMat = new THREE.MeshStandardMaterial({ color: 0xc99c4a, roughness: 0.35, metalness: 0.7 });
-  const lampBase = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.1, 0.04, 16), brassMat);
-  lampBase.position.set(-0.42, 0.79, 0.28);
-  group.add(lampBase);
-  const lampStem = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 0.34, 10), brassMat);
-  lampStem.position.set(-0.42, 0.96, 0.28);
-  group.add(lampStem);
-  const lampShade = new THREE.Mesh(
-    new THREE.ConeGeometry(0.14, 0.16, 18, 1, true),
-    new THREE.MeshStandardMaterial({ color: 0xffe4b5, emissive: 0xffb347, emissiveIntensity: 0.65, side: THREE.DoubleSide })
-  );
-  lampShade.position.set(-0.42, 1.15, 0.28);
-  group.add(lampShade);
-  const lampLight = new THREE.PointLight(0xffcb80, 1.35, 4.5, 1.6);
-  lampLight.position.set(-0.42, 1.08, 0.28);
-  group.add(lampLight);
-
-  // Vintage walnut tabletop radio on the east end of the worktable
-  const radioGrp = new THREE.Group();
-  radioGrp.position.set(0.48, 0.77, 0.22);
-  radioGrp.rotation.y = -0.35;
-  const radioBody = new THREE.Mesh(
-    new THREE.BoxGeometry(0.24, 0.14, 0.11),
-    new THREE.MeshStandardMaterial({ color: 0x4a3121, roughness: 0.58 })
-  );
-  radioBody.position.y = 0.07;
-  radioBody.castShadow = true;
-  radioGrp.add(radioBody);
-  const radioGrille = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.11, 0.08),
-    new THREE.MeshStandardMaterial({ color: 0xb89658, roughness: 0.55, metalness: 0.35 })
-  );
-  radioGrille.position.set(-0.045, 0.072, 0.056);
-  radioGrp.add(radioGrille);
-  const radioDial = new THREE.Mesh(
-    new THREE.PlaneGeometry(0.075, 0.032),
-    new THREE.MeshStandardMaterial({ color: 0xffe4b0, emissive: 0xffa838, emissiveIntensity: 0.15 })
-  );
-  radioDial.position.set(0.062, 0.088, 0.056);
-  radioGrp.add(radioDial);
-  group.add(radioGrp);
-
-  // North bookshelf at (0.2, -1.95)
-  const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.9, 0.36), woodMat);
-  shelf.position.set(0.2, 0.95, -1.96);
-  shelf.castShadow = true;
-  shelf.receiveShadow = true;
-  group.add(shelf);
-
-  // Cozy couch at (-1.55, -0.85)
-  const couchMat = new THREE.MeshStandardMaterial({ color: 0x384359, roughness: 0.88 });
-  const couchSeat = new THREE.Mesh(new THREE.BoxGeometry(0.75, 0.42, 1.5), couchMat);
-  couchSeat.position.set(-1.72, 0.21, -0.85);
-  couchSeat.castShadow = true;
-  couchSeat.receiveShadow = true;
-  group.add(couchSeat);
-  const couchBack = new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.75, 1.5), couchMat);
-  couchBack.position.set(-2.05, 0.52, -0.85);
-  couchBack.castShadow = true;
-  group.add(couchBack);
-
-  scene.add(group);
-  return { group, lampLight, lampShade, radioDial, winGlow, windowCanvas, windowCtx, windowTex, walls };
-}
-
 export class RoomStage {
   constructor({ canvas, labelsEl = null, assetBase = '/api/room/asset' }) {
     this.canvas = canvas;
@@ -612,6 +403,12 @@ export class RoomStage {
   setRadioOnAir(on = false) {
     if (this.roomProps && this.roomProps.radioDial && this.roomProps.radioDial.material) {
       this.roomProps.radioDial.material.emissiveIntensity = on ? 1.15 : 0.12;
+    }
+  }
+
+  setCoffeeTableNote(hasNote = false) {
+    if (this.roomProps && this.roomProps.coffeeNote) {
+      this.roomProps.coffeeNote.visible = Boolean(hasNote);
     }
   }
 

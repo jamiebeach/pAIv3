@@ -10,8 +10,9 @@ export const COMMONS_SPOTS = Object.freeze({
   bookshelf: { x: 0.2,  z: -1.45, facing: 0.0,            radius: 0.72, seat: false },
   // Couch sits against west wall (backrest at x=-2.05, cushion x in [-2.1,-1.35], z in [-1.6,-0.1]):
   // seated occupants sit along the linear bench at x=-1.60 facing +X (Math.PI/2) out into the room.
-  couch:     { x: -1.60,z: -0.85, facing: Math.PI / 2,    radius: 0.78, seat: true, bench: { axis: 'z', spacing: 0.50, maxSpan: 1.0 } },
-  doorway:   { x: 1.6,  z: 1.2,   facing: -2.2,           radius: 0.65, seat: false },
+  couch:        { x: -1.60,z: -0.85, facing: Math.PI / 2,    radius: 0.78, seat: true, bench: { axis: 'z', spacing: 0.50, maxSpan: 1.0 } },
+  coffee_table: { x: -0.95,z: -0.85, facing: -Math.PI / 2,   radius: 0.65, seat: false },
+  doorway:      { x: 1.6,  z: 1.2,   facing: -2.2,           radius: 0.65, seat: false },
 });
 
 /**

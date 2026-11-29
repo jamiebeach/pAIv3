@@ -367,7 +367,20 @@
       <p class="muted">You're in the room — everyone here hears what you say, and you hear them. Nothing from before you came in is kept.</p>
     </div>
     <div class="pane hidden" id="notes">
-      <p class="muted">No notes lying about.</p>
+      <form id="note-form" style="display:flex;gap:6px;margin-bottom:8px;flex-wrap:wrap">
+        <select id="note-spot" aria-label="Spot" style="background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 8px;font-size:.82rem">
+          <option value="coffee_table">Coffee table</option>
+          <option value="worktable">Worktable</option>
+          <option value="couch">Couch</option>
+          <option value="bookshelf">Bookshelf</option>
+          <option value="window">Window</option>
+          <option value="centre">Centre</option>
+          <option value="doorway">Doorway</option>
+        </select>
+        <input id="note-text" maxlength="500" autocomplete="off" placeholder="Leave a note or link on the table…" style="flex:1;min-width:140px;background:var(--surface);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 10px;font-size:.86rem">
+        <button type="submit" class="hud-btn" style="padding:6px 12px">Leave</button>
+      </form>
+      <div id="notes-list"><p class="muted">No notes lying about.</p></div>
     </div>
     <form class="say-row" id="say">
       <input id="text" autocomplete="off" placeholder="Say something to everyone here">
@@ -549,9 +562,12 @@ import { pushFifoToast } from './room-3d-core.js';
     }).join('') || '<span class="muted">No one</span>';
     const notes = state.notes || [];
     $('tab-notes').textContent = notes.length ? `Notes (${notes.length})` : 'Notes';
-    $('notes').innerHTML = notes.length ? notes.map((n) =>
-      `<div class="item"><div>A note from <b>${esc(n.from)}</b>${n.spot ? ' on the ' + esc(n.spot) : ''}, left ${esc(time(n.left_at))}</div>
-       <div><button class="note-btn" data-note="${esc(n.note_id)}">Read it</button></div><div class="text" id="t-${esc(n.note_id)}"></div></div>`).join('')
+    if (stage && typeof stage.setCoffeeTableNote === 'function') {
+      stage.setCoffeeTableNote(notes.some((n) => String(n.spot || '').toLowerCase() === 'coffee_table'));
+    }
+    $('notes-list').innerHTML = notes.length ? notes.map((n) =>
+      `<div class="item"><div>A note from <b>${esc(n.from)}</b>${n.spot ? ' on the ' + esc(n.spot.replace(/_/g, ' ')) : ''}, left ${esc(time(n.left_at))}</div>
+       <div style="display:flex;gap:6px;margin-top:4px"><button class="note-btn" data-note="${esc(n.note_id)}">Read it</button><button class="note-btn" data-take="${esc(n.note_id)}" title="Pick up note">Take</button></div><div class="text" id="t-${esc(n.note_id)}"></div></div>`).join('')
       : '<p class="muted">No notes lying about.</p>';
   }
 
@@ -630,12 +646,34 @@ import { pushFifoToast } from './room-3d-core.js';
     await refreshAvatars();
   }
 
-  $('notes').addEventListener('click', async (ev) => {
+  $('notes-list').addEventListener('click', async (ev) => {
     const id = ev.target.dataset && ev.target.dataset.note;
-    if (!id) return;
-    try { const n = await call('read-note', {note_id: id}); $('t-' + id).textContent = n.text; }
-    catch (e) { $('status').textContent = e.message; }
+    if (id) {
+      try { const n = await call('read-note', {note_id: id}); $('t-' + id).textContent = n.text; }
+      catch (e) { $('status').textContent = e.message; }
+      return;
+    }
+    const takeId = ev.target.dataset && ev.target.dataset.take;
+    if (takeId) {
+      try { await call('take-note', {note_id: takeId}); $('status').textContent = ''; await refresh(); }
+      catch (e) { $('status').textContent = e.message; }
+    }
   });
+
+  if ($('note-form')) {
+    $('note-form').addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      const text = $('note-text').value.trim();
+      const spot = $('note-spot').value;
+      if (!text) return;
+      try {
+        await call('note', {text, spot});
+        $('note-text').value = '';
+        $('status').textContent = '';
+        await refresh();
+      } catch (e) { $('status').textContent = e.message; }
+    });
+  }
 
   $('say').addEventListener('submit', async (ev) => {
     ev.preventDefault();
