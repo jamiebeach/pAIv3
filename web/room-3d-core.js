@@ -10,9 +10,10 @@ export const COMMONS_SPOTS = Object.freeze({
   bookshelf: { x: 0.2,  z: -1.45, facing: 0.0,            radius: 0.72, seat: false },
   // Couch sits against west wall (backrest at x=-2.05, cushion x in [-2.1,-1.35], z in [-1.6,-0.1]):
   // seated occupants sit along the linear bench at x=-1.60 facing +X (Math.PI/2) out into the room.
-  couch:        { x: -1.60,z: -0.85, facing: Math.PI / 2,    radius: 0.78, seat: true, bench: { axis: 'z', spacing: 0.50, maxSpan: 1.0 } },
-  coffee_table: { x: -0.95,z: -0.85, facing: -Math.PI / 2,   radius: 0.65, seat: false },
-  doorway:      { x: 1.6,  z: 1.2,   facing: -2.2,           radius: 0.65, seat: false },
+  couch:          { x: -1.60,z: -0.85, facing: Math.PI / 2,    radius: 0.78, seat: true, bench: { axis: 'z', spacing: 0.50, maxSpan: 1.0 } },
+  coffee_table:   { x: -0.95,z: -0.85, facing: -Math.PI / 2,   radius: 0.65, seat: false },
+  bulletin_board: { x: -1.28,z: -1.55, facing: Math.PI,        radius: 0.65, seat: false },
+  doorway:        { x: 1.6,  z: 1.2,   facing: -2.2,           radius: 0.65, seat: false },
 });
 
 /**
@@ -381,4 +382,88 @@ export function paintRoomWindow(ctx, w, h, pal, t = 0) {
   ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h);
   ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2);
   ctx.stroke();
+}
+
+/**
+ * Deterministic 4x3 layout for up to 12 pinned photos/cards on the 1.44m x 0.94m
+ * cork bulletin board mounted on the north wall.
+ */
+export function computeBulletinPinLayout(slot = 0) {
+  const idx = Math.max(0, Math.min(11, Number.isFinite(slot) ? Math.floor(slot) : 0));
+  const col = idx % 4;
+  const row = Math.floor(idx / 4);
+  const x = (col - 1.5) * 0.335;
+  const y = (1 - row) * 0.285;
+  const tilts = [-0.045, 0.038, -0.028, 0.048, 0.032, -0.042, 0.025, -0.036, -0.03, 0.044, -0.022, 0.035];
+  const colors = [0xd64545, 0x3b82f6, 0xeab308, 0x22c55e, 0xe879f9, 0xf97316];
+  return { x, y, rotZ: tilts[idx], pinColor: colors[idx % colors.length] };
+}
+
+/**
+ * Paint a Polaroid photo frame (aspect-preserving center crop) or cream index
+ * card onto a 2D canvas for a 3D bulletin board pin.
+ */
+export function paintBulletinPin(ctx, w, h, pin = {}, img = null) {
+  if (!ctx) return;
+  const isPhoto = Boolean(pin.has_image);
+  ctx.fillStyle = isPhoto ? '#f7f5ef' : '#f5ecd4';
+  ctx.fillRect(0, 0, w, h);
+  ctx.strokeStyle = 'rgba(40, 32, 24, 0.22)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(2, 2, w - 4, h - 4);
+
+  const caption = String(pin.caption || '').trim();
+  const by = String(pin.name || '').trim();
+
+  if (isPhoto) {
+    const pad = Math.round(w * 0.07);
+    const boxW = w - pad * 2;
+    const boxH = Math.round(h * 0.72);
+    if (img && img.width > 0 && img.height > 0) {
+      const boxAspect = boxW / boxH;
+      const imgAspect = img.width / img.height;
+      let sx = 0, sy = 0, sw = img.width, sh = img.height;
+      if (imgAspect > boxAspect) {
+        sw = img.height * boxAspect;
+        sx = (img.width - sw) / 2;
+      } else {
+        sh = img.width / boxAspect;
+        sy = (img.height - sh) / 2;
+      }
+      ctx.drawImage(img, sx, sy, sw, sh, pad, pad, boxW, boxH);
+    } else {
+      ctx.fillStyle = '#2a303c';
+      ctx.fillRect(pad, pad, boxW, boxH);
+    }
+    ctx.fillStyle = '#2d2926';
+    ctx.font = `600 ${Math.round(h * 0.068)}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    const label = caption.length > 26 ? caption.slice(0, 25) + '…' : caption;
+    ctx.fillText(label, w / 2, pad + boxH + Math.round(h * 0.11));
+    if (by) {
+      ctx.fillStyle = '#6b6258';
+      ctx.font = `${Math.round(h * 0.052)}px system-ui, sans-serif`;
+      ctx.fillText(by, w / 2, pad + boxH + Math.round(h * 0.18));
+    }
+  } else {
+    ctx.fillStyle = '#2c2520';
+    ctx.font = `600 ${Math.round(h * 0.082)}px system-ui, sans-serif`;
+    ctx.textAlign = 'left';
+    const words = caption.split(/\s+/).filter(Boolean);
+    const lines = [];
+    let cur = '';
+    for (const word of words) {
+      const next = cur ? `${cur} ${word}` : word;
+      if (next.length > 18 && cur) { lines.push(cur); cur = word; }
+      else cur = next;
+      if (lines.length >= 4) break;
+    }
+    if (cur && lines.length < 4) lines.push(cur);
+    lines.forEach((ln, i) => ctx.fillText(ln, Math.round(w * 0.09), Math.round(h * (0.28 + i * 0.14))));
+    if (by) {
+      ctx.fillStyle = '#6c5d4c';
+      ctx.font = `${Math.round(h * 0.062)}px system-ui, sans-serif`;
+      ctx.fillText(`— ${by}`, Math.round(w * 0.09), Math.round(h * 0.88));
+    }
+  }
 }

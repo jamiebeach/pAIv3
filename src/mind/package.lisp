@@ -48,6 +48,7 @@
    #:peer-audience-p #:room-audience-p #:non-operator-audience-p #:+shared-room-place+ #:+shared-room-audience+
    #:*room-state-fn* #:*room-join-fn* #:*room-leave-fn* #:*room-say-fn*
    #:*room-leave-note-fn* #:*room-read-note-fn* #:*room-take-note-fn* #:*room-interact-fn*
+   #:*room-pin-fn* #:*room-unpin-fn* #:*room-examine-pin-fn*
    #:*room-answer-hook* #:*room-gate-status-fn* #:record-room-heard #:apply-room-reflex
    #:room-quiet-p #:room-quiet-log
    #:render-where-i-am #:deliver-room-speech
@@ -56,7 +57,7 @@
    ;; who changed a setting (settings-tools.lisp)
    #:setting-change
    ;; images (images.lisp)
-   #:store-image
+   #:store-image #:image-row #:image-data-url
    #:run-periodic #:*periodic-hooks* #:*quiet-starters* #:request-summaries #:working-summary #:*activity-hook* #:*activity-listeners* #:*progress-hook*
    ;; scenes (scenes.lisp)
    #:request-scene-summaries #:scene-summary-for #:scene-summary-between #:latest-scene-summary #:recent-scene-summaries

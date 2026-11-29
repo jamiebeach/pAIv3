@@ -416,6 +416,50 @@
             (is (search "Room radio (Milo" out))
             (is (search "astronomers spotted water vapor" out))))
         (is (some (lambda (fn) (member "interact" (funcall fn) :test #'equal)) pai-v3.mind::*outside-tool-sources*)
-            "interact is registered on *outside-tool-sources* so radio content withholds code tools")))))
+            "interact is registered on *outside-tool-sources* so radio content withholds code tools")
+        ;; Bulletin board metadata in :where-i-am, examine_pin stores image + emits image.seen/image.looked,
+        ;; and pin_to_board blocks operator-private images while allowing self-made images
+        (let* ((tiny-png "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+               (*room-state-fn*
+                 (lambda (kk)
+                   (declare (ignore kk))
+                   (obj "room" "the shared room" "you_are_here" t
+                        "present" '() "notes" '()
+                        "pins" (list (obj "pin_id" "p-tree1" "name" "Sam" "kind" "photo"
+                                          "caption" "Holiday tree" "has_image" t "slot" 0 "at" "2026-11-29T13:00:00Z")))))
+               (*room-examine-pin-fn*
+                 (lambda (kk pid)
+                   (declare (ignore kk))
+                   (obj "pin_id" pid "from" "Sam" "kind" "photo" "caption" "Holiday tree"
+                        "text" "Freshly lit!" "has_image" t "image_data" tiny-png "at" "2026-11-29T13:00:00Z")))
+               (pinned-imgs '())
+               (*room-pin-fn*
+                 (lambda (kk cap &key text image-data)
+                   (declare (ignore kk text))
+                   (push (cons cap image-data) pinned-imgs)
+                   (obj "status" "pinned" "pin_id" "p-new9" "kind" (if image-data "photo" "note")))))
+          (let ((slot (render-where-i-am k :audience +shared-room-audience+)))
+            (is (search "bulletin_board:" slot))
+            (is (search "pin p-tree1 [photo] from Sam" slot)))
+          (is (some (lambda (fn) (member "examine_pin" (funcall fn) :test #'equal)) pai-v3.mind::*outside-tool-sources*)
+              "examine_pin is registered on *outside-tool-sources*")
+          (let* ((tid (request-thought k "responding" "room check" :audience +shared-room-audience+ :channel "room"))
+                 (out (%invoke k tid "examine_pin" (obj "pin_id" "p-tree1"))))
+            (is (search "Holiday tree" out))
+            (is (search "in front of you at your next step" out))
+            (is (= 1 (length (pai-v3.mind::thought-images k (thought-row k tid))))
+                "examine_pin attaches photo to thought-images so consult switches to vision automatically"))
+          ;; Operator-private image cannot be pinned from a room thought; agent-made image can
+          (let* ((priv-id (store-image k tiny-png))
+                 (tid (request-thought k "responding" "pin check" :audience +shared-room-audience+ :channel "room")))
+            (append! k "image.seen" (obj "image_id" priv-id "audience" "operator" "how" "sent" "from" "Sam"))
+            ;; Clear room seen_images for priv-id check by using a second distinct 1x1 PNG for private
+            (let* ((priv2 (store-image k "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")))
+              (append! k "image.seen" (obj "image_id" priv2 "audience" "operator" "how" "sent" "from" "Sam"))
+              (is (search "operator-private" (%invoke k tid "pin_to_board" (obj "caption" "Oops" "image_id" priv2)))))
+            (let ((made-id (store-image k "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")))
+              (append! k "image.seen" (obj "image_id" made-id "audience" "operator" "how" "made"))
+              (is (search "Pinned p-new9 (photo)" (%invoke k tid "pin_to_board" (obj "caption" "My sketch" "image_id" made-id))))
+              (is (= 1 (length pinned-imgs))))))))))
 
 (run-suite "mind-space")

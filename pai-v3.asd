@@ -110,6 +110,7 @@
                  (:file "fleet")
                  (:file "room-radio")
                  (:file "room")
+                 (:file "room-pins")
                  (:file "room-client")
                  (:file "boards")
                  (:file "drafts")

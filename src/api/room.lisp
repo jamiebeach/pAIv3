@@ -376,7 +376,8 @@ ambient light/weather, and passive radio headline metadata. Never anything that 
                     "light" light
                     "atmosphere" atmo
                     "present" (mapcar (lambda (r) (obj "member" (first r) "name" (second r) "since" (third r))) (room-present kernel))
-                    "notes" (room-notes kernel))))
+                    "notes" (room-notes kernel)
+                    "pins" (room-pins kernel))))
       (when (hash-table-p radio)
         (setf (gethash "radio" res) radio))
       res)))
@@ -410,6 +411,12 @@ ambient light/weather, and passive radio headline metadata. Never anything that 
           ((string= path "/room/read-note") (reply 200 (room-read-note kernel member (obj-get args "note_id"))))
           ((string= path "/room/take-note") (reply 200 (room-take-note kernel member (obj-get args "note_id"))))
           ((string= path "/room/interact") (reply 200 (room-interact kernel member (obj-get args "object") (obj-get args "action"))))
+          ((string= path "/room/pin")
+           (reply 200 (room-add-pin kernel member :caption (obj-get args "caption")
+                                                  :text (obj-get args "text")
+                                                  :image-data (obj-get args "image_data"))))
+          ((string= path "/room/unpin") (reply 200 (room-remove-pin kernel member (obj-get args "pin_id"))))
+          ((string= path "/room/examine-pin") (reply 200 (room-examine-pin kernel member (obj-get args "pin_id"))))
           (t (reply 404 (obj "status" "not-found"))))
       (room-error (e) (reply 400 (obj "status" "rejected" "reason" (room-error-reason e)))))))
 
@@ -474,6 +481,15 @@ makes it a place to leave notes too."
           ((string= path "/api/room/radio")
            (let ((full (room-radio-full k)))
              (reply 200 (or full (obj "status" "quiet")))))
+          ((uiop:string-prefix-p "/api/room/pin-image/" path)
+           (let ((pin-id (subseq path (length "/api/room/pin-image/"))))
+             (multiple-value-bind (octets mime) (room-pin-image-bytes k pin-id)
+               (if octets
+                   (progn
+                     (setf (hunchentoot:content-type*) (or mime "image/jpeg")
+                           (hunchentoot:header-out "Cache-Control") "private, max-age=3600")
+                     octets)
+                   (reply 404 (obj "error" "no image for that pin"))))))
           ((uiop:string-prefix-p "/api/room/asset/" path)
            ;; /api/room/asset/<member>/<path>: only a member present now.
            (let* ((rest (subseq path (length "/api/room/asset/")))
@@ -497,5 +513,12 @@ makes it a place to leave notes too."
           ((string= path "/api/room/note")
            (reply 200 (room-operator-leave-note k (obj-get args "text") :spot (obj-get args "spot"))))
           ((string= path "/api/room/take-note") (reply 200 (room-take-note k +room-operator+ (obj-get args "note_id"))))
+          ((string= path "/api/room/pin")
+           (reply 200 (room-add-pin k +room-operator+ :caption (obj-get args "caption")
+                                                      :text (obj-get args "text")
+                                                      :image-data (obj-get args "image_data"))))
+          ((string= path "/api/room/unpin") (reply 200 (room-remove-pin k +room-operator+ (obj-get args "pin_id"))))
+          ((string= path "/api/room/examine-pin")
+           (reply 200 (room-examine-pin k +room-operator+ (obj-get args "pin_id") :include-image nil)))
           (t (reply 404 (obj "error" "no such route"))))
       (room-error (e) (reply 400 (obj "error" (room-error-reason e)))))))

@@ -39,12 +39,49 @@ export function buildCommonsRoom(scene) {
     walls.push({ name, def, obj });
   };
 
-  // North wall (z = -2.2)
+  // North wall (z = -2.2) carrying the shared cork bulletin board left of the bookshelf
   const northGroup = new THREE.Group();
   const northMesh = new THREE.Mesh(new THREE.BoxGeometry(roomW + wallT, wallH, wallT), wallMat);
   northMesh.position.set(-0.125, wallH / 2, -2.2 - wallT / 2);
   northMesh.receiveShadow = true;
   northGroup.add(northMesh);
+
+  // Oak-framed cork bulletin board at (-1.28, 1.62, -2.14) facing +Z toward the default camera
+  const boardGrp = new THREE.Group();
+  boardGrp.name = 'BulletinBoard';
+  boardGrp.position.set(-1.28, 1.62, -2.14);
+  const corkCanvas = document.createElement('canvas');
+  corkCanvas.width = 256;
+  corkCanvas.height = 160;
+  const cctx = corkCanvas.getContext('2d');
+  if (cctx) {
+    cctx.fillStyle = '#b48252';
+    cctx.fillRect(0, 0, 256, 160);
+    for (let i = 0; i < 420; i += 1) {
+      const x = (i * 73) % 256;
+      const y = (i * 41) % 160;
+      cctx.fillStyle = i % 2 === 0 ? 'rgba(92,58,28,0.22)' : 'rgba(224,185,134,0.20)';
+      cctx.fillRect(x, y, 2 + (i % 3), 2);
+    }
+  }
+  const corkTex = new THREE.CanvasTexture(corkCanvas);
+  corkTex.colorSpace = THREE.SRGBColorSpace;
+  const boardFrameMat = new THREE.MeshStandardMaterial({ color: 0x5c402c, roughness: 0.62 });
+  const boardBack = new THREE.Mesh(new THREE.BoxGeometry(1.52, 1.02, 0.03), boardFrameMat);
+  boardBack.castShadow = true;
+  boardGrp.add(boardBack);
+  const corkFace = new THREE.Mesh(
+    new THREE.PlaneGeometry(1.42, 0.92),
+    new THREE.MeshStandardMaterial({ map: corkTex, roughness: 0.92 })
+  );
+  corkFace.position.z = 0.017;
+  corkFace.receiveShadow = true;
+  boardGrp.add(corkFace);
+  const pinsGroup = new THREE.Group();
+  pinsGroup.name = 'BulletinPins';
+  pinsGroup.position.z = 0.022;
+  boardGrp.add(pinsGroup);
+  northGroup.add(boardGrp);
   registerWall('WallNorth', ROOM_WALLS.north, northGroup);
 
   // South wall (z = +2.6)
@@ -231,5 +268,5 @@ export function buildCommonsRoom(scene) {
   group.add(coffeeGrp);
 
   scene.add(group);
-  return { group, lampLight, lampShade, radioDial, coffeeNote, winGlow, windowCanvas, windowCtx, windowTex, walls };
+  return { group, lampLight, lampShade, radioDial, coffeeNote, pinsGroup, winGlow, windowCanvas, windowCtx, windowTex, walls };
 }

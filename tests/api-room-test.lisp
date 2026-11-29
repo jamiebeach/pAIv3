@@ -378,4 +378,46 @@ for every signed call, which the stub answers."
         (let ((quiet (pai-v3.api::room-interact k "p-alpha" "radio" "listen")))
           (is (equal "quiet" (obj-get quiet "status"))))))))
 
+(deftest room-bulletin-board-pins-photos-and-cards-and-serves-bytes-on-demand
+  (with-room (k pushed)
+    (let ((tiny-png "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))
+      (pai-v3.api::room-join k pai-v3.api::+room-operator+)
+      (pai-v3.api::room-join k "p-alpha")
+      (setf pushed '())
+      ;; Operator pins a photo with caption + text
+      (let* ((res (pai-v3.api::room-add-pin k pai-v3.api::+room-operator+
+                                            :caption "Holiday tree is up!" :text "Put the star on top."
+                                            :image-data tiny-png))
+             (pid (obj-get res "pin_id")))
+        (is (equal "pinned" (obj-get res "status")))
+        (is (equal "photo" (obj-get res "kind")))
+        (is (eql 0 (obj-get res "slot")))
+        (is (null pushed) "pinning to the board never auto-wakes or pushes to /room/heard")
+        ;; room-state exposes compact metadata only (no body text, no image bytes)
+        (let* ((st (pai-v3.api::room-state k "p-alpha"))
+               (pins (obj-get st "pins"))
+               (p0 (first pins)))
+          (is (= 1 (length pins)))
+          (is (equal pid (obj-get p0 "pin_id")))
+          (is (equal "Holiday tree is up!" (obj-get p0 "caption")))
+          (is (eq t (obj-get p0 "has_image")))
+          (is (null (obj-get p0 "text")) "pin body text stays out of room-state")
+          (is (null (obj-get p0 "image_data")) "pin photo bytes stay out of room-state"))
+        ;; Raw bytes endpoint helper returns PNG bytes + mime
+        (multiple-value-bind (octets mime) (pai-v3.api::room-pin-image-bytes k pid)
+          (is (plusp (length octets)))
+          (is (equal "image/png" mime)))
+        ;; Peer examines pin -> gets full text + data URL
+        (let ((ex (pai-v3.api::room-examine-pin k "p-alpha" pid)))
+          (is (equal "Put the star on top." (obj-get ex "text")))
+          (is (search "data:image/png;base64," (obj-get ex "image_data"))))
+        ;; Peer cannot unpin the operator's pin, but can unpin her own
+        (signals pai-v3.api::room-error (pai-v3.api::room-remove-pin k "p-alpha" pid))
+        (let* ((p2 (obj-get (pai-v3.api::room-add-pin k "p-alpha" :caption "Sketch notes") "pin_id")))
+          (is (= 2 (length (pai-v3.api::room-pins k))))
+          (is (equal "unpinned" (obj-get (pai-v3.api::room-remove-pin k "p-alpha" p2) "status"))))
+        ;; Operator can unpin cleanly
+        (is (equal "unpinned" (obj-get (pai-v3.api::room-remove-pin k pai-v3.api::+room-operator+ pid) "status")))
+        (is (null (pai-v3.api::room-pins k)))))))
+
 (run-suite "api-room")

@@ -16,6 +16,7 @@ import {
   pushFifoToast,
   computeFirstPersonEyeCamera,
   computeRoomAtmosphere,
+  computeBulletinPinLayout,
 } from '../web/room-3d-core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -218,8 +219,22 @@ test('computeRoomAtmosphere maps time-of-day, lamp, and weather into 3D lighting
 
 test('COMMONS_SPOTS includes coffee_table and room.html wires POST /api/room/note and take-note', () => {
   assert.ok(COMMONS_SPOTS.coffee_table, 'coffee_table spot defined for 3D room');
+  assert.ok(COMMONS_SPOTS.bulletin_board, 'bulletin_board spot defined for 3D room');
   const html = fs.readFileSync(path.join(rootDir, 'web', 'room.html'), 'utf8');
   assert.ok(html.includes("call('note'"), 'Coffee-Table Drop posts to /api/room/note');
   assert.ok(html.includes("call('take-note'"), 'Notes tab supports /api/room/take-note');
   assert.ok(html.includes('value="coffee_table"'), 'coffee_table spot selectable in note form');
+  assert.ok(html.includes("call('pin'"), 'Board tab posts to /api/room/pin');
+  assert.ok(html.includes("call('unpin'"), 'Board tab supports /api/room/unpin');
+  assert.ok(html.includes("call('examine-pin'"), 'Board tab & 3D clicks examine pins');
+});
+
+test('computeBulletinPinLayout places 12 corkboard slots in a non-overlapping 4x3 grid', () => {
+  const coords = Array.from({ length: 12 }, (_, i) => computeBulletinPinLayout(i));
+  for (let i = 0; i < coords.length; i++) {
+    for (let j = i + 1; j < coords.length; j++) {
+      const dist = Math.hypot(coords[i].x - coords[j].x, coords[i].y - coords[j].y);
+      assert.ok(dist > 0.25, `slots ${i} and ${j} do not overlap (${dist})`);
+    }
+  }
 });

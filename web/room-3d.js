@@ -20,6 +20,8 @@ import {
   computeFirstPersonEyeCamera,
   computeRoomAtmosphere,
   paintRoomWindow,
+  computeBulletinPinLayout,
+  paintBulletinPin,
 } from './room-3d-core.js';
 import { buildCommonsRoom } from './room-3d-scene.js';
 
@@ -294,11 +296,16 @@ function buildClipFromJson(vrm, data) {
 }
 
 export class RoomStage {
-  constructor({ canvas, labelsEl = null, assetBase = '/api/room/asset' }) {
+  constructor({ canvas, labelsEl = null, assetBase = '/api/room/asset', pinImageBase = '/api/room/pin-image', onPinClick = null }) {
     this.canvas = canvas;
     this.labelsEl = labelsEl;
     this.assetBase = assetBase.replace(/\/+$/, '');
+    this.pinImageBase = pinImageBase.replace(/\/+$/, '');
+    this.onPinClick = typeof onPinClick === 'function' ? onPinClick : null;
     this.avatars = new Map(); // memberId -> entry
+    this.pinEntries = new Map(); // pinId -> { group, hitMesh, tex, key }
+    this.raycaster = new THREE.Raycaster();
+    this._ptrDown = null;
     this.clock = new THREE.Clock();
     this.running = true;
 
@@ -358,6 +365,18 @@ export class RoomStage {
 
     this._onResize = () => this.resize();
     window.addEventListener('resize', this._onResize);
+    this._onPtrDown = (ev) => { this._ptrDown = { x: ev.clientX, y: ev.clientY }; };
+    this._onPtrUp = (ev) => {
+      if (!this._ptrDown || !this.onPinClick) return;
+      const dx = ev.clientX - this._ptrDown.x;
+      const dy = ev.clientY - this._ptrDown.y;
+      this._ptrDown = null;
+      if (Math.hypot(dx, dy) > 6) return; // ignore camera orbit drags
+      const pinId = this.pickPinAtClientPoint(ev.clientX, ev.clientY);
+      if (pinId) this.onPinClick(pinId);
+    };
+    this.canvas.addEventListener('pointerdown', this._onPtrDown);
+    this.canvas.addEventListener('pointerup', this._onPtrUp);
     this.resize();
     this._loop();
   }
@@ -409,6 +428,85 @@ export class RoomStage {
   setCoffeeTableNote(hasNote = false) {
     if (this.roomProps && this.roomProps.coffeeNote) {
       this.roomProps.coffeeNote.visible = Boolean(hasNote);
+    }
+  }
+
+  pickPinAtClientPoint(clientX, clientY) {
+    const meshes = [...this.pinEntries.values()].map((e) => e.hitMesh).filter(Boolean);
+    if (!meshes.length) return null;
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(meshes, false);
+    return hits.length ? hits[0].object.userData.pinId || null : null;
+  }
+
+  syncPins(pins = []) {
+    const parent = this.roomProps && this.roomProps.pinsGroup;
+    if (!parent) return;
+    const list = Array.isArray(pins) ? pins : [];
+    const activeIds = new Set(list.map((p) => p.pin_id).filter(Boolean));
+    for (const [id, rec] of [...this.pinEntries.entries()]) {
+      if (!activeIds.has(id)) {
+        parent.remove(rec.group);
+        if (rec.tex) rec.tex.dispose();
+        this.pinEntries.delete(id);
+      }
+    }
+    for (const pin of list) {
+      const id = pin.pin_id;
+      if (!id) continue;
+      const key = `${pin.slot}:${pin.caption}:${pin.has_image ? 1 : 0}`;
+      const existing = this.pinEntries.get(id);
+      if (existing && existing.key === key) continue;
+      if (existing) {
+        parent.remove(existing.group);
+        if (existing.tex) existing.tex.dispose();
+        this.pinEntries.delete(id);
+      }
+      const layout = computeBulletinPinLayout(pin.slot);
+      const cardW = pin.has_image ? 0.28 : 0.27;
+      const cardH = pin.has_image ? 0.26 : 0.22;
+      const canvas = document.createElement('canvas');
+      canvas.width = 256;
+      canvas.height = 256;
+      const ctx = canvas.getContext('2d');
+      paintBulletinPin(ctx, 256, 256, pin, null);
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.colorSpace = THREE.SRGBColorSpace;
+
+      const grp = new THREE.Group();
+      grp.position.set(layout.x, layout.y, 0.004);
+      grp.rotation.z = layout.rotZ;
+      const card = new THREE.Mesh(
+        new THREE.PlaneGeometry(cardW, cardH),
+        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.78 })
+      );
+      card.userData.pinId = id;
+      grp.add(card);
+      const tack = new THREE.Mesh(
+        new THREE.SphereGeometry(0.012, 10, 10),
+        new THREE.MeshStandardMaterial({ color: layout.pinColor, roughness: 0.35 })
+      );
+      tack.position.set(0, cardH * 0.42, 0.012);
+      grp.add(tack);
+      parent.add(grp);
+      this.pinEntries.set(id, { group: grp, hitMesh: card, tex, key });
+
+      if (pin.has_image) {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          if (!this.pinEntries.has(id)) return;
+          paintBulletinPin(ctx, 256, 256, pin, img);
+          tex.needsUpdate = true;
+        };
+        img.src = `${this.pinImageBase}/${encodeURIComponent(id)}`;
+      }
     }
   }
 
@@ -975,7 +1073,11 @@ export class RoomStage {
   dispose() {
     this.running = false;
     window.removeEventListener('resize', this._onResize);
+    if (this._onPtrDown) this.canvas.removeEventListener('pointerdown', this._onPtrDown);
+    if (this._onPtrUp) this.canvas.removeEventListener('pointerup', this._onPtrUp);
     for (const id of [...this.avatars.keys()]) this.unmountAvatar(id);
+    for (const rec of this.pinEntries.values()) { if (rec.tex) rec.tex.dispose(); }
+    this.pinEntries.clear();
     this.renderer.dispose();
   }
 }
@@ -991,4 +1093,6 @@ export {
   computeFirstPersonEyeCamera,
   computeRoomAtmosphere,
   paintRoomWindow,
+  computeBulletinPinLayout,
+  paintBulletinPin,
 };

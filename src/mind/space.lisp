@@ -39,6 +39,12 @@
   "(lambda (kernel note-id)) -> response object.")
 (defvar *room-interact-fn* nil
   "(lambda (kernel object action)) -> response object or description string.")
+(defvar *room-pin-fn* nil
+  "(lambda (kernel caption &key text image-data)) -> response object with pin_id.")
+(defvar *room-unpin-fn* nil
+  "(lambda (kernel pin-id)) -> response object.")
+(defvar *room-examine-pin-fn* nil
+  "(lambda (kernel pin-id)) -> response object with caption, text, image_data.")
 (defvar *room-gate-status-fn* nil
   "(lambda (kernel)) -> (values used limit window-seconds capped-p), bound by src/api/room-client.lisp.")
 
@@ -75,9 +81,9 @@
            "CREATE TABLE IF NOT EXISTS room_visit_state (room TEXT PRIMARY KEY, started_at TEXT NOT NULL, participants TEXT NOT NULL, turns INTEGER NOT NULL DEFAULT 0)")
   :reduce (lambda (db e) (declare (ignore db e))))
 
-;;; Reading a peer's note or listening to room objects (e.g. radio) brings outside
-;;; content into a thought, withholding code tools.
-(pushnew (lambda () (list "read_note" "interact")) *outside-tool-sources*)
+;;; Reading a peer's note, examining a bulletin pin, or listening to room objects
+;;; (e.g. radio) brings outside content into a thought, withholding code tools.
+(pushnew (lambda () (list "read_note" "interact" "examine_pin")) *outside-tool-sources*)
 
 ;;; Helpers
 
@@ -392,6 +398,18 @@ resets her own body back to home cleanly (failure invariant)."
                                (or (obj-get radio "host") "Commons Radio")
                                (%hhmm kernel (obj-get radio "at"))
                                (obj-get radio "headline"))))
+                   (let ((pins (obj-get state "pins")))
+                     (when (and (listp pins) pins)
+                       (write-line "bulletin_board:" o)
+                       (dolist (pin pins)
+                         (when (hash-table-p pin)
+                           ;; Metadata ONLY — photo bytes and body text are pulled via examine_pin.
+                           (format o "- pin ~a [~a] from ~a: ~s (~a) [call examine_pin to see it]~%"
+                                   (or (obj-get pin "pin_id") "?")
+                                   (or (obj-get pin "kind") "note")
+                                   (or (obj-get pin "name") "someone")
+                                   (or (obj-get pin "caption") "")
+                                   (%hhmm kernel (obj-get pin "at")))))))
                    (when *room-gate-status-fn*
                      (multiple-value-bind (used limit window-sec capped-p)
                          (ignore-errors (funcall *room-gate-status-fn* kernel))
@@ -802,6 +820,91 @@ records reply.delivered under the room audience."
                      (if err
                          (format nil "Could not take note ~a: ~a" note-id err)
                          (format nil "Took note ~a." note-id))))))))
+
+(define-tool "examine_pin"
+  :description "Examine a photo or card pinned on the shared room's bulletin board by its pin_id. If it is a photo, the picture is placed in front of your eyes on your very next step."
+  :summary "Examine a photo or card on the room bulletin board."
+  :available :any
+  :parameters (obj "type" "object"
+                   "properties" (obj "pin_id" (obj "type" "string" "description" "The pin_id shown under bulletin_board in Where I am."))
+                   "required" (list "pin_id"))
+  :run (lambda (kernel thought-id args)
+         (or (%require-in-shared-room kernel)
+             (let ((pin-id (string-trim '(#\Space #\Tab) (or (obj-get args "pin_id") ""))))
+               (if (zerop (length pin-id))
+                   "Specify pin_id."
+                   (multiple-value-bind (res err) (%safe-room-call *room-examine-pin-fn* kernel pin-id)
+                     (cond
+                       (err (format nil "Could not examine pin ~a: ~a" pin-id err))
+                       ((not (hash-table-p res)) (format nil "Pin ~a could not be examined." pin-id))
+                       (t (let* ((from (or (obj-get res "from") "someone"))
+                                 (cap (or (obj-get res "caption") ""))
+                                 (body (let ((tx (obj-get res "text"))) (and (stringp tx) (plusp (length tx)) tx)))
+                                 (when-at (or (ignore-errors (local-stamp kernel (obj-get res "at")))
+                                              (obj-get res "at") "earlier"))
+                                 (img-data (obj-get res "image_data"))
+                                 (img-id (when (and (stringp img-data) (plusp (length img-data)))
+                                           (ignore-errors
+                                             (let ((id (store-image kernel img-data)))
+                                               (append! kernel "image.seen"
+                                                        (obj "image_id" id "audience" +shared-room-audience+
+                                                             "how" "posted" "from" from "caption" cap))
+                                               (when thought-id
+                                                 (append! kernel "image.looked"
+                                                          (obj "image_id" id "thought_id" thought-id)))
+                                               id)))))
+                            (format nil "Bulletin pin ~a (from ~a, pinned ~a): ~s~@[~%~a~]~@[~%Photo stored as ~a — it is in front of you at your next step.~]"
+                                    (or (obj-get res "pin_id") pin-id) from when-at cap body img-id))))))))))
+
+(define-tool "pin_to_board"
+  :description "Pin a short card or an image you made/have in this room onto the shared room's visual bulletin board so everyone can see it."
+  :summary "Pin a photo or card to the room bulletin board."
+  :available :any
+  :parameters (obj "type" "object"
+                   "properties" (obj "caption" (obj "type" "string" "description" "Short title or caption (up to 200 chars).")
+                                     "text" (obj "type" "string" "description" "Optional note body (up to 1000 chars).")
+                                     "image_id" (obj "type" "string" "description" "Optional 32-hex image_id of a picture you made or met in this room."))
+                   "required" (list "caption"))
+  :run (lambda (kernel thought-id args)
+         (or (%require-in-shared-room kernel)
+             (let ((cap (string-trim '(#\Space #\Tab #\Newline) (or (obj-get args "caption") "")))
+                   (body (let ((s (string-trim '(#\Space #\Tab #\Newline) (or (obj-get args "text") ""))))
+                           (and (plusp (length s)) s)))
+                   (img-id (let ((s (string-trim '(#\Space #\Tab) (or (obj-get args "image_id") ""))))
+                             (and (plusp (length s)) s))))
+               (cond
+                 ((zerop (length cap)) "Give a short caption for the pin.")
+                 ((and img-id (not (image-row kernel img-id)))
+                  (format nil "No stored image ~a found." img-id))
+                 ((and img-id thought-id (not (%reference-allowed-p kernel thought-id img-id)))
+                  "That image is operator-private and cannot be pinned to the shared room board.")
+                 (t (let ((img-data (and img-id (image-data-url kernel img-id))))
+                      (multiple-value-bind (res err)
+                          (%safe-room-call *room-pin-fn* kernel cap :text body :image-data img-data)
+                        (if err
+                            (format nil "Could not pin to the bulletin board: ~a" err)
+                            (format nil "Pinned ~a (~a) to the bulletin board."
+                                    (or (and (hash-table-p res) (obj-get res "pin_id")) "pin")
+                                    (or (and (hash-table-p res) (obj-get res "kind")) (if img-id "photo" "note"))))))))))))
+
+(define-tool "unpin_from_board"
+  :description "Take down one of your own pins from the shared room's bulletin board."
+  :summary "Remove one of your pins from the room bulletin board."
+  :available :any
+  :parameters (obj "type" "object"
+                   "properties" (obj "pin_id" (obj "type" "string" "description" "The pin_id to remove."))
+                   "required" (list "pin_id"))
+  :run (lambda (kernel thought-id args)
+         (declare (ignore thought-id))
+         (or (%require-in-shared-room kernel)
+             (let ((pin-id (string-trim '(#\Space #\Tab) (or (obj-get args "pin_id") ""))))
+               (if (zerop (length pin-id))
+                   "Specify pin_id."
+                   (multiple-value-bind (res err) (%safe-room-call *room-unpin-fn* kernel pin-id)
+                     (declare (ignore res))
+                     (if err
+                         (format nil "Could not unpin ~a: ~a" pin-id err)
+                         (format nil "Unpinned ~a from the bulletin board." pin-id))))))))
 
 (define-tool "say_in_room"
   :description "Speak aloud to everyone currently present in the shared room. Only members present at this moment hear you."
