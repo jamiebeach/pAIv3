@@ -416,9 +416,11 @@ for every signed call, which the stub answers."
         (let* ((p2 (obj-get (pai-v3.api::room-add-pin k "p-alpha" :caption "Sketch notes") "pin_id")))
           (is (= 2 (length (pai-v3.api::room-pins k))))
           (is (equal "unpinned" (obj-get (pai-v3.api::room-remove-pin k "p-alpha" p2) "status"))))
-        ;; Operator can unpin cleanly
-        (is (equal "unpinned" (obj-get (pai-v3.api::room-remove-pin k pai-v3.api::+room-operator+ pid) "status")))
-        (is (null (pai-v3.api::room-pins k))))
+        ;; Operator can unpin cleanly and orphaned photo blob is pruned
+        (let ((img-id (sql-value (kernel-db k) "SELECT image_id FROM room_pins WHERE pin_id=?1 LIMIT 1" pid)))
+          (is (equal "unpinned" (obj-get (pai-v3.api::room-remove-pin k pai-v3.api::+room-operator+ pid) "status")))
+          (is (null (pai-v3.api::room-pins k)))
+          (is (null (pai-v3.mind:image-row k img-id)) "unpinned photo blob is pruned when no other active pin uses it")))
       ;; Server-side magic-byte validation + EXIF/GPS/tEXt stripping
       (flet ((bytes-of (&rest xs) (make-array (length xs) :element-type '(unsigned-byte 8) :initial-contents xs))
              (ascii (s) (map 'list #'char-code s)))

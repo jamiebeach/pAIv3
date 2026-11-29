@@ -887,8 +887,8 @@ records reply.delivered under the room audience."
                                                  (append! kernel "image.looked"
                                                           (obj "image_id" id "thought_id" thought-id)))
                                                id)))))
-                            (format nil "Bulletin pin ~a (from ~a, pinned ~a): ~s~@[~%~a~]~@[~%Photo stored as ~a — it is in front of you at your next step.~]"
-                                    (or (obj-get res "pin_id") pin-id) from when-at cap body img-id))))))))))
+                            (format nil "Bulletin pin ~a (from ~a, pinned ~a): ~s~@[~%~a~]~@[~%The photo is in front of you for this thought (a glance, not archived).~]"
+                                    (or (obj-get res "pin_id") pin-id) from when-at cap body (and img-id t)))))))))))
 
 (define-tool "pin_to_board"
   :description "Pin a short card or an image you made/have in this room onto the shared room's visual bulletin board so everyone can see it."

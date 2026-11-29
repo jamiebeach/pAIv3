@@ -141,7 +141,8 @@ and return a clean canonical data URL whose bytes can be hashed and stored."
   :version 1
   :consumes ("room.pin.added" "room.pin.removed")
   :tables ("CREATE TABLE IF NOT EXISTS room_pins (pin_id TEXT PRIMARY KEY, author TEXT NOT NULL, name TEXT NOT NULL, kind TEXT NOT NULL, caption TEXT NOT NULL, text TEXT, image_id TEXT, slot INTEGER NOT NULL, at TEXT NOT NULL, removed_at TEXT, removed_by TEXT)"
-           "CREATE INDEX IF NOT EXISTS room_pins_active_idx ON room_pins(removed_at,at)")
+           "CREATE INDEX IF NOT EXISTS room_pins_active_idx ON room_pins(removed_at,at)"
+           "CREATE INDEX IF NOT EXISTS room_pins_image_idx ON room_pins(image_id,removed_at)")
   :entity (lambda (e) (obj-get (event-payload e) "pin_id"))
   :reduce
   (lambda (db e)
@@ -211,16 +212,23 @@ and return a clean canonical data URL whose bytes can be hashed and stored."
       (obj "status" "pinned" "pin_id" id "kind" kind "slot" slot))))
 
 (defun room-remove-pin (kernel member pin-id)
-  "Present operator (any pin) or original author removes PIN-ID from the board."
+  "Present operator (any pin) or original author removes PIN-ID from the board,
+pruning its blob if no other active pin still references that image_id."
   (unless (room-present-p kernel member)
     (%room-refuse "You can unpin items only while you are in ~a." (setting kernel "room.name")))
   (let ((row (sql-row (kernel-db kernel)
-                      "SELECT author,caption FROM room_pins WHERE pin_id=?1 AND removed_at IS NULL LIMIT 1"
+                      "SELECT author,caption,image_id FROM room_pins WHERE pin_id=?1 AND removed_at IS NULL LIMIT 1"
                       pin-id)))
     (unless row (%room-refuse "There is no pin ~a on the board." pin-id))
     (unless (or (equal member +room-operator+) (equal member (first row)))
       (%room-refuse "Only the operator or the person who pinned it can take down ~a." pin-id))
     (append! kernel "room.pin.removed" (obj "pin_id" pin-id "by" member))
+    (let ((img-id (third row)))
+      (when (and (stringp img-id) (plusp (length img-id))
+                 (null (sql-value (kernel-db kernel)
+                                  "SELECT 1 FROM room_pins WHERE image_id=?1 AND removed_at IS NULL LIMIT 1"
+                                  img-id)))
+        (ignore-errors (sql-exec (pai-v3.mind::%image-db kernel) "DELETE FROM images WHERE id=?1" img-id))))
     (when (fboundp 'broadcast)
       (ignore-errors
         (funcall 'broadcast "room" (obj "kind" "unpinned" "pin_id" pin-id
