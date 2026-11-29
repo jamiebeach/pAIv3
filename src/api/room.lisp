@@ -27,6 +27,15 @@
 (define-setting "room.gone_after_seconds"
   :type :integer :min 30 :max 3600 :default 180 :group "Shared room"
   :description "A present member who has not said she is still here for this long is shown as gone.")
+(define-setting "room.weather_lat"
+  :type :string :default "" :group "Shared room"
+  :description "Optional regional latitude for ambient window weather on the room service (blank disables; falls back to PAI_ROOM_WEATHER_LAT).")
+(define-setting "room.weather_lon"
+  :type :string :default "" :group "Shared room"
+  :description "Optional regional longitude for ambient window weather on the room service (blank disables; falls back to PAI_ROOM_WEATHER_LON).")
+(define-setting "room.weather_refresh_minutes"
+  :type :integer :min 15 :max 180 :default 45 :group "Shared room"
+  :description "How often the room service refreshes regional weather (in minutes; fails quietly when offline).")
 
 (defparameter *room-say-most* 4000 "Longest thing said at once, in characters.")
 (defparameter *room-note-most* 4000 "Longest note, in characters.")
@@ -210,15 +219,141 @@ where, not what it says. Reading one is a deliberate act (read_note)."
   (append! kernel "room.note.taken" (obj "note_id" note-id "by" member))
   (obj "status" "taken"))
 
+;;; Ambient time-of-day lighting and optional regional weather (Slice 1; 0 LLM calls,
+;;; ephemeral RAM cache only, fails quietly when offline or unconfigured).
+
+(defvar *room-weather-lock* (bt:make-lock "room-weather"))
+(defvar *room-weather-cache* nil "Plist (:key :fetched-at :failed-at :data).")
+(defvar *room-weather-fetching* nil)
+(defvar *room-weather-fetch-fn* nil "Test seam: (lambda (lat lon) -> weather-obj-or-nil).")
+
+(defun %parse-coord (raw lo hi)
+  (when (and (stringp raw) (plusp (length (string-trim " " raw))))
+    (let* ((s (string-trim " " raw))
+           (v (ignore-errors (let ((*read-eval* nil)) (read-from-string s)))))
+      (when (and (realp v) (<= lo v hi))
+        (format nil "~,4f" (float v 1d0))))))
+
+(defun %room-weather-coords (kernel)
+  (let* ((lat-s (or (let ((v (setting kernel "room.weather_lat"))) (and (stringp v) (plusp (length v)) v))
+                    (uiop:getenv "PAI_ROOM_WEATHER_LAT")))
+         (lon-s (or (let ((v (setting kernel "room.weather_lon"))) (and (stringp v) (plusp (length v)) v))
+                    (uiop:getenv "PAI_ROOM_WEATHER_LON")))
+         (lat (%parse-coord lat-s -90 90))
+         (lon (%parse-coord lon-s -180 180)))
+    (if (and lat lon) (values lat lon) (values nil nil))))
+
+(defun %wmo-weather-info (code)
+  (let ((c (and (integerp code) code)))
+    (cond ((eql c 0) (values "clear" "clear skies"))
+          ((member c '(1 2)) (values "partly-cloudy" "partly cloudy"))
+          ((eql c 3) (values "overcast" "overcast"))
+          ((member c '(45 48)) (values "fog" "foggy"))
+          ((member c '(51 53 55 56 57)) (values "drizzle" "light drizzle"))
+          ((member c '(61 63 65 66 67 80 81 82)) (values "rain" "rain"))
+          ((member c '(71 73 75 77 85 86)) (values "snow" "snow"))
+          ((member c '(95 96 99)) (values "storm" "thunderstorm"))
+          (t (values "partly-cloudy" "cloudy")))))
+
+(defun %fetch-open-meteo (lat lon)
+  (ignore-errors
+    (let ((url (format nil "https://api.open-meteo.com/v1/forecast?latitude=~a&longitude=~a&current=temperature_2m,weather_code,is_day&timezone=auto"
+                       lat lon)))
+      (multiple-value-bind (body status)
+          (http-request :get url :connect-timeout 3 :read-timeout 4 :max-redirects 2)
+        (when (and (integerp status) (<= 200 status 299) (stringp body) (plusp (length body)))
+          (let* ((parsed (json-parse body))
+                 (cur (and (hash-table-p parsed) (obj-get parsed "current")))
+                 (temp (and (hash-table-p cur) (obj-get cur "temperature_2m")))
+                 (code (and (hash-table-p cur) (obj-get cur "weather_code")))
+                 (is-day (and (hash-table-p cur) (obj-get cur "is_day"))))
+            (when (realp temp)
+              (multiple-value-bind (tok lbl) (%wmo-weather-info (and (realp code) (round code)))
+                (obj "weather" tok "weather_label" lbl "temp_c" (round temp)
+                     "is_day" (if (eql is-day 1) t :false))))))))))
+
+(defun %room-weather-cached (kernel &key sync)
+  (multiple-value-bind (lat lon) (%room-weather-coords kernel)
+    (when (and lat lon)
+      (let* ((key (format nil "~a,~a" lat lon))
+             (ttl (* 60 (max 15 (or (setting kernel "room.weather_refresh_minutes") 45))))
+             (now-s (now))
+             (stale nil)
+             (cached nil))
+        (bt:with-lock-held (*room-weather-lock*)
+          (let ((same (equal key (getf *room-weather-cache* :key)))
+                (fetched (getf *room-weather-cache* :fetched-at))
+                (failed (getf *room-weather-cache* :failed-at)))
+            (when same (setf cached (getf *room-weather-cache* :data)))
+            (unless (or (and same fetched (< (- now-s fetched) ttl))
+                        (and same failed (< (- now-s failed) 600))
+                        *room-weather-fetching*)
+              (setf stale t *room-weather-fetching* t))))
+        (when stale
+          (flet ((do-fetch ()
+                   (unwind-protect
+                        (let ((res (ignore-errors (funcall (or *room-weather-fetch-fn* #'%fetch-open-meteo) lat lon))))
+                          (bt:with-lock-held (*room-weather-lock*)
+                            (if (hash-table-p res)
+                                (setf *room-weather-cache* (list :key key :fetched-at (now) :failed-at nil :data res)
+                                      cached res)
+                                (setf *room-weather-cache*
+                                      (list :key key :fetched-at (and (equal key (getf *room-weather-cache* :key))
+                                                                      (getf *room-weather-cache* :fetched-at))
+                                            :failed-at (now)
+                                            :data (and (equal key (getf *room-weather-cache* :key))
+                                                       (getf *room-weather-cache* :data)))))))
+                     (bt:with-lock-held (*room-weather-lock*)
+                       (setf *room-weather-fetching* nil)))))
+            (if (or sync *room-weather-fetch-fn*)
+                (do-fetch)
+                (bt:make-thread #'do-fetch :name "room-weather-fetch"))))
+        cached))))
+
+(defun %room-local-hour (kernel)
+  (let* ((tz (or (ignore-errors (local-time:find-timezone-by-location-name (setting kernel "time.zone")))
+                 local-time:+utc-zone+))
+         (ts (local-time:universal-to-timestamp (now))))
+    (multiple-value-bind (nsec sec min hr) (local-time:decode-timestamp ts :timezone tz)
+      (declare (ignore nsec sec))
+      (+ (float hr 1d0) (/ (float min 1d0) 60d0)))))
+
+(defun %room-atmosphere (kernel &key hour)
+  "Compute current time-of-day light phrase and atmosphere object (weather optional)."
+  (let* ((h (if (realp hour) (float (mod hour 24) 1d0) (%room-local-hour kernel)))
+         (part (cond ((and (>= h 5.0d0) (< h 7.5d0)) "dawn")
+                     ((and (>= h 7.5d0) (< h 11.5d0)) "morning")
+                     ((and (>= h 11.5d0) (< h 16.5d0)) "afternoon")
+                     ((and (>= h 16.5d0) (< h 19.5d0)) "dusk")
+                     (t "night")))
+         (w (%room-weather-cached kernel))
+         (w-tok (and (hash-table-p w) (obj-get w "weather")))
+         (w-lbl (and (hash-table-p w) (obj-get w "weather_label")))
+         (temp (and (hash-table-p w) (obj-get w "temp_c")))
+         (indoor (or (< h 7.5d0) (>= h 16.5d0)
+                     (member w-tok '("overcast" "drizzle" "rain" "storm" "fog") :test #'equal)))
+         (light (cond (indoor (format nil "~a, warm indoor light" part))
+                      (t (format nil "~a daylight" part))))
+         (atmo (obj "hour" (/ (round (* h 10)) 10.0d0)
+                    "part_of_day" part
+                    "indoor_light" (if indoor t :false))))
+    (when (stringp w-tok) (setf (gethash "weather" atmo) w-tok))
+    (when (stringp w-lbl) (setf (gethash "weather_label" atmo) w-lbl))
+    (when (realp temp) (setf (gethash "temp_c" atmo) temp))
+    (values light atmo)))
+
 ;;; The room as one member sees it
 
 (defun room-state (kernel member)
-  "What MEMBER finds: the room's name, who is present, the notes lying about.
-Never anything that was said."
-  (obj "room" (setting kernel "room.name")
-       "you_are_here" (if (room-present-p kernel member) t :false)
-       "present" (mapcar (lambda (r) (obj "member" (first r) "name" (second r) "since" (third r))) (room-present kernel))
-       "notes" (room-notes kernel)))
+  "What MEMBER finds: the room's name, who is present, the notes lying about,
+and ambient light/weather. Never anything that was said."
+  (multiple-value-bind (light atmo) (%room-atmosphere kernel)
+    (obj "room" (setting kernel "room.name")
+         "you_are_here" (if (room-present-p kernel member) t :false)
+         "light" light
+         "atmosphere" atmo
+         "present" (mapcar (lambda (r) (obj "member" (first r) "name" (second r) "since" (third r))) (room-present kernel))
+         "notes" (room-notes kernel))))
 
 ;;; Routes: fleet-signed, answered only when room.serve is on
 

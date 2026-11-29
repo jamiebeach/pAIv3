@@ -338,6 +338,15 @@ resets her own body back to home cleanly (failure invariant)."
               (t
                (let* ((room-name (or (obj-get state "room") "the shared room"))
                       (light (let ((l (obj-get state "light"))) (and (stringp l) l)))
+                      (outside (let ((atmo (obj-get state "atmosphere")))
+                                 (when (hash-table-p atmo)
+                                   (let ((lbl (let ((w (obj-get atmo "weather_label")))
+                                                (and (stringp w) (plusp (length w)) w)))
+                                         (temp (let ((v (obj-get atmo "temp_c")))
+                                                 (and (realp v) (format nil "~d°C" (round v))))))
+                                     (cond ((and lbl temp) (format nil "~a, ~a" lbl temp))
+                                           (lbl lbl)
+                                           (temp temp))))))
                       (door (or (let ((d (obj-get state "door"))) (and (stringp d) d)) "open"))
                       (present-raw (or (obj-get state "present") '()))
                       (others (remove-if (lambda (e)
@@ -351,8 +360,8 @@ resets her own body back to home cleanly (failure invariant)."
                       (sz (or (obj-get b "z") 0d0))
                       (sf (let ((f (obj-get b "facing"))) (if (realp f) f 0d0))))
                  (with-output-to-string (o)
-                   (format o "place: ~a | as_of: ~a~@[ | light: ~a~] | door: ~a | operator_present: ~a~%"
-                           room-name stamp light door (if operator-present "true" "false"))
+                   (format o "place: ~a | as_of: ~a~@[ | light: ~a~]~@[ | outside: ~a~] | door: ~a | operator_present: ~a~%"
+                           room-name stamp light outside door (if operator-present "true" "false"))
                    (write-line (self-line b) o)
                    (if others
                        (progn

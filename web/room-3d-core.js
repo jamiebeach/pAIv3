@@ -229,3 +229,155 @@ export function computeFirstPersonEyeCamera(headPos = { x: 0, y: 1.5, z: 0 }, fa
     height: 600,
   };
 }
+
+/**
+ * Compute live time-of-day lighting and west-window weather palette (Slice 1).
+ * Uses server room atmosphere when present, falling back to local wall clock.
+ */
+export function computeRoomAtmosphere(atmo = null, fallbackDate = new Date()) {
+  const d = fallbackDate instanceof Date ? fallbackDate : new Date();
+  const rawHour = atmo && Number.isFinite(atmo.hour) ? atmo.hour : d.getHours() + d.getMinutes() / 60;
+  const hour = ((rawHour % 24) + 24) % 24;
+  const partOfDay = (atmo && typeof atmo.part_of_day === 'string' && atmo.part_of_day) || (
+    hour >= 5 && hour < 7.5 ? 'dawn' :
+    hour >= 7.5 && hour < 11.5 ? 'morning' :
+    hour >= 11.5 && hour < 16.5 ? 'afternoon' :
+    hour >= 16.5 && hour < 19.5 ? 'dusk' : 'night'
+  );
+  const weather = (atmo && typeof atmo.weather === 'string' && atmo.weather) || 'clear';
+  const weatherLabel = (atmo && typeof atmo.weather_label === 'string' && atmo.weather_label) || null;
+  const tempC = atmo && Number.isFinite(atmo.temp_c) ? Math.round(atmo.temp_c) : null;
+  const gloomy = ['overcast', 'fog', 'drizzle', 'rain', 'storm'].includes(weather);
+  const lampOn = atmo && typeof atmo.indoor_light === 'boolean'
+    ? atmo.indoor_light
+    : (atmo && typeof atmo.lamp === 'boolean'
+      ? atmo.lamp
+      : (hour < 7.5 || hour >= 16.5 || gloomy));
+
+  const presets = {
+    dawn:      { sunColor: 0xffb98a, sunIntensity: 1.15, sunPos: [-3.4, 2.3, 1.8], hemiSky: 0xd2d6f5, hemiGround: 0x3d3336, hemiIntensity: 0.78, skyTop: '#33416e', skyBottom: '#f2a679', stars: 0.25 },
+    morning:   { sunColor: 0xfff0d6, sunIntensity: 1.65, sunPos: [-3.0, 3.6, 2.0], hemiSky: 0xe3eeff, hemiGround: 0x463c35, hemiIntensity: 0.94, skyTop: '#4888d4', skyBottom: '#c7e3fa', stars: 0 },
+    afternoon: { sunColor: 0xffe4bd, sunIntensity: 1.72, sunPos: [-3.3, 3.8, 2.3], hemiSky: 0xdde8ff, hemiGround: 0x443931, hemiIntensity: 0.90, skyTop: '#3975c4', skyBottom: '#cfe0f4', stars: 0 },
+    dusk:      { sunColor: 0xff9454, sunIntensity: 1.08, sunPos: [-3.6, 2.1, 2.2], hemiSky: 0x908dc2, hemiGround: 0x33282b, hemiIntensity: 0.66, skyTop: '#242d58', skyBottom: '#e88250', stars: 0.35 },
+    night:     { sunColor: 0x7ea2d9, sunIntensity: 0.42, sunPos: [-3.2, 3.4, 1.9], hemiSky: 0x4e6087, hemiGround: 0x241f26, hemiIntensity: 0.50, skyTop: '#080e1c', skyBottom: '#1a2742', stars: 0.95 },
+  };
+  const p = { ...(presets[partOfDay] || presets.afternoon) };
+  let clouds = 0;
+  let precip = 'none';
+  if (weather === 'partly-cloudy') {
+    clouds = 0.45; p.sunIntensity *= 0.86; p.stars *= 0.5;
+  } else if (weather === 'overcast' || weather === 'fog') {
+    clouds = 0.88; p.sunIntensity *= 0.56; p.stars = 0;
+    p.skyTop = partOfDay === 'night' ? '#121824' : '#6b7788';
+    p.skyBottom = partOfDay === 'night' ? '#202836' : '#a7b2bf';
+  } else if (weather === 'drizzle' || weather === 'rain' || weather === 'storm') {
+    clouds = 0.95; precip = 'rain'; p.sunIntensity *= 0.48; p.stars = 0;
+    p.skyTop = partOfDay === 'night' ? '#0d1421' : '#4d5b6e';
+    p.skyBottom = partOfDay === 'night' ? '#1c2638' : '#8595a8';
+  } else if (weather === 'snow') {
+    clouds = 0.72; precip = 'snow'; p.sunIntensity *= 0.72; p.stars *= 0.2;
+    p.skyTop = partOfDay === 'night' ? '#192235' : '#8295ad';
+    p.skyBottom = partOfDay === 'night' ? '#2b384f' : '#cad6e4';
+  }
+
+  const lampIntensity = lampOn ? (partOfDay === 'night' ? 1.95 : 1.45) : 0.18;
+  const lampEmissive = lampOn ? (partOfDay === 'night' ? 0.95 : 0.72) : 0.12;
+  const cap = partOfDay[0].toUpperCase() + partOfDay.slice(1);
+  const parts = [cap];
+  if (weatherLabel) parts.push(weatherLabel);
+  if (tempC !== null) parts.push(`${tempC}°C`);
+  return {
+    hour, partOfDay, weather, weatherLabel, tempC, lampOn,
+    ...p, clouds, precip, lampIntensity, lampEmissive,
+    badgeText: parts.join(' · '),
+  };
+}
+
+/**
+ * Paint the west window sky, moon/sun, drifting clouds, rain/snow, and muntins
+ * onto a 2D canvas context. Pure 2D canvas so it works with zero Three.js coupling.
+ */
+export function paintRoomWindow(ctx, w, h, pal, t = 0) {
+  if (!ctx || !pal) return;
+  const g = ctx.createLinearGradient(0, 0, 0, h);
+  g.addColorStop(0, pal.skyTop || '#24345a');
+  g.addColorStop(1, pal.skyBottom || '#8aa8cf');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, w, h);
+
+  // Stars + soft moon at night/twilight when sky is clear enough
+  if (pal.stars > 0.1) {
+    ctx.fillStyle = `rgba(235, 244, 255, ${Math.min(0.9, pal.stars)})`;
+    for (let i = 0; i < 26; i += 1) {
+      const sx = ((i * 73 + 19) % 240) / 240 * w;
+      const sy = ((i * 41 + 11) % 150) / 240 * h;
+      const tw = 0.55 + 0.45 * Math.sin(t * 1.4 + i * 2.1);
+      ctx.globalAlpha = pal.stars * tw;
+      ctx.fillRect(sx, sy, i % 4 === 0 ? 2.2 : 1.4, i % 4 === 0 ? 2.2 : 1.4);
+    }
+    ctx.globalAlpha = 1;
+    if (pal.partOfDay === 'night' && pal.clouds < 0.7) {
+      ctx.fillStyle = 'rgba(236, 242, 255, 0.85)';
+      ctx.beginPath();
+      ctx.arc(w * 0.72, h * 0.26, w * 0.075, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (pal.clouds < 0.8) {
+    const sunY = pal.partOfDay === 'dawn' || pal.partOfDay === 'dusk' ? h * 0.68 : h * 0.28;
+    const rg = ctx.createRadialGradient(w * 0.62, sunY, 4, w * 0.62, sunY, w * 0.26);
+    rg.addColorStop(0, 'rgba(255, 246, 214, 0.88)');
+    rg.addColorStop(1, 'rgba(255, 230, 170, 0)');
+    ctx.fillStyle = rg;
+    ctx.fillRect(0, 0, w, h);
+  }
+
+  // Drifting clouds
+  if (pal.clouds > 0.05) {
+    const col = pal.partOfDay === 'night' ? 'rgba(42, 54, 78, 0.55)' : 'rgba(225, 232, 242, 0.48)';
+    ctx.fillStyle = col;
+    const count = Math.round(3 + pal.clouds * 5);
+    for (let i = 0; i < count; i += 1) {
+      const speed = 4 + (i % 3) * 2.2;
+      const cx = (((i * 61 + t * speed) % (w + 90)) - 45);
+      const cy = h * (0.18 + (i % 4) * 0.14);
+      const rw = w * (0.18 + (i % 3) * 0.06);
+      const rh = h * 0.075;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, rw, rh, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Gentle rain streaks or drifting snow
+  if (pal.precip === 'rain') {
+    ctx.strokeStyle = pal.partOfDay === 'night' ? 'rgba(175, 205, 245, 0.42)' : 'rgba(215, 230, 248, 0.55)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    for (let i = 0; i < 34; i += 1) {
+      const rx = ((i * 37 + t * 28) % (w + 20)) - 10;
+      const ry = ((i * 53 + t * 195) % (h + 24)) - 12;
+      ctx.moveTo(rx, ry);
+      ctx.lineTo(rx - 4, ry + 14);
+    }
+    ctx.stroke();
+  } else if (pal.precip === 'snow') {
+    ctx.fillStyle = 'rgba(242, 247, 255, 0.8)';
+    for (let i = 0; i < 32; i += 1) {
+      const sx = ((i * 43 + Math.sin(t + i) * 14) % w + w) % w;
+      const sy = ((i * 59 + t * 34) % (h + 10)) - 5;
+      ctx.beginPath();
+      ctx.arc(sx, sy, 1.8 + (i % 3) * 0.7, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+
+  // Wooden window frame + muntin panes
+  ctx.strokeStyle = '#3b2d23';
+  ctx.lineWidth = Math.max(6, Math.round(w * 0.032));
+  ctx.strokeRect(0, 0, w, h);
+  ctx.lineWidth = Math.max(3, Math.round(w * 0.016));
+  ctx.beginPath();
+  ctx.moveTo(w / 2, 0); ctx.lineTo(w / 2, h);
+  ctx.moveTo(0, h / 2); ctx.lineTo(w, h / 2);
+  ctx.stroke();
+}

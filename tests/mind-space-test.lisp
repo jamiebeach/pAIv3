@@ -389,11 +389,15 @@
                 (lambda (kk)
                   (declare (ignore kk))
                   (obj "room" "the shared room" "you_are_here" t
+                       "light" "dusk, lamp on"
+                       "atmosphere" (obj "part_of_day" "dusk" "weather" "rain" "weather_label" "rain" "temp_c" 6 "lamp" t)
                        "present" (list
                                   (obj "member" "beta" "name" "Beta" "role" "peer" "spot" "centre" "x" -0.4d0 "z" -0.8d0 "facing" (- (/ pi 2)) "posture" "standing")
                                   (obj "member" "gamma" "name" "Gamma" "role" "peer" "spot" "window" "x" -2.2d0 "z" -0.8d0 "facing" 0d0 "posture" "standing"))
                        "notes" '()))))
           (let ((slot (render-where-i-am k :audience +shared-room-audience+)))
+            (is (search "light: dusk, lamp on" slot) "ambient light phrase surfaced in room context")
+            (is (search "outside: rain, 6°C" slot) "regional window weather surfaced compactly in room context")
             (is (search "surface=couch" slot) "environmental contact derived from seated couch")
             (is (search "view=ahead" slot) "person in front labeled ahead")
             (is (search "within_reach" slot) "person <=1.1m labeled within_reach")

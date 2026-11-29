@@ -18,6 +18,8 @@ import {
   computeHeadGlanceYaw,
   isWallObstructingCamera,
   computeFirstPersonEyeCamera,
+  computeRoomAtmosphere,
+  paintRoomWindow,
 } from './room-3d-core.js';
 
 const {
@@ -348,9 +350,15 @@ function buildCommonsRoom(scene) {
   westMesh.position.set(-2.4 - wallT / 2, wallH / 2, 0.2);
   westMesh.receiveShadow = true;
   westGroup.add(westMesh);
+  const windowCanvas = document.createElement('canvas');
+  windowCanvas.width = 256;
+  windowCanvas.height = 256;
+  const windowCtx = windowCanvas.getContext('2d');
+  const windowTex = new THREE.CanvasTexture(windowCanvas);
+  windowTex.colorSpace = THREE.SRGBColorSpace;
   const winGlow = new THREE.Mesh(
     new THREE.PlaneGeometry(1.6, 1.35),
-    new THREE.MeshBasicMaterial({ color: 0xffd7a3 })
+    new THREE.MeshBasicMaterial({ map: windowTex })
   );
   winGlow.rotation.y = Math.PI / 2;
   winGlow.position.set(-2.39, 1.5, 0.6);
@@ -466,7 +474,7 @@ function buildCommonsRoom(scene) {
   group.add(couchBack);
 
   scene.add(group);
-  return { group, lampLight, winGlow, walls };
+  return { group, lampLight, lampShade, winGlow, windowCanvas, windowCtx, windowTex, walls };
 }
 
 export class RoomStage {
@@ -519,6 +527,11 @@ export class RoomStage {
     this.scene.environmentIntensity = 0.6;
 
     this.roomProps = buildCommonsRoom(this.scene);
+    this.atmosphereRaw = null;
+    this.atmosphere = null;
+    this._lastWinPaint = -1;
+    this._lastClockCheck = 0;
+    this.setAtmosphere(null);
 
     this.vrmLoader = new GLTFLoader();
     this.vrmLoader.register((parser) => new VRMLoaderPlugin(parser));
@@ -543,6 +556,32 @@ export class RoomStage {
     // Widen vertical FOV slightly on portrait phones so the full room fits comfortably.
     this.camera.fov = aspect < 1 ? Math.min(54, Math.round(34 / Math.pow(aspect, 0.52))) : 34;
     this.camera.updateProjectionMatrix();
+  }
+
+  setAtmosphere(atmo = null) {
+    this.atmosphereRaw = atmo && typeof atmo === 'object' ? atmo : null;
+    const pal = computeRoomAtmosphere(this.atmosphereRaw, new Date());
+    this.atmosphere = pal;
+    this.sun.color.setHex(pal.sunColor);
+    this.sun.intensity = pal.sunIntensity;
+    this.sun.position.set(pal.sunPos[0], pal.sunPos[1], pal.sunPos[2]);
+    this.hemi.color.setHex(pal.hemiSky);
+    this.hemi.groundColor.setHex(pal.hemiGround);
+    this.hemi.intensity = pal.hemiIntensity;
+    if (this.roomProps.lampLight) this.roomProps.lampLight.intensity = pal.lampIntensity;
+    if (this.roomProps.lampShade && this.roomProps.lampShade.material) {
+      this.roomProps.lampShade.material.emissiveIntensity = pal.lampEmissive;
+    }
+    this._paintWindow(this.clock ? this.clock.elapsedTime : 0);
+    return pal;
+  }
+
+  _paintWindow(t) {
+    if (!this.roomProps || !this.roomProps.windowCtx || !this.atmosphere) return;
+    const c = this.roomProps.windowCanvas;
+    paintRoomWindow(this.roomProps.windowCtx, c.width, c.height, this.atmosphere, t);
+    this.roomProps.windowTex.needsUpdate = true;
+    this._lastWinPaint = t;
   }
 
   assetUrl(memberId, relPath) {
@@ -1086,6 +1125,13 @@ export class RoomStage {
       }
     }
 
+    if (this.atmosphere && (this._lastWinPaint < 0 || (t - this._lastWinPaint >= 0.1 && (this.atmosphere.precip !== 'none' || this.atmosphere.clouds > 0 || this.atmosphere.stars > 0)))) {
+      this._paintWindow(t);
+    }
+    if (t - this._lastClockCheck >= 60) {
+      this._lastClockCheck = t;
+      this.setAtmosphere(this.atmosphereRaw);
+    }
     this.controls.update();
     this._updateWallVisibility(this.camera.position);
     this.renderer.render(this.scene, this.camera);
@@ -1115,4 +1161,6 @@ export {
   computeHeadGlanceYaw,
   isWallObstructingCamera,
   computeFirstPersonEyeCamera,
+  computeRoomAtmosphere,
+  paintRoomWindow,
 };

@@ -15,6 +15,7 @@ import {
   isWallObstructingCamera,
   pushFifoToast,
   computeFirstPersonEyeCamera,
+  computeRoomAtmosphere,
 } from '../web/room-3d-core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -192,4 +193,24 @@ test('computeFirstPersonEyeCamera places eye camera ahead of head along facing +
   assert.ok(eye.position.x > -1.6, 'eye sits slightly forward along +X');
   assert.ok(eye.target.x > eye.position.x + 2.0, 'eye looks straight out across the room');
   assert.equal(eye.fov, 66);
+});
+
+test('computeRoomAtmosphere maps time-of-day, lamp, and weather into 3D lighting palette', () => {
+  const day = computeRoomAtmosphere({ hour: 13.5, weather: 'clear', temp_c: 19 });
+  assert.equal(day.partOfDay, 'afternoon');
+  assert.equal(day.lampOn, false);
+  assert.ok(day.sunIntensity > 1.5);
+  assert.equal(day.precip, 'none');
+
+  const rainyNight = computeRoomAtmosphere({ hour: 21.0, weather: 'rain', weather_label: 'rain', temp_c: 4 });
+  assert.equal(rainyNight.partOfDay, 'night');
+  assert.equal(rainyNight.lampOn, true);
+  assert.ok(rainyNight.lampIntensity > 1.5);
+  assert.equal(rainyNight.precip, 'rain');
+  assert.ok(rainyNight.badgeText.includes('Night'));
+  assert.ok(rainyNight.badgeText.includes('4°C'));
+
+  const snowyDay = computeRoomAtmosphere({ hour: 10.0, weather: 'snow', weather_label: 'snow', temp_c: -3 });
+  assert.equal(snowyDay.precip, 'snow');
+  assert.ok(snowyDay.clouds > 0.5);
 });

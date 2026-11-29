@@ -264,4 +264,47 @@ for every signed call, which the stub answers."
              (is (null (pai-v3.api::room-invitation k)) "not when she is already in the room"))
         (setf (fdefinition 'pai-v3.api::%fleet-http) orig)))))
 
+(deftest room-atmosphere-computes-time-of-day-and-caches-optional-weather
+  (with-room (k pushed)
+    (declare (ignorable pushed))
+    (let ((pai-v3.api::*room-weather-cache* nil)
+          (pai-v3.api::*room-weather-fetching* nil)
+          (fetches 0))
+      ;; Without weather coords configured, time-of-day lighting still works cleanly.
+      (multiple-value-bind (day-light day-atmo) (pai-v3.api::%room-atmosphere k :hour 13.5d0)
+        (is (equal "afternoon daylight" day-light))
+        (is (equal "afternoon" (obj-get day-atmo "part_of_day")))
+        (is (eq :false (obj-get day-atmo "indoor_light")))
+        (is (null (obj-get day-atmo "weather"))))
+      (multiple-value-bind (night-light night-atmo) (pai-v3.api::%room-atmosphere k :hour 21.0d0)
+        (is (equal "night, warm indoor light" night-light))
+        (is (equal "night" (obj-get night-atmo "part_of_day")))
+        (is (eq t (obj-get night-atmo "indoor_light"))))
+      ;; With synthetic regional coords + mock fetcher, weather caches across calls and fails quietly.
+      (change-setting k "room.weather_lat" "45.00" :origin *room-operator*)
+      (change-setting k "room.weather_lon" "-75.00" :origin *room-operator*)
+      (let ((pai-v3.api::*room-weather-fetch-fn*
+              (lambda (lat lon)
+                (declare (ignore lat lon))
+                (incf fetches)
+                (obj "weather" "rain" "weather_label" "rain" "temp_c" 5 "is_day" t))))
+        (multiple-value-bind (rain-light rain-atmo) (pai-v3.api::%room-atmosphere k :hour 14.0d0)
+          (is (= 1 fetches))
+          (is (equal "afternoon, warm indoor light" rain-light) "rainy afternoon turns the warm interior light on")
+          (is (equal "rain" (obj-get rain-atmo "weather")))
+          (is (eql 5 (obj-get rain-atmo "temp_c"))))
+        ;; Second call within refresh TTL reuses RAM cache with zero extra fetches
+        (pai-v3.api::%room-atmosphere k :hour 14.0d0)
+        (is (= 1 fetches) "weather cache avoids repeated fetches within TTL"))
+      ;; Offline/failing fetch returns nil cleanly without raising
+      (setf pai-v3.api::*room-weather-cache* nil)
+      (let ((pai-v3.api::*room-weather-fetch-fn* (lambda (lat lon) (declare (ignore lat lon)) (error "offline"))))
+        (multiple-value-bind (ok-light ok-atmo) (pai-v3.api::%room-atmosphere k :hour 10.0d0)
+          (is (equal "morning daylight" ok-light))
+          (is (null (obj-get ok-atmo "weather")) "offline weather fails quietly")))
+      ;; room-state includes light and atmosphere for present members
+      (let ((st (pai-v3.api::room-state k "a")))
+        (is (stringp (obj-get st "light")))
+        (is (hash-table-p (obj-get st "atmosphere")))))))
+
 (run-suite "api-room")
