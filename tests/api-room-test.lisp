@@ -418,6 +418,42 @@ for every signed call, which the stub answers."
           (is (equal "unpinned" (obj-get (pai-v3.api::room-remove-pin k "p-alpha" p2) "status"))))
         ;; Operator can unpin cleanly
         (is (equal "unpinned" (obj-get (pai-v3.api::room-remove-pin k pai-v3.api::+room-operator+ pid) "status")))
-        (is (null (pai-v3.api::room-pins k)))))))
+        (is (null (pai-v3.api::room-pins k))))
+      ;; Server-side magic-byte validation + EXIF/GPS/tEXt stripping
+      (flet ((bytes-of (&rest xs) (make-array (length xs) :element-type '(unsigned-byte 8) :initial-contents xs))
+             (ascii (s) (map 'list #'char-code s)))
+        ;; GIF and non-image uploads are refused even if data URL claims image/png
+        (let ((gif-url (format nil "data:image/png;base64,~a"
+                               (pai-v3.api::%encode-file-data (apply #'bytes-of (append (ascii "GIF89a") '(1 0 1 0)))))))
+          (signals pai-v3.api::room-error
+            (pai-v3.api::room-add-pin k pai-v3.api::+room-operator+ :caption "Bad" :image-data gif-url)))
+        ;; JPEG APP1 (EXIF GPS) is stripped before hashing & storing while keeping SOI..SOS..EOI intact
+        (let* ((exif-payload (ascii "ExifGPS12.34,-56.78"))
+               (app1-len (+ 2 (length exif-payload)))
+               (jpg (apply #'bytes-of (append (list #xff #xd8 #xff #xe1 (ash app1-len -8) (logand app1-len #xff))
+                                              exif-payload
+                                              (list #xff #xda 0 4 1 2 #xff #xd9))))
+               (jpg-url (format nil "data:application/octet-stream;base64,~a" (pai-v3.api::%encode-file-data jpg)))
+               (res (pai-v3.api::room-add-pin k pai-v3.api::+room-operator+ :caption "Tree" :image-data jpg-url))
+               (pid (obj-get res "pin_id")))
+          (multiple-value-bind (stored mime) (pai-v3.api::room-pin-image-bytes k pid)
+            (is (equal "image/jpeg" mime) "mime derived from JPEG magic bytes, ignoring request header")
+            (is (null (search "ExifGPS" (map 'string #'code-char stored))) "EXIF GPS segment stripped server-side")
+            (is (= #xff (aref stored 0)))
+            (is (= #xd8 (aref stored 1))))
+          (pai-v3.api::room-remove-pin k pai-v3.api::+room-operator+ pid))
+        ;; PNG tEXt/eXIf chunks are stripped before storing
+        (let* ((png-sig '(#x89 #x50 #x4e #x47 #x0d #x0a #x1a #x0a))
+               (text-data (ascii "GPS=SECRET"))
+               (text-chunk (append (list 0 0 0 (length text-data)) (ascii "tEXt") text-data (list 0 0 0 0)))
+               (iend-chunk (append (list 0 0 0 0) (ascii "IEND") (list 0 0 0 0)))
+               (png (apply #'bytes-of (append png-sig text-chunk iend-chunk)))
+               (png-url (format nil "data:image/jpeg;base64,~a" (pai-v3.api::%encode-file-data png)))
+               (res (pai-v3.api::room-add-pin k pai-v3.api::+room-operator+ :caption "PNG" :image-data png-url))
+               (pid (obj-get res "pin_id")))
+          (multiple-value-bind (stored mime) (pai-v3.api::room-pin-image-bytes k pid)
+            (is (equal "image/png" mime) "mime derived from PNG magic bytes")
+            (is (null (search "GPS=SECRET" (map 'string #'code-char stored))) "PNG tEXt chunk stripped server-side"))
+          (pai-v3.api::room-remove-pin k pai-v3.api::+room-operator+ pid))))))
 
 (run-suite "api-room")

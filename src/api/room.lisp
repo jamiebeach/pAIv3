@@ -471,25 +471,32 @@ makes it a place to leave notes too."
 (defun room-operator-route (agent method path)
   "The signed-in operator's /api/room/* calls on the room instance."
   (let* ((k (agent-kernel agent))
-         (body (or (hunchentoot:raw-post-data :force-text t) ""))
-         (args (if (and (eq method :post) (plusp (length body))) (json-parse body) (obj))))
-    (handler-case
-        (cond
-          ((not (eq t (setting k "room.serve"))) (reply 404 (obj "error" "this agent is not the shared room")))
-          ((string= path "/api/room/state") (reply 200 (room-state k +room-operator+)))
-          ((string= path "/api/room/avatars") (reply 200 (obj "avatars" (room-avatars k))))
-          ((string= path "/api/room/radio")
-           (let ((full (room-radio-full k)))
-             (reply 200 (or full (obj "status" "quiet")))))
-          ((uiop:string-prefix-p "/api/room/pin-image/" path)
-           (let ((pin-id (subseq path (length "/api/room/pin-image/"))))
-             (multiple-value-bind (octets mime) (room-pin-image-bytes k pin-id)
-               (if octets
-                   (progn
-                     (setf (hunchentoot:content-type*) (or mime "image/jpeg")
-                           (hunchentoot:header-out "Cache-Control") "private, max-age=3600")
-                     octets)
-                   (reply 404 (obj "error" "no image for that pin"))))))
+         (clen (ignore-errors (parse-integer (or (hunchentoot:header-in* :content-length) ""))))
+         (too-big (and (eq method :post) (string= path "/api/room/pin")
+                       (integerp clen) (> clen *room-pin-json-max-bytes*))))
+    (when too-big
+      (return-from room-operator-route (reply 413 (obj "error" "Upload is larger than 6 MB."))))
+    (let* ((body (or (hunchentoot:raw-post-data :force-text t) ""))
+           (args (if (and (eq method :post) (plusp (length body))) (json-parse body) (obj))))
+      (handler-case
+          (cond
+            ((not (eq t (setting k "room.serve"))) (reply 404 (obj "error" "this agent is not the shared room")))
+            ((string= path "/api/room/state") (reply 200 (room-state k +room-operator+)))
+            ((string= path "/api/room/avatars") (reply 200 (obj "avatars" (room-avatars k))))
+            ((string= path "/api/room/radio")
+             (let ((full (room-radio-full k)))
+               (reply 200 (or full (obj "status" "quiet")))))
+            ((uiop:string-prefix-p "/api/room/pin-image/" path)
+             (let ((pin-id (subseq path (length "/api/room/pin-image/"))))
+               (multiple-value-bind (octets mime) (room-pin-image-bytes k pin-id)
+                 (if octets
+                     (progn
+                       (setf (hunchentoot:content-type*) (or mime "image/jpeg")
+                             (hunchentoot:header-out "Cache-Control") "private, max-age=3600"
+                             (hunchentoot:header-out "X-Content-Type-Options") "nosniff"
+                             (hunchentoot:header-out "Content-Disposition") "inline")
+                       octets)
+                     (reply 404 (obj "error" "no image for that pin"))))))
           ((uiop:string-prefix-p "/api/room/asset/" path)
            ;; /api/room/asset/<member>/<path>: only a member present now.
            (let* ((rest (subseq path (length "/api/room/asset/")))
@@ -518,7 +525,7 @@ makes it a place to leave notes too."
                                                       :text (obj-get args "text")
                                                       :image-data (obj-get args "image_data"))))
           ((string= path "/api/room/unpin") (reply 200 (room-remove-pin k +room-operator+ (obj-get args "pin_id"))))
-          ((string= path "/api/room/examine-pin")
-           (reply 200 (room-examine-pin k +room-operator+ (obj-get args "pin_id") :include-image nil)))
-          (t (reply 404 (obj "error" "no such route"))))
-      (room-error (e) (reply 400 (obj "error" (room-error-reason e)))))))
+            ((string= path "/api/room/examine-pin")
+             (reply 200 (room-examine-pin k +room-operator+ (obj-get args "pin_id") :include-image nil)))
+            (t (reply 404 (obj "error" "no such route"))))
+        (room-error (e) (reply 400 (obj "error" (room-error-reason e))))))))

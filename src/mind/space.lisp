@@ -78,8 +78,25 @@
   :tables ("CREATE TABLE IF NOT EXISTS room_quiet_log (id INTEGER PRIMARY KEY AUTOINCREMENT, thought_id INTEGER, audience TEXT NOT NULL, kind TEXT NOT NULL, reason TEXT NOT NULL, snapshot TEXT NOT NULL, at TEXT NOT NULL)"
            "CREATE INDEX IF NOT EXISTS room_quiet_log_thought_idx ON room_quiet_log(thought_id,id)"
            "CREATE INDEX IF NOT EXISTS room_quiet_log_audience_idx ON room_quiet_log(audience,id)"
-           "CREATE TABLE IF NOT EXISTS room_visit_state (room TEXT PRIMARY KEY, started_at TEXT NOT NULL, participants TEXT NOT NULL, turns INTEGER NOT NULL DEFAULT 0)")
+           "CREATE TABLE IF NOT EXISTS room_visit_state (room TEXT PRIMARY KEY, started_at TEXT NOT NULL, participants TEXT NOT NULL, turns INTEGER NOT NULL DEFAULT 0)"
+           "CREATE TABLE IF NOT EXISTS room_glance_images (image_id TEXT PRIMARY KEY, expires_at TEXT NOT NULL)"
+           "CREATE INDEX IF NOT EXISTS room_glance_images_exp_idx ON room_glance_images(expires_at)")
   :reduce (lambda (db e) (declare (ignore db e))))
+
+(defparameter *room-glance-ttl-seconds* 900
+  "Seconds an examined bulletin-board glance image stays in the blob store before expiring (seeing vs keeping).")
+
+(defun prune-room-glance-images (kernel)
+  "Drop expired ephemeral room-glance images from the blob store unless kept/generated/operator-seen."
+  (let* ((db (kernel-db kernel))
+         (rows (sql-rows db "SELECT image_id FROM room_glance_images WHERE expires_at<=?1 LIMIT 32" (now-iso8601))))
+    (dolist (r rows)
+      (let ((id (first r)))
+        (unless (sql-value db "SELECT 1 FROM seen_images WHERE image_id=?1 AND audience='operator' LIMIT 1" id)
+          (ignore-errors (sql-exec (%image-db kernel) "DELETE FROM images WHERE id=?1" id)))
+        (sql-exec db "DELETE FROM room_glance_images WHERE image_id=?1" id)))))
+
+(pushnew 'prune-room-glance-images *periodic-hooks*)
 
 ;;; Reading a peer's note, examining a bulletin pin, or listening to room objects
 ;;; (e.g. radio) brings outside content into a thought, withholding code tools.
@@ -845,7 +862,14 @@ records reply.delivered under the room audience."
                                  (img-data (obj-get res "image_data"))
                                  (img-id (when (and (stringp img-data) (plusp (length img-data)))
                                            (ignore-errors
-                                             (let ((id (store-image kernel img-data)))
+                                             (prune-room-glance-images kernel)
+                                             (let* ((id (store-image kernel img-data))
+                                                    (already-kept (sql-value (kernel-db kernel) "SELECT 1 FROM seen_images WHERE image_id=?1 AND audience='operator' LIMIT 1" id)))
+                                               ;; Seeing is a fast-decaying glance, not permanent archiving (Aria/Angel/Specter rule).
+                                               (unless already-kept
+                                                 (sql-exec (kernel-db kernel)
+                                                           "INSERT INTO room_glance_images(image_id,expires_at) VALUES(?1,?2) ON CONFLICT(image_id) DO UPDATE SET expires_at=excluded.expires_at"
+                                                           id (iso8601 (+ (now) *room-glance-ttl-seconds*))))
                                                (append! kernel "image.seen"
                                                         (obj "image_id" id "audience" +shared-room-audience+
                                                              "how" "posted" "from" from "caption" cap))
@@ -876,7 +900,7 @@ records reply.delivered under the room audience."
                  ((zerop (length cap)) "Give a short caption for the pin.")
                  ((and img-id (not (image-row kernel img-id)))
                   (format nil "No stored image ~a found." img-id))
-                 ((and img-id thought-id (not (%reference-allowed-p kernel thought-id img-id)))
+                 ((and img-id (or (null thought-id) (not (%reference-allowed-p kernel thought-id img-id))))
                   "That image is operator-private and cannot be pinned to the shared room board.")
                  (t (let ((img-data (and img-id (image-data-url kernel img-id))))
                       (multiple-value-bind (res err)
