@@ -40,6 +40,7 @@ LOG_MOST = 50 * 1024 * 1024
 HEAD_MOST = 64 * 1024
 
 config = {}
+pins = {}
 denied_hosts = {}            # host -> list name
 drop_nets = []               # ip_network
 
@@ -222,9 +223,26 @@ def listed(host):
     return None
 
 
+def pinned_address(host, port):
+    """The operator's pinned address for HOST on PORT, or None.
+
+    A pin names one host the operator runs himself on a private network (a
+    model server on his tailnet, 2026-11-29): only that name, only the ports
+    listed, always the one address given, never a lookup. Pins live in the
+    data volume (pinned_file), not in this tracked config, since a tailnet
+    name identifies its owner."""
+    pin = pins.get(host)
+    if pin and port in pin.get("ports", [443]):
+        return pin.get("address")
+    return None
+
+
 async def judge(host, port):
     """(reason, addresses) -- reason None when allowed."""
     host = host.lower().rstrip(".")
+    pinned = pinned_address(host, port)
+    if pinned:
+        return None, [pinned]
     if is_ip(host):
         return "IP-literal host", []
     name = listed(host)
@@ -330,6 +348,8 @@ async def handle(reader, writer):
                 return
         else:
             entry["decision"] = "allow"
+            if pinned_address(host.lower().rstrip("."), port):
+                entry["reason"] = "pinned by the operator"
         # IPv4 first (the container may have no IPv6 route), each address in turn,
         # always one the rules checked, never a fresh lookup.
         up_r = up_w = None
@@ -374,6 +394,11 @@ async def main():
     config.setdefault("data_dir", "/data")
     config.setdefault("mode", "dry-run")
     os.makedirs(config["data_dir"], exist_ok=True)
+    pin_file = config.get("pinned_file", os.path.join(config["data_dir"], "pinned.json"))
+    if os.path.exists(pin_file):
+        with open(pin_file, encoding="utf-8") as f:
+            pins.update({h.lower(): v for h, v in json.load(f).items()})
+        print(f"pinned hosts: {len(pins)}", flush=True)
     await asyncio.get_running_loop().run_in_executor(None, load_lists)
     server = await asyncio.start_server(handle, config.get("address", "0.0.0.0"), config.get("port", 3128))
     print(f"egress proxy on {config.get('port', 3128)}, mode {config['mode']}", flush=True)

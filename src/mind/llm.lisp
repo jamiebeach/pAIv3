@@ -63,6 +63,7 @@ route conditions. The affect module installs a richer one.")
 (defun %profile (p)
   (make-provider-profile :name (obj-get p "name") :base-url (obj-get p "base_url") :model (obj-get p "model")
                          :local (eq t (obj-get p "local"))
+                         :via-proxy (eq t (obj-get p "via_proxy"))
                          ;; A local server without a key is sent none.
                          :secret (obj-get p "secret" (if (eq t (obj-get p "local")) nil "provider"))
                          :max-tokens (obj-get p "max_tokens" 4096)

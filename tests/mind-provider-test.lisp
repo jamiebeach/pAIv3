@@ -51,6 +51,25 @@
           "the first attempt is still recorded as a failure")
       (is (= 6000 (spent-today k "background")) "and both attempts are billed: 2000 + 4000 microusd"))))
 
+(deftest a-local-server-goes-direct-unless-it-is-reached-through-the-proxy
+  ;; the operator, 2026-11-29: Specter has no route out but the egress proxy, so her
+  ;; local model server on the tailnet is reached through it (the proxy pins it).
+  (with-temp-kernel (k)
+    (flet ((private-asked (profile-json)
+             (let* ((seen :unset)
+                    (p (pai-v3.mind::%profile profile-json)))
+               (setf (pai-v3.mind::provider-profile-transport p)
+                     (lambda (url headers body &key stream-fn timeout allow-private)
+                       (declare (ignore url headers body stream-fn timeout))
+                       (setf seen allow-private)
+                       (values 200 nil (ok-body "hi" :cost 0))))
+               (complete k p (user "hello"))
+               seen)))
+      (is (eq t (private-asked (obj "name" "l" "base_url" "http://box/v1" "model" "m" "local" t))) "local: called directly")
+      (is (null (private-asked (obj "name" "l" "base_url" "https://box/v1" "model" "m" "local" t "via_proxy" t)))
+          "local and via_proxy: through the egress proxy")
+      (is (null (private-asked (obj "name" "r" "base_url" "https://api/v1" "model" "m" "secret" "x"))) "remote: always the proxy"))))
+
 (deftest asking-again-happens-once-and-only-when-out-of-room
   (with-temp-kernel (k)
     (let* ((calls 0)

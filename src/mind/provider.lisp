@@ -14,6 +14,7 @@
   name base-url model
   (secret "provider")                     ; name in the secret store (ENC-4)
   (local nil)                             ; base-url is a configured local server
+  (via-proxy nil)                         ; a local server reached through the egress proxy (an agent with no other route out)
   (connect-timeout 10) (read-timeout 120)
   (max-tokens 4096) (temperature nil)
   (vision nil)                            ; the model can see images
@@ -332,7 +333,10 @@ once with more room (GROWN marks that second ask)."
                                            (progress :heartbeat t)
                                            (handler-case (take (json-parse data))
                                              (error () (setf stream-error (obj "message" "malformed stream chunk")))))))
-                     (and (provider-profile-local profile) (list :allow-private t)))
+                     ;; A local server is called directly, unless it is reached
+                     ;; only through the egress proxy, which pins its address.
+                     (and (provider-profile-local profile) (not (provider-profile-via-proxy profile))
+                          (list :allow-private t)))
             ;; A refused request (no key, wrong host) is configuration: it
             ;; fails visibly rather than retrying. A host not found just now
             ;; is the network, and is retried like any transport failure.
