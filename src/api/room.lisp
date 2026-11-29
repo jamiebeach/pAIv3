@@ -358,6 +358,7 @@ where, not what it says. Reading one is a deliberate act (read_note)."
                   "host" (obj-get full "host")
                   "headline" (obj-get full "headline")
                   "bulletin" (obj-get full "bulletin")
+                  "sponsor" (or (obj-get full "sponsor") :null)
                   "stories" (or (obj-get full "stories") '())
                   "at" (obj-get full "at"))
              (obj "object" "radio" "status" "quiet"

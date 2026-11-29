@@ -26,6 +26,66 @@
   :type :string :default "Milo" :group "Shared room"
   :description "Broadcaster name for the shared room radio.")
 
+(define-setting "room.radio_sponsor_share"
+  :type :integer :min 0 :max 100 :default 25 :group "Shared room"
+  :description "Percent of bulletins that carry one of the operator's sponsor segments (0 turns them off).")
+(define-setting "room.radio_sponsors_file"
+  :type :string :default "" :group "Shared room"
+  :description "Where the operator's sponsor segments are kept (blank: radio-sponsors.txt in this instance's home). Each segment is the sponsor's name on its first line and the read below it; segments are separated by a line of ---.")
+
+;;; Sponsor segments (the operator, 2026-11-29): the operator's own short reads, mixed
+;;; into the rotation and labeled as sponsored, so the agents know a person with
+;;; a message wrote them, not the news. Read verbatim, never through the model.
+
+(defparameter *radio-sponsor-most-chars* 600 "Longest sponsor read kept.")
+(defvar *room-radio-last-sponsor* nil "The read last aired, so the same one never plays twice running.")
+(defvar *room-radio-sponsors-fn* nil "Test seam: (lambda (kernel) -> list of (sponsor . text)).")
+(defvar *room-radio-roll-fn* nil "Test seam: (lambda () -> 0..99), the roll for whether a bulletin is sponsored.")
+
+(defun %radio-trim (s) (string-trim '(#\Space #\Tab #\Return #\Newline) s))
+
+(defun %parse-radio-sponsors (text)
+  "Sponsor segments from TEXT: blocks split on lines of ---, each the sponsor's
+name on its first non-blank line and the read below it. A block with no read is skipped."
+  (let ((blocks '()) (current '()))
+    (flet ((flush ()
+             (let* ((lines (remove-if (lambda (l) (zerop (length (%radio-trim l)))) (reverse current)))
+                    (name (and lines (%radio-trim (first lines))))
+                    (read (and (rest lines) (format nil "~{~a~^ ~}" (mapcar #'%radio-trim (rest lines))))))
+               (when (and name (plusp (length name)) read (plusp (length read)))
+                 (push (cons (subseq name 0 (min 80 (length name)))
+                             (subseq read 0 (min *radio-sponsor-most-chars* (length read))))
+                       blocks)))
+             (setf current '())))
+      (with-input-from-string (in (or text ""))
+        (loop for line = (read-line in nil)
+              while line
+              do (if (string= "---" (%radio-trim line))
+                     (flush)
+                     (push line current))))
+      (flush))
+    (nreverse blocks)))
+
+(defun %radio-sponsors (kernel)
+  "The operator's sponsor segments, read fresh each time so edits need no restart; NIL when none."
+  (if *room-radio-sponsors-fn*
+      (funcall *room-radio-sponsors-fn* kernel)
+      (let* ((set (%radio-trim (or (setting kernel "room.radio_sponsors_file") "")))
+             (env (or (uiop:getenv "PAI_ROOM_RADIO_SPONSORS_FILE") ""))
+             (path (cond ((plusp (length set)) set)
+                         ((plusp (length env)) env)
+                         (t (merge-pathnames "radio-sponsors.txt" (user-homedir-pathname))))))
+        (ignore-errors
+          (when (probe-file path)
+            (%parse-radio-sponsors (uiop:read-file-string path :external-format :utf-8)))))))
+
+(defun %choose-radio-sponsor (sponsors share roll last)
+  "One of SPONSORS when ROLL (0..99) falls under SHARE percent, never LAST when
+another is there; NIL otherwise."
+  (when (and sponsors (< roll share))
+    (let ((pool (or (remove last sponsors :test #'equal) sponsors)))
+      (nth (random (length pool)) pool))))
+
 (defvar *room-radio-lock* (bt:make-lock "room-radio"))
 (defvar *room-radio-cache* nil "Plist (:key :fetched-at :failed-at :summary :full).")
 (defvar *room-radio-fetching* nil)
@@ -230,10 +290,22 @@ Strict PII boundary: prompt contains ONLY public headlines/blurbs. Returns
           (let* ((host (let ((h (setting kernel "room.radio_host_name")))
                          (if (and (stringp h) (plusp (length h))) h "Milo")))
                  (at (now-iso8601))
+                 (sponsor (%choose-radio-sponsor (%radio-sponsors kernel)
+                                                 (or (setting kernel "room.radio_sponsor_share") 0)
+                                                 (if *room-radio-roll-fn* (funcall *room-radio-roll-fn*) (random 100))
+                                                 *room-radio-last-sponsor*))
+                 (bulletin (if sponsor
+                               (format nil "~a~%~%This hour is brought to you by ~a~:[.~;~] ~a" bulletin (car sponsor)
+                                       (let ((n (car sponsor))) (and (plusp (length n)) (find (char n (1- (length n))) ".!?"))) (cdr sponsor))
+                               bulletin))
                  (summary (obj "host" host "headline" headline "at" at))
                  (full (obj "host" host "headline" headline "bulletin" bulletin
                             "stories" (mapcar (lambda (s) (obj "source" (obj-get s "source") "title" (obj-get s "title"))) picked)
                             "at" at)))
+            (when sponsor
+              (setf *room-radio-last-sponsor* sponsor
+                    (gethash "sponsor" summary) (car sponsor)
+                    (gethash "sponsor" full) (car sponsor)))
             (values summary full)))))))
 
 (defun %room-radio-cached (kernel &key sync)

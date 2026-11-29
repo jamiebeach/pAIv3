@@ -421,10 +421,11 @@ resets her own body back to home cleanly (failure invariant)."
                      (when (and (hash-table-p radio) (stringp (obj-get radio "headline"))
                                 (plusp (length (obj-get radio "headline"))))
                        ;; Metadata ONLY — full broadcast is pulled via interact(object="radio", action="listen").
-                       (format o "radio: ~a (~a) — ~a [call interact(object=\"radio\", action=\"listen\") to hear]~%"
+                       (format o "radio: ~a (~a) — ~a~@[ · sponsored by ~a~] [call interact(object=\"radio\", action=\"listen\") to hear]~%"
                                (or (obj-get radio "host") "Commons Radio")
                                (%hhmm kernel (obj-get radio "at"))
-                               (obj-get radio "headline"))))
+                               (obj-get radio "headline")
+                               (let ((sp (obj-get radio "sponsor"))) (and (stringp sp) (plusp (length sp)) sp)))))
                    (let ((pins (obj-get state "pins")))
                      (when (and (listp pins) pins)
                        (write-line "bulletin_board:" o)
@@ -771,11 +772,12 @@ records reply.delivered under the room audience."
                   ((and (hash-table-p res) (equal (obj-get res "object") "radio"))
                    (let ((bulletin (obj-get res "bulletin")))
                      (if (and (stringp bulletin) (plusp (length bulletin)))
-                         (format nil "Room radio (~a, ~a):~%~a"
+                         (format nil "Room radio (~a, ~a):~%~a~@[~%(The closing segment is sponsored, by ~a: a message someone chose to air, not news.)~]"
                                  (or (obj-get res "host") "Commons Radio")
                                  (or (ignore-errors (local-stamp kernel (obj-get res "at")))
                                      (obj-get res "at") "this hour")
-                                 bulletin)
+                                 bulletin
+                                 (let ((sp (obj-get res "sponsor"))) (and (stringp sp) (plusp (length sp)) sp)))
                          (or (obj-get res "text") "The room radio is quiet right now."))))
                   ((and (hash-table-p res) (stringp (obj-get res "text")))
                    (obj-get res "text"))
