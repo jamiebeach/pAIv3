@@ -462,7 +462,12 @@
             ;; Clear room seen_images for priv-id check by using a second distinct 1x1 PNG for private
             (let* ((priv2 (store-image k "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==")))
               (append! k "image.seen" (obj "image_id" priv2 "audience" "operator" "how" "sent" "from" "Sam"))
-              (is (search "operator-private" (%invoke k tid "pin_to_board" (obj "caption" "Oops" "image_id" priv2)))))
+              (is (search "operator-private" (%invoke k tid "pin_to_board" (obj "caption" "Oops" "image_id" priv2))))
+              ;; Nor from a chat with the operator, where private photos live (Dagney, 2026-11-29)
+              (let ((op-tid (request-thought k "responding" "chat" :audience "operator" :channel "web")))
+                (is (search "operator-private" (%invoke k op-tid "pin_to_board" (obj "caption" "Oops" "image_id" priv2)))
+                    "an operator thought cannot carry a private photo to the shared board")
+                (is (null pinned-imgs) "and nothing reached the room")))
             (let ((made-id (store-image k "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==")))
               (append! k "image.seen" (obj "image_id" made-id "audience" "operator" "how" "made"))
               (is (search "Pinned p-new9 (photo)" (%invoke k tid "pin_to_board" (obj "caption" "My sketch" "image_id" made-id))))

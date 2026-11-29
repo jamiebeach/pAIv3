@@ -98,6 +98,16 @@
 
 (pushnew 'prune-room-glance-images *periodic-hooks*)
 
+(defun %room-shareable-image-p (kernel image-id)
+  "Whether IMAGE-ID may go on the shared board: one she made, or one she met
+in the room. Never by the thought's audience: %reference-allowed-p lets an
+operator thought use any picture, and a chat with the operator is exactly
+where private photos are (Dagney, 2026-11-29)."
+  (and (sql-value (kernel-db kernel)
+                  "SELECT 1 FROM seen_images WHERE image_id=?1 AND (audience=?2 OR how=?3) LIMIT 1"
+                  image-id +shared-room-audience+ "made")
+       t))
+
 ;;; Reading a peer's note, examining a bulletin pin, or listening to room objects
 ;;; (e.g. radio) brings outside content into a thought, withholding code tools.
 (pushnew (lambda () (list "read_note" "interact" "examine_pin")) *outside-tool-sources*)
@@ -900,7 +910,7 @@ records reply.delivered under the room audience."
                  ((zerop (length cap)) "Give a short caption for the pin.")
                  ((and img-id (not (image-row kernel img-id)))
                   (format nil "No stored image ~a found." img-id))
-                 ((and img-id (or (null thought-id) (not (%reference-allowed-p kernel thought-id img-id))))
+                 ((and img-id (not (%room-shareable-image-p kernel img-id)))
                   "That image is operator-private and cannot be pinned to the shared room board.")
                  (t (let ((img-data (and img-id (image-data-url kernel img-id))))
                       (multiple-value-bind (res err)
