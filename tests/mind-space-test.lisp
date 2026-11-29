@@ -391,6 +391,7 @@
                   (obj "room" "the shared room" "you_are_here" t
                        "light" "dusk, lamp on"
                        "atmosphere" (obj "part_of_day" "dusk" "weather" "rain" "weather_label" "rain" "temp_c" 6 "lamp" t)
+                       "radio" (obj "host" "Milo" "headline" "New exoplanet atmosphere mapped" "at" "2026-11-28T18:00:00Z")
                        "present" (list
                                   (obj "member" "beta" "name" "Beta" "role" "peer" "spot" "centre" "x" -0.4d0 "z" -0.8d0 "facing" (- (/ pi 2)) "posture" "standing")
                                   (obj "member" "gamma" "name" "Gamma" "role" "peer" "spot" "window" "x" -2.2d0 "z" -0.8d0 "facing" 0d0 "posture" "standing"))
@@ -398,10 +399,23 @@
           (let ((slot (render-where-i-am k :audience +shared-room-audience+)))
             (is (search "light: dusk, lamp on" slot) "ambient light phrase surfaced in room context")
             (is (search "outside: rain, 6°C" slot) "regional window weather surfaced compactly in room context")
+            (is (search "radio: Milo" slot) "passive radio headline metadata surfaced in room context")
+            (is (search "New exoplanet atmosphere mapped" slot))
             (is (search "surface=couch" slot) "environmental contact derived from seated couch")
             (is (search "view=ahead" slot) "person in front labeled ahead")
             (is (search "within_reach" slot) "person <=1.1m labeled within_reach")
             (is (search "facing_you" slot) "person facing toward her labeled facing_you")
-            (is (search "view=behind" slot) "person behind labeled behind")))))))
+            (is (search "view=behind" slot) "person behind labeled behind")))
+        ;; interact with radio formats spoken bulletin and is registered as outside content
+        (let ((*room-interact-fn*
+                (lambda (kk obj act)
+                  (declare (ignore kk obj act))
+                  (obj "object" "radio" "status" "playing" "host" "Milo"
+                       "bulletin" "On the hour: astronomers spotted water vapor." "at" "2026-11-28T18:00:00Z"))))
+          (let ((out (%invoke k 1 "interact" (obj "object" "radio" "action" "listen"))))
+            (is (search "Room radio (Milo" out))
+            (is (search "astronomers spotted water vapor" out))))
+        (is (some (lambda (fn) (member "interact" (funcall fn) :test #'equal)) pai-v3.mind::*outside-tool-sources*)
+            "interact is registered on *outside-tool-sources* so radio content withholds code tools")))))
 
 (run-suite "mind-space")

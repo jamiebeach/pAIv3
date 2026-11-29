@@ -307,4 +307,54 @@ for every signed call, which the stub answers."
         (is (stringp (obj-get st "light")))
         (is (hash-table-p (obj-get st "atmosphere")))))))
 
+(deftest room-radio-enforces-allowlist-caches-hourly-and-serves-via-interact
+  (with-room (k pushed)
+    (let ((pai-v3.api::*room-radio-cache* nil)
+          (pai-v3.api::*room-radio-fetching* nil)
+          (fetches 0)
+          (voice-calls 0)
+          (rss "<rss><channel><item><title><![CDATA[Deep-sea vent shrimp found &amp; catalogued]]></title><description><p>Biologists mapped a new vent colony.</p></description></item></channel></rss>"))
+      ;; Disabled by default when no feeds or allowlist configured
+      (is (null (pai-v3.api::room-radio-summary k)))
+      (pai-v3.api::room-join k "p-alpha")
+      (setf pushed '())
+      ;; Configure 2 feeds, only 1 on explicit host allowlist
+      (change-setting k "room.radio_allowed_hosts" "good.example.org" :origin *room-operator*)
+      (change-setting k "room.radio_feeds" "https://good.example.org/rss.xml, https://blocked.example.net/rss.xml" :origin *room-operator*)
+      (let ((pai-v3.api::*room-radio-fetch-fn*
+              (lambda (url)
+                (incf fetches)
+                (is (search "good.example.org" url) "only allowlisted feed hosts are ever requested")
+                rss))
+            (pai-v3.api::*room-radio-host-fn*
+              (lambda (kk stories)
+                (declare (ignore kk))
+                (incf voice-calls)
+                (values (obj-get (first stories) "title")
+                        "On the hour: marine biologists mapped a newly discovered deep-sea vent colony."))))
+        (let ((st (pai-v3.api::room-state k "p-alpha")))
+          (is (= 1 fetches))
+          (is (= 1 voice-calls))
+          (is (null pushed) "radio broadcast is passive and NEVER auto-wakes or pushes to members")
+          (let ((r (obj-get st "radio")))
+            (is (hash-table-p r))
+            (is (equal "Milo" (obj-get r "host")))
+            (is (search "Deep-sea vent shrimp found & catalogued" (obj-get r "headline")))
+            (is (null (obj-get r "bulletin")) "full bulletin stays out of room-state until pulled")))
+        ;; Second call within TTL uses RAM cache cleanly
+        (pai-v3.api::room-radio-summary k)
+        (is (= 1 fetches))
+        (is (= 1 voice-calls))
+        ;; interact(object="radio", action="listen") delivers the full broadcast to a present member
+        (let ((res (pai-v3.api::room-interact k "p-alpha" "radio" "listen")))
+          (is (equal "playing" (obj-get res "status")))
+          (is (search "marine biologists" (obj-get res "bulletin")))))
+      ;; Sleeping local model (nil return) fails quietly with no bulletin
+      (setf pai-v3.api::*room-radio-cache* nil)
+      (let ((pai-v3.api::*room-radio-fetch-fn* (lambda (url) (declare (ignore url)) rss))
+            (pai-v3.api::*room-radio-host-fn* (lambda (kk stories) (declare (ignore kk stories)) (values nil nil))))
+        (is (null (pai-v3.api::room-radio-summary k)) "sleeping local model yields no bulletin cleanly")
+        (let ((quiet (pai-v3.api::room-interact k "p-alpha" "radio" "listen")))
+          (is (equal "quiet" (obj-get quiet "status"))))))))
+
 (run-suite "api-room")

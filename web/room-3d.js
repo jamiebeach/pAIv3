@@ -454,6 +454,31 @@ function buildCommonsRoom(scene) {
   lampLight.position.set(-0.42, 1.08, 0.28);
   group.add(lampLight);
 
+  // Vintage walnut tabletop radio on the east end of the worktable
+  const radioGrp = new THREE.Group();
+  radioGrp.position.set(0.48, 0.77, 0.22);
+  radioGrp.rotation.y = -0.35;
+  const radioBody = new THREE.Mesh(
+    new THREE.BoxGeometry(0.24, 0.14, 0.11),
+    new THREE.MeshStandardMaterial({ color: 0x4a3121, roughness: 0.58 })
+  );
+  radioBody.position.y = 0.07;
+  radioBody.castShadow = true;
+  radioGrp.add(radioBody);
+  const radioGrille = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.11, 0.08),
+    new THREE.MeshStandardMaterial({ color: 0xb89658, roughness: 0.55, metalness: 0.35 })
+  );
+  radioGrille.position.set(-0.045, 0.072, 0.056);
+  radioGrp.add(radioGrille);
+  const radioDial = new THREE.Mesh(
+    new THREE.PlaneGeometry(0.075, 0.032),
+    new THREE.MeshStandardMaterial({ color: 0xffe4b0, emissive: 0xffa838, emissiveIntensity: 0.15 })
+  );
+  radioDial.position.set(0.062, 0.088, 0.056);
+  radioGrp.add(radioDial);
+  group.add(radioGrp);
+
   // North bookshelf at (0.2, -1.95)
   const shelf = new THREE.Mesh(new THREE.BoxGeometry(1.5, 1.9, 0.36), woodMat);
   shelf.position.set(0.2, 0.95, -1.96);
@@ -474,7 +499,7 @@ function buildCommonsRoom(scene) {
   group.add(couchBack);
 
   scene.add(group);
-  return { group, lampLight, lampShade, winGlow, windowCanvas, windowCtx, windowTex, walls };
+  return { group, lampLight, lampShade, radioDial, winGlow, windowCanvas, windowCtx, windowTex, walls };
 }
 
 export class RoomStage {
@@ -582,6 +607,12 @@ export class RoomStage {
     paintRoomWindow(this.roomProps.windowCtx, c.width, c.height, this.atmosphere, t);
     this.roomProps.windowTex.needsUpdate = true;
     this._lastWinPaint = t;
+  }
+
+  setRadioOnAir(on = false) {
+    if (this.roomProps && this.roomProps.radioDial && this.roomProps.radioDial.material) {
+      this.roomProps.radioDial.material.emissiveIntensity = on ? 1.15 : 0.12;
+    }
   }
 
   assetUrl(memberId, relPath) {

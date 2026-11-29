@@ -108,6 +108,7 @@
     :components ((:file "server")
                  (:file "plugins")
                  (:file "fleet")
+                 (:file "room-radio")
                  (:file "room")
                  (:file "room-client")
                  (:file "boards")

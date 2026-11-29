@@ -75,8 +75,9 @@
            "CREATE TABLE IF NOT EXISTS room_visit_state (room TEXT PRIMARY KEY, started_at TEXT NOT NULL, participants TEXT NOT NULL, turns INTEGER NOT NULL DEFAULT 0)")
   :reduce (lambda (db e) (declare (ignore db e))))
 
-;;; Reading a peer's note brings outside content into a thought, withholding code tools.
-(pushnew (lambda () (list "read_note")) *outside-tool-sources*)
+;;; Reading a peer's note or listening to room objects (e.g. radio) brings outside
+;;; content into a thought, withholding code tools.
+(pushnew (lambda () (list "read_note" "interact")) *outside-tool-sources*)
 
 ;;; Helpers
 
@@ -383,6 +384,14 @@ resets her own body back to home cleanly (failure invariant)."
                      (format o "objects: ~{~a~^, ~}~%"
                              (mapcar (lambda (x) (if (stringp x) x (or (and (hash-table-p x) (obj-get x "name")) "?")))
                                      objects)))
+                   (let ((radio (obj-get state "radio")))
+                     (when (and (hash-table-p radio) (stringp (obj-get radio "headline"))
+                                (plusp (length (obj-get radio "headline"))))
+                       ;; Metadata ONLY — full broadcast is pulled via interact(object="radio", action="listen").
+                       (format o "radio: ~a (~a) — ~a [call interact(object=\"radio\", action=\"listen\") to hear]~%"
+                               (or (obj-get radio "host") "Commons Radio")
+                               (%hhmm kernel (obj-get radio "at"))
+                               (obj-get radio "headline"))))
                    (when *room-gate-status-fn*
                      (multiple-value-bind (used limit window-sec capped-p)
                          (ignore-errors (funcall *room-gate-status-fn* kernel))
@@ -711,9 +720,21 @@ records reply.delivered under the room audience."
               "Specify both object and action.")
              (*room-interact-fn*
               (multiple-value-bind (res err) (%safe-room-call *room-interact-fn* kernel object action)
-                (if err
-                    (format nil "Could not ~a ~a: ~a" action object err)
-                    (if (stringp res) res (json-encode res)))))
+                (cond
+                  (err (format nil "Could not ~a ~a: ~a" action object err))
+                  ((stringp res) res)
+                  ((and (hash-table-p res) (equal (obj-get res "object") "radio"))
+                   (let ((bulletin (obj-get res "bulletin")))
+                     (if (and (stringp bulletin) (plusp (length bulletin)))
+                         (format nil "Room radio (~a, ~a):~%~a"
+                                 (or (obj-get res "host") "Commons Radio")
+                                 (or (ignore-errors (local-stamp kernel (obj-get res "at")))
+                                     (obj-get res "at") "this hour")
+                                 bulletin)
+                         (or (obj-get res "text") "The room radio is quiet right now."))))
+                  ((and (hash-table-p res) (stringp (obj-get res "text")))
+                   (obj-get res "text"))
+                  (t (json-encode res)))))
              (t
               (format nil "Interacted with ~a (~a) in ~a." object action (or (obj-get (body-now kernel) "place") "home")))))))
 

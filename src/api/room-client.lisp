@@ -37,7 +37,9 @@
       pai-v3.mind::*room-leave-note-fn* (lambda (kernel text &key spot)
                                           (%room-call kernel "/room/note" (let ((o (obj "text" text))) (when spot (setf (gethash "spot" o) spot)) o)))
       pai-v3.mind::*room-read-note-fn* (lambda (kernel note-id) (%room-call kernel "/room/read-note" (obj "note_id" note-id)))
-      pai-v3.mind::*room-take-note-fn* (lambda (kernel note-id) (%room-call kernel "/room/take-note" (obj "note_id" note-id))))
+      pai-v3.mind::*room-take-note-fn* (lambda (kernel note-id) (%room-call kernel "/room/take-note" (obj "note_id" note-id)))
+      pai-v3.mind::*room-interact-fn* (lambda (kernel object action)
+                                        (%room-call kernel "/room/interact" (obj "object" object "action" action))))
 
 (defun %in-shared-room-p (kernel)
   (equal (obj-get (pai-v3.mind:body-now kernel) "place") pai-v3.mind:+shared-room-place+))

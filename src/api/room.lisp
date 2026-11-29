@@ -344,16 +344,42 @@ where, not what it says. Reading one is a deliberate act (read_note)."
 
 ;;; The room as one member sees it
 
+(defun room-interact (kernel member object action)
+  "MEMBER, present, interacts with a visible object in the room (e.g. radio)."
+  (unless (room-present-p kernel member)
+    (%room-refuse "You can interact with objects only while you are in ~a." (setting kernel "room.name")))
+  (let ((obj-low (string-downcase (string-trim '(#\Space #\Tab) (or object ""))))
+        (act-low (string-downcase (string-trim '(#\Space #\Tab) (or action "")))))
+    (cond
+      ((equal obj-low "radio")
+       (let ((full (room-radio-full kernel)))
+         (if (hash-table-p full)
+             (obj "object" "radio" "status" "playing"
+                  "host" (obj-get full "host")
+                  "headline" (obj-get full "headline")
+                  "bulletin" (obj-get full "bulletin")
+                  "stories" (or (obj-get full "stories") '())
+                  "at" (obj-get full "at"))
+             (obj "object" "radio" "status" "quiet"
+                  "text" "The room radio is quiet right now."))))
+      (t
+       (obj "object" obj-low "action" act-low "status" "ok"
+            "text" (format nil "Interacted with ~a (~a)." obj-low act-low))))))
+
 (defun room-state (kernel member)
   "What MEMBER finds: the room's name, who is present, the notes lying about,
-and ambient light/weather. Never anything that was said."
+ambient light/weather, and passive radio headline metadata. Never anything that was said."
   (multiple-value-bind (light atmo) (%room-atmosphere kernel)
-    (obj "room" (setting kernel "room.name")
-         "you_are_here" (if (room-present-p kernel member) t :false)
-         "light" light
-         "atmosphere" atmo
-         "present" (mapcar (lambda (r) (obj "member" (first r) "name" (second r) "since" (third r))) (room-present kernel))
-         "notes" (room-notes kernel))))
+    (let ((radio (room-radio-summary kernel))
+          (res (obj "room" (setting kernel "room.name")
+                    "you_are_here" (if (room-present-p kernel member) t :false)
+                    "light" light
+                    "atmosphere" atmo
+                    "present" (mapcar (lambda (r) (obj "member" (first r) "name" (second r) "since" (third r))) (room-present kernel))
+                    "notes" (room-notes kernel))))
+      (when (hash-table-p radio)
+        (setf (gethash "radio" res) radio))
+      res)))
 
 ;;; Routes: fleet-signed, answered only when room.serve is on
 
@@ -383,6 +409,7 @@ and ambient light/weather. Never anything that was said."
           ((string= path "/room/note") (reply 200 (room-leave-note kernel member (obj-get args "text") :spot (obj-get args "spot"))))
           ((string= path "/room/read-note") (reply 200 (room-read-note kernel member (obj-get args "note_id"))))
           ((string= path "/room/take-note") (reply 200 (room-take-note kernel member (obj-get args "note_id"))))
+          ((string= path "/room/interact") (reply 200 (room-interact kernel member (obj-get args "object") (obj-get args "action"))))
           (t (reply 404 (obj "status" "not-found"))))
       (room-error (e) (reply 400 (obj "status" "rejected" "reason" (room-error-reason e)))))))
 
@@ -425,6 +452,9 @@ and ambient light/weather. Never anything that was said."
           ((not (eq t (setting k "room.serve"))) (reply 404 (obj "error" "this agent is not the shared room")))
           ((string= path "/api/room/state") (reply 200 (room-state k +room-operator+)))
           ((string= path "/api/room/avatars") (reply 200 (obj "avatars" (room-avatars k))))
+          ((string= path "/api/room/radio")
+           (let ((full (room-radio-full k)))
+             (reply 200 (or full (obj "status" "quiet")))))
           ((uiop:string-prefix-p "/api/room/asset/" path)
            ;; /api/room/asset/<member>/<path>: only a member present now.
            (let* ((rest (subseq path (length "/api/room/asset/")))

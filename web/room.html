@@ -338,6 +338,7 @@
     <span class="count" id="atmo-badge"></span>
   </div>
   <div class="top-actions">
+    <button class="hud-btn" id="radio-btn" type="button" style="display:none" title="Listen to the commons radio">Radio</button>
     <button class="hud-btn" id="reset-cam" type="button" title="Reset 3D camera">Reset</button>
     <button class="hud-btn" id="toggle-3d" type="button">Hide 3D</button>
     <div class="btns"></div>
@@ -382,6 +383,7 @@
       <button class="hud-btn" id="mirror-close" type="button">Close</button>
     </div>
     <img id="mirror-img" alt="Room view snapshot">
+    <div id="radio-body" style="display:none;text-align:left;font-size:.9rem;line-height:1.45;color:var(--fg)"></div>
   </div>
 </div>
 
@@ -530,6 +532,12 @@ import { pushFifoToast } from './room-3d-core.js';
     } else if (stage && stage.atmosphere && $('atmo-badge')) {
       $('atmo-badge').textContent = stage.atmosphere.badgeText ? `· ${stage.atmosphere.badgeText}` : '';
     }
+    const radioOn = Boolean(state.radio && state.radio.headline);
+    if (stage && typeof stage.setRadioOnAir === 'function') stage.setRadioOnAir(radioOn);
+    if ($('radio-btn')) {
+      $('radio-btn').style.display = radioOn ? '' : 'none';
+      if (radioOn) $('radio-btn').title = `${state.radio.host || 'Commons Radio'}: ${state.radio.headline}`;
+    }
     $('sheet-label').textContent = present.length ? `${roomName} · ${present.length} here` : roomName;
     $('who').innerHTML = present.map((p) => {
       const isYou = p.member === 'operator';
@@ -556,6 +564,8 @@ import { pushFifoToast } from './room-3d-core.js';
       if (img) {
         const entry = stage.avatars.get(mirrorId);
         $('mirror-title').textContent = 'Room view · ' + (entry ? entry.name : mirrorId);
+        $('mirror-img').style.display = '';
+        $('radio-body').style.display = 'none';
         $('mirror-img').src = img;
         $('mirror-modal').classList.add('open');
       }
@@ -567,11 +577,31 @@ import { pushFifoToast } from './room-3d-core.js';
       if (img) {
         const entry = stage.avatars.get(povId);
         $('mirror-title').textContent = `Through ${entry ? entry.name : povId}'s eyes`;
+        $('mirror-img').style.display = '';
+        $('radio-body').style.display = 'none';
         $('mirror-img').src = img;
         $('mirror-modal').classList.add('open');
       }
     }
   });
+
+  if ($('radio-btn')) {
+    $('radio-btn').addEventListener('click', async () => {
+      try {
+        const r = await call('radio');
+        $('mirror-title').textContent = `${r.host || 'Commons Radio'}${r.at ? ' · ' + time(r.at) : ''}`;
+        $('mirror-img').style.display = 'none';
+        $('radio-body').style.display = '';
+        const sources = Array.isArray(r.stories) && r.stories.length
+          ? `<div style="margin-top:10px;font-size:.76rem;color:var(--muted)">Sources: ${r.stories.map((s) => esc(s.source + ' — ' + s.title)).join(' · ')}</div>`
+          : '';
+        $('radio-body').innerHTML = r.bulletin
+          ? `<p style="margin:0">${esc(r.bulletin)}</p>${sources}`
+          : `<p class="muted" style="margin:0">The room radio is quiet right now.</p>`;
+        $('mirror-modal').classList.add('open');
+      } catch (e) { $('status').textContent = e.message; }
+    });
+  }
 
   function heard(html, countUnread = true) {
     const box = $('heard');
