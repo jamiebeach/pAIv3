@@ -1122,4 +1122,33 @@ perception says someone is present, keeping every request it was sent."
       (is (sql-value (kernel-db k) "SELECT 1 FROM thought_steps WHERE kind='nudge' AND tool='reply-check:room-long' LIMIT 1"))
       (is (equal '("Mostly yes, and that's fine by me.") spoken) "only the shortened reply is said"))))
 
+(deftest a-board-photo-is-seen-through-the-room-vision-route
+  ;; the operator, 2026-11-29: photos from the room's board go to the local model.
+  (with-temp-kernel (k)
+    (let ((pai-v3.mind::*thought-provider* nil)
+          (op (obj "principal_type" "operator"))
+          (png "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
+          (png2 "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="))
+      (change-setting k "llm.profiles"
+                      (list (obj "name" "main" "base_url" "https://a.example/v1" "model" "talk")
+                            (obj "name" "eyes" "base_url" "https://b.example/v1" "model" "cloud-eyes" "vision" t)
+                            (obj "name" "local" "base_url" "http://host.docker.internal:1234/v1" "model" "local-eyes" "vision" t "local" t))
+                      :origin op)
+      (change-setting k "llm.routes" (obj "default" (list (obj "profile" "main")) "vision" (list (obj "profile" "eyes"))) :origin op)
+      (let* ((board (store-image k png))
+             (chat (store-image k png2))
+             (tid (request-thought k "responding" "look" :audience +shared-room-audience+ :channel "room"))
+             (th (thought-row k tid))
+             (model (lambda (imgs) (pai-v3.mind::provider-profile-model (pai-v3.mind::%consult-profile k th imgs)))))
+        (append! k "image.seen" (obj "image_id" board "audience" +shared-room-audience+ "how" "posted" "from" "the operator"))
+        (append! k "image.seen" (obj "image_id" chat "audience" "operator" "how" "sent" "from" "the operator"))
+        (is (equal "talk" (funcall model '())) "no picture, no change")
+        (is (equal "cloud-eyes" (funcall model (list board))) "with no room-vision route, the usual eyes")
+        (change-setting k "llm.routes" (obj "default" (list (obj "profile" "main")) "vision" (list (obj "profile" "eyes"))
+                                            "room-vision" (list (obj "profile" "local")))
+                        :origin op)
+        (is (equal "local-eyes" (funcall model (list board))) "a board photo goes to the room-vision route")
+        (is (equal "local-eyes" (funcall model (list chat board))) "and so does any step it is in")
+        (is (equal "cloud-eyes" (funcall model (list chat))) "a photo from chat is not a board photo")))))
+
 (run-suite "mind-thought")

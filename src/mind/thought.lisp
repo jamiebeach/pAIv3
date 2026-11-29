@@ -1125,6 +1125,27 @@ the parent's tool result, which re-queues the parent."
                      when (equal "describe_tool" (obj-get fn "name"))
                        collect (ignore-errors (obj-get (json-parse (obj-get fn "arguments")) "name")))))
 
+(defun %room-glance-in-p (kernel image-ids)
+  "Whether any of IMAGE-IDS was met in the shared room (a board photo)."
+  (loop for id in image-ids
+        thereis (sql-value (kernel-db kernel) "SELECT 1 FROM seen_images WHERE image_id=?1 AND audience=?2 LIMIT 1"
+                           id "room:commons")))   ; +shared-room-audience+, defined later in space.lisp
+
+(defun %consult-profile (kernel thought images)
+  "The profile THOUGHT's next step asks, given the IMAGES in front of it."
+  (let ((p (profile-for kernel (%purpose thought) (funcall *route-signals* kernel thought))))
+    (cond
+      ;; A glance at a room-board photo sees through the room-vision route when
+      ;; one is set (the operator, 2026-11-29: the local model, so the photo stays on
+      ;; this machine); no other route stands in for it if that one fails.
+      ((and images (obj-get (setting kernel "llm.routes") "room-vision") (%room-glance-in-p kernel images))
+       (profile-for kernel "room-vision" (funcall *route-signals* kernel thought)))
+      ;; A turn with images asks for a model that can see, if one is routed.
+      ((and images (not (provider-profile-vision p)))
+       (let ((v (ignore-errors (profile-for kernel "vision" (funcall *route-signals* kernel thought)))))
+         (if (and v (provider-profile-vision v)) v p)))
+      (t p))))
+
 (defun consult (mind messages &key (tools t))
   "Ask the model, recording what it says as it says it. Returns the reply.
 TOOLS NIL asks for an answer with no tools offered."
@@ -1133,12 +1154,7 @@ TOOLS NIL asks for an answer with no tools offered."
          (tools (and tools (progn (dolist (refresh *tool-refreshers*) (ignore-errors (funcall refresh kernel)))
                                   (remove-if-not (lambda (tool) (tool-usable-p kernel tool thought)) (tools-for thought)))))
          (images (thought-images kernel thought))
-         (profile (let ((p (profile-for kernel (%purpose thought) (funcall *route-signals* kernel thought))))
-                    ;; A turn with images asks for a model that can see, if one is routed.
-                    (if (and images (not (provider-profile-vision p)))
-                        (let ((v (ignore-errors (profile-for kernel "vision" (funcall *route-signals* kernel thought)))))
-                          (if (and v (provider-profile-vision v)) v p))
-                        p)))
+         (profile (%consult-profile kernel thought images))
          ;; Some models will not pick a tool up with describe_tool before using
          ;; it; a profile marked all_tools is given every tool it may use.
          (hand (and tools (if (provider-profile-all-tools profile)
