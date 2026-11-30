@@ -259,9 +259,12 @@ she is in it."
            (others (and (hash-table-p state)
                         (loop for p in (obj-get state "present")
                               unless (equal (obj-get p "member") me) collect (obj-get p "name"))))
+           ;; Something concrete to bring: a lane one of her outward aims draws on.
            (aim (when others
-                  (find-if-not (lambda (a) (getf a :inward))
-                               (ignore-errors (pai-v3.mind:active-aims kernel :limit 4))))))
+                  (loop for a in (ignore-errors (pai-v3.mind:active-aims kernel :limit 4))
+                        for lane = (and (not (getf a :inward))
+                                        (find "active" (getf a :lanes) :key (lambda (l) (getf l :state)) :test #'equal))
+                        when lane return (list :title (getf lane :title))))))
       (when others
         (if aim
             (format nil "The shared room: ~{~a~^ and ~} ~:[is~;are~] there now. If you would like company, you could go (enter_room) and bring something from \"~a\" (or another worldly curiosity, away from your own code), or ask what they are working on. Only if you want to; your own pursuits are just as good a use of this time."

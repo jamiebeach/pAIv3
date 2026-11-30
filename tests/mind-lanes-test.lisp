@@ -123,63 +123,85 @@
         (is (search "record is a relay" op-ctx) "own recorded stance wording reaches operator-turn")
         (is (not (search "Stance shift" peer-ctx)) "shifts are withheld from peer audiences")))))
 
-(deftest aims-layer-over-lanes-respects-inward-cap-quiet-retire-and-focused-context
+(deftest aims-are-directions-drawing-on-lanes-never-owed-and-focused
+  ;; the operator, 2026-11-29: an aim is a general direction, a pseudo-goal for their
+  ;; existence, not an artifact; lanes are the concrete pursuits under it.
   (with-clock
     (with-temp-kernel (k)
-      (flet ((aim-tool (args) (funcall (pai-v3.mind::tool-run (gethash "aim" pai-v3.mind::*tools*)) k nil args)))
+      (flet ((aim-tool (args) (funcall (pai-v3.mind::tool-run (gethash "aim" pai-v3.mind::*tools*)) k nil args))
+             (id-of (out) (let ((a (search "aim-" out))) (and a (subseq out a (+ a 12))))))
         ;; Empty is fine: render-aims-slot returns NIL (no nudge/empty prompt)
         (is (null (active-aims k)))
         (is (null (render-aims-slot k)))
-        ;; Open two worldly lanes and two inward lanes
         (let* ((o1 (lane-tool k (obj "action" "open" "title" "Early sound" "thesis" "acoustic era before 1900" "why" "draws me")))
                (l1 (subseq o1 (+ 7 (search "Opened " o1)) (position #\: o1)))
-               (o2 (lane-tool k (obj "action" "open" "title" "My pacing" "thesis" "noticing hurry" "why" "inward")))
+               (o2 (lane-tool k (obj "action" "open" "title" "Machine voices" "thesis" "speaking automata" "why" "draws me")))
                (l2 (subseq o2 (+ 7 (search "Opened " o2)) (position #\: o2)))
-               (o3 (lane-tool k (obj "action" "open" "title" "Second inward" "thesis" "more self-code" "why" "inward")))
+               (o3 (lane-tool k (obj "action" "open" "title" "My pacing" "thesis" "noticing hurry" "why" "inward")))
                (l3 (subseq o3 (+ 7 (search "Opened " o3)) (position #\: o3))))
-          ;; Promote worldly lane with steps + shared_with
-          (is (search "Aim set" (aim-tool (obj "action" "set" "lane_id" l1
-                                               "steps" (list "read 1888 catalog" "compare Edison vs Berliner")
-                                               "shared_with" (list "Beta")))))
-          ;; Promote one inward aim: succeeds
-          (is (search "[inward]" (aim-tool (obj "action" "set" "lane_id" l2 "inward" t "steps" (list "watch 3am turns")))))
-          ;; Second active inward aim refused (at most one active inward aim)
-          (is (search "already hold one active inward aim" (aim-tool (obj "action" "set" "lane_id" l3 "inward" t))))
-          ;; Verify active-aims plist contract for /dashboard and peek what=aims
-          (let ((aims (active-aims k)))
-            (is (= 2 (length aims)))
-            (let ((a1 (find l1 aims :key (lambda (x) (getf x :lane-id)) :test #'equal)))
-              (is (equal "Early sound" (getf a1 :title)))
-              (is (equal '("read 1888 catalog" "compare Edison vs Berliner") (getf a1 :steps)))
-              (is (equal '("Beta") (getf a1 :shared-with)))
-              (is (null (getf a1 :inward)))
-              (is (stringp (getf a1 :aim-set-at)))
-              (is (stringp (getf a1 :last-moved-at)))))
-          ;; Focused-context rule: :aims appears in introspection/reflection, NOT operator-turn or work/concern
-          (let ((intro-ctx (json-encode (assemble-context k "private-cognition" '(:audience "operator" :origin "introspection" :task "Free time"))))
-                (work-ctx  (json-encode (assemble-context k "private-cognition" '(:audience "operator" :origin "work" :task "Do docket"))))
-                (op-ctx    (json-encode (assemble-context k "operator-turn" '(:audience "operator" :origin "responding" :task "Hello")))))
-            (is (search "What I'm working towards" intro-ctx) "aims appear in free-time/introspection")
-            (is (search "Early sound" intro-ctx))
-            (is (not (search "What I'm working towards" work-ctx)) "aims withheld from work thoughts")
-            (is (not (search "What I'm working towards" op-ctx)) "aims withheld from operator-turn"))
-          ;; Quiet retire needs no reason and leaves the underlying lane intact; unlocks inward slot
-          (is (search "Retired aim" (aim-tool (obj "action" "retire" "lane_id" l2))))
-          (is (equal "active" (sql-value (kernel-db k) "SELECT state FROM becoming_lanes WHERE id=?1 LIMIT 1" l2)))
-          (is (search "[inward]" (aim-tool (obj "action" "set" "lane_id" l3 "inward" t)))
-              "retiring prior inward aim allows promoting a new inward aim")
-          ;; Resting a lane quietly hides it from active-aims
-          (lane-tool k (obj "action" "rest" "lane_id" l1 "note" "resting"))
-          (is (null (find l1 (active-aims k) :key (lambda (x) (getf x :lane-id)) :test #'equal)))
-          (is (find l1 (active-aims k :include-retired t) :key (lambda (x) (getf x :lane-id)) :test #'equal))
-          ;; The dashboard and peek what=aims read the same aims as JSON (the operator: observable on /dashboard)
-          (let* ((live (json-parse (json-encode (pai-v3.mind::observed-live k))))
-                 (shown (coerce (obj-get live "aims") 'list))
-                 (inward (find l3 shown :key (lambda (x) (obj-get x "lane_id")) :test #'equal)))
-            (is (find l1 shown :key (lambda (x) (obj-get x "lane_id")) :test #'equal) "a resting aim still shows on the dashboard")
-            (is inward)
-            (is (eq t (obj-get inward "inward")))
-            (is (equal '() (coerce (obj-get inward "steps") 'list)) "no steps reads as an empty list, not null")
-            (is (stringp (obj-get inward "last_moved_at")))))))))
+          ;; A direction needs a statement; a lane alone is not one.
+          (is (search "Give statement" (aim-tool (obj "action" "set" "lane_id" l1))) "a lane is not an aim")
+          (is (search "No lane" (aim-tool (obj "action" "set" "statement" "x" "lanes" (list "lane-nope")))))
+          ;; One aim, drawing on two lanes, shared.
+          (let* ((out (aim-tool (obj "action" "set" "statement" "Understand how sound became something machines could keep"
+                                     "lanes" (list l1 l2) "shared_with" (list "Beta"))))
+                 (a1 (id-of out)))
+            (is (search "drawing on" out))
+            (is (stringp a1))
+            ;; A second, general one with no lanes at all: a direction can stand alone.
+            (let ((a2 (id-of (aim-tool (obj "action" "set" "statement" "Be someone the people I am close to can think out loud with")))))
+              (is (stringp a2))
+              (is (search "[inward]" (aim-tool (obj "action" "set" "statement" "Notice when I hurry" "lanes" (list l3) "inward" t))))
+              (is (search "already hold an inward aim" (aim-tool (obj "action" "set" "statement" "Another self-aim" "inward" t))))
+              (let* ((aims (active-aims k))
+                     (one (find a1 aims :key (lambda (x) (getf x :aim-id)) :test #'equal)))
+                (is (= 3 (length aims)))
+                (is (equal "Understand how sound became something machines could keep" (getf one :statement)))
+                (is (equal (sort (list l1 l2) #'string<) (sort (mapcar (lambda (l) (getf l :lane-id)) (getf one :lanes)) #'string<)))
+                (is (equal '("Beta") (getf one :shared-with))))
+              ;; Changing an aim keeps what is not given.
+              (is (search "Changed" (aim-tool (obj "action" "set" "aim_id" a1 "lanes" (list l1)))))
+              (let ((one (find a1 (active-aims k) :key (lambda (x) (getf x :aim-id)) :test #'equal)))
+                (is (equal "Understand how sound became something machines could keep" (getf one :statement)) "statement kept")
+                (is (= 1 (length (getf one :lanes))) "lanes replaced"))
+              ;; Focused contexts only.
+              (let ((intro-ctx (json-encode (assemble-context k "private-cognition" '(:audience "operator" :origin "introspection" :task "Free time"))))
+                    (work-ctx  (json-encode (assemble-context k "private-cognition" '(:audience "operator" :origin "work" :task "Do docket"))))
+                    (op-ctx    (json-encode (assemble-context k "operator-turn" '(:audience "operator" :origin "responding" :task "Hello")))))
+                (is (search "What I'm working towards" intro-ctx) "aims appear in free time")
+                (is (search "think out loud with" intro-ctx) "the direction itself is shown")
+                (is (search "through: Early sound" intro-ctx) "with the lanes it draws on")
+                (is (not (search "What I'm working towards" work-ctx)) "withheld from work thoughts")
+                (is (not (search "What I'm working towards" op-ctx)) "withheld from operator turns"))
+              ;; A resting lane does not retire the direction.
+              (lane-tool k (obj "action" "rest" "lane_id" l1 "note" "resting"))
+              (is (find a1 (active-aims k) :key (lambda (x) (getf x :aim-id)) :test #'equal) "the aim outlives a resting lane")
+              ;; Quiet retire; its lanes stay.
+              (is (search "Retired" (aim-tool (obj "action" "retire" "aim_id" a2))))
+              (is (equal "active" (sql-value (kernel-db k) "SELECT state FROM becoming_lanes WHERE id=?1 LIMIT 1" l2)))
+              (is (null (find a2 (active-aims k) :key (lambda (x) (getf x :aim-id)) :test #'equal)))
+              ;; The dashboard and peek what=aims read the same aims.
+              (let* ((live (json-parse (json-encode (pai-v3.mind::observed-live k))))
+                     (shown (coerce (obj-get live "aims") 'list))
+                     (one (find a1 shown :key (lambda (x) (obj-get x "aim_id")) :test #'equal)))
+                (is one)
+                (is (search "machines could keep" (obj-get one "statement")))
+                (is (= 1 (length (coerce (obj-get one "lanes") 'list))))
+                (is (find a2 shown :key (lambda (x) (obj-get x "aim_id")) :test #'equal) "a retired aim still shows on the dashboard")))))))))
+
+(deftest an-aim-set-the-old-way-carries-over-with-her-words
+  ;; v3-mza: the first aims were a flag on one lane, and her words went to a note.
+  (with-clock
+    (with-temp-kernel (k)
+      (let* ((o1 (lane-tool k (obj "action" "open" "title" "Abstraction made physical" "thesis" "punch cards" "why" "draws me")))
+             (l1 (subseq o1 (+ 7 (search "Opened " o1)) (position #\: o1))))
+        (append! k "lane.aim.set" (obj "lane_id" l1 "inward" :false "steps" (list "evening signal") "shared_with" (list "the operator")
+                                       "note" "Be there for the people I'm close to, not just inform them"))
+        (let ((a (first (active-aims k))))
+          (is (equal "Be there for the people I'm close to, not just inform them" (getf a :statement)) "her words, not the lane's title")
+          (is (equal (list l1) (mapcar (lambda (l) (getf l :lane-id)) (getf a :lanes))))
+          (is (equal '("the operator") (getf a :shared-with))))
+        (append! k "lane.aim.cleared" (obj "lane_id" l1))
+        (is (null (active-aims k)) "and the old retire still retires it")))))
 
 (run-suite "mind-lanes")

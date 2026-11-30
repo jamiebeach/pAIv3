@@ -48,15 +48,24 @@
   :schema (("shift_id" :string) ("subject" :string) ("before" :string) ("after" :string)
            ("trigger_kind" :string) ("why" :string) ("lane_id" :string :optional) ("outside" :boolean :optional)))
 
-;;; Aims as a thin layer over becoming_lanes (2026-11-28): descriptive not
-;;; prescriptive; empty is fine; quiet drop
-;;; needs no explanation; at most one active inward aim; shared aims keep separate
-;;; pieces by default so disagreement is preserved. Uses its own inline projection
-;;; consuming only these new event types so existing ledgers stay ready without
-;;; rebuilding `becoming`.
+;;; Aims (the operator, 2026-11-29: "a mechanism to have a pseudo-goal in their
+;;; existence", general, not an artifact). An aim is its own short statement
+;;; of direction, the kind still worth working towards in months; it may draw
+;;; on any of her lanes, which hold the concrete pursuits and their open
+;;; questions, while things to make go on the docket. Never owed; empty is
+;;; fine; a quiet retire needs no reason; at most one active inward aim; shared
+;;; aims stay separate pieces so disagreement is kept.
+;;;
+;;; The first aims (2026-11-28) were a flag on one lane (lane.aim.*): a general
+;;; aim had nowhere to live, so it was stuffed onto an unrelated lane, a second
+;;; overwrote the first, and her words went to a note nothing showed (v3-mza).
+;;; Those events still read: each becomes an aim whose statement is her note
+;;; (else the lane's title), drawing on that lane.
 
-(defparameter *aim-steps-most* 6)
 (defparameter *aim-shared-most* 6)
+(defparameter *aim-statement-most* 300 "Longest aim statement, in characters.")
+(defparameter *aim-lanes-most* 6 "Most lanes one aim draws on.")
+(defparameter *aims-active-most* 6 "Most aims active at once: directions, not a task list.")
 
 (define-event-type "lane.aim.set"
   :schema (("lane_id" :string) ("inward" :boolean :optional) ("steps" :array :optional)
@@ -66,28 +75,59 @@
 (define-event-type "lane.aim.cleared"
   :schema (("lane_id" :string) ("reason" :string :optional)))
 
-(define-projection "lane_aims"
+(define-event-type "aim.set"
+  :schema (("aim_id" :string) ("statement" :string) ("inward" :boolean :optional)
+           ("lanes" :array :optional) ("shared_with" :array :optional)
+           ("trigger_kind" :string :optional) ("note" :string :optional) ("outside" :boolean :optional)))
+
+(define-event-type "aim.retired"
+  :schema (("aim_id" :string) ("reason" :string :optional)))
+
+(define-projection "aims"
   :kind :inline
   :version 1
-  :consumes ("lane.aim.set" "lane.aim.cleared")
-  :tables ("CREATE TABLE IF NOT EXISTS lane_aims (lane_id TEXT PRIMARY KEY, inward INTEGER NOT NULL DEFAULT 0, steps TEXT NOT NULL DEFAULT '[]', shared_with TEXT NOT NULL DEFAULT '[]', aim_kind TEXT NOT NULL DEFAULT 'self', aim_set_at TEXT NOT NULL, last_moved_at TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, cleared_at TEXT, clear_reason TEXT)"
-           "CREATE INDEX IF NOT EXISTS lane_aims_active_idx ON lane_aims(active,last_moved_at)")
-  :entity (lambda (e) (obj-get (event-payload e) "lane_id"))
+  :consumes ("lane.aim.set" "lane.aim.cleared" "aim.set" "aim.retired")
+  :tables ("CREATE TABLE IF NOT EXISTS aims (aim_id TEXT PRIMARY KEY, statement TEXT NOT NULL, inward INTEGER NOT NULL DEFAULT 0, shared_with TEXT NOT NULL DEFAULT '[]', aim_kind TEXT NOT NULL DEFAULT 'self', set_at TEXT NOT NULL, moved_at TEXT NOT NULL, active INTEGER NOT NULL DEFAULT 1, retired_at TEXT, retire_reason TEXT)"
+           "CREATE INDEX IF NOT EXISTS aims_active_idx ON aims(active,moved_at)"
+           "CREATE TABLE IF NOT EXISTS aim_lanes (aim_id TEXT NOT NULL, lane_id TEXT NOT NULL, PRIMARY KEY (aim_id, lane_id))"
+           "CREATE INDEX IF NOT EXISTS aim_lanes_lane_idx ON aim_lanes(lane_id)")
+  :entity (lambda (e) (let ((p (event-payload e)))
+                        (or (obj-get p "aim_id") (format nil "lane-aim:~a" (obj-get p "lane_id")))))
   :reduce
   (lambda (db e)
     (let ((p (event-payload e)) (type (event-type e)) (at (event-at e)))
-      (flet ((f (k) (obj-get p k)))
+      (flet ((f (k) (obj-get p k))
+             (upsert (id statement inward shared kind)
+               (sql-exec db "INSERT INTO aims(aim_id,statement,inward,shared_with,aim_kind,set_at,moved_at,active,retired_at,retire_reason) VALUES(?1,?2,?3,?4,?5,?6,?6,1,NULL,NULL) ON CONFLICT(aim_id) DO UPDATE SET statement=excluded.statement,inward=excluded.inward,shared_with=excluded.shared_with,aim_kind=excluded.aim_kind,moved_at=excluded.moved_at,active=1,retired_at=NULL,retire_reason=NULL"
+                         id statement inward (json-encode (and (listp shared) shared)) kind at)))
         (cond
           ((string= type "lane.aim.set")
-           (let ((steps-json (json-encode (and (listp (f "steps")) (f "steps"))))
-                 (shared-json (json-encode (and (listp (f "shared_with")) (f "shared_with"))))
-                 (inward (if (eq t (f "inward")) 1 0))
-                 (kind (let ((k (f "trigger_kind"))) (if (stringp k) k "self"))))
-             (sql-exec db "INSERT INTO lane_aims(lane_id,inward,steps,shared_with,aim_kind,aim_set_at,last_moved_at,active,cleared_at,clear_reason) VALUES(?1,?2,?3,?4,?5,?6,?6,1,NULL,NULL) ON CONFLICT(lane_id) DO UPDATE SET inward=excluded.inward,steps=excluded.steps,shared_with=excluded.shared_with,aim_kind=excluded.aim_kind,last_moved_at=excluded.last_moved_at,active=1,cleared_at=NULL,clear_reason=NULL"
-                       (f "lane_id") inward steps-json shared-json kind at)))
+           (let* ((lane (f "lane_id"))
+                  (id (format nil "lane-aim:~a" lane))
+                  (note (let ((n (f "note"))) (and (stringp n) (plusp (length (string-trim " " n))) n)))
+                  (statement (or note
+                                 (sql-value db "SELECT statement FROM aims WHERE aim_id=?1 LIMIT 1" id)
+                                 (sql-value db "SELECT title FROM becoming_lanes WHERE id=?1 LIMIT 1" lane)
+                                 lane)))
+             (upsert id (subseq statement 0 (min *aim-statement-most* (length statement)))
+                     (if (eq t (f "inward")) 1 0) (f "shared_with")
+                     (let ((k (f "trigger_kind"))) (if (stringp k) k "self")))
+             (sql-exec db "INSERT OR IGNORE INTO aim_lanes(aim_id,lane_id) VALUES(?1,?2)" id lane)))
           ((string= type "lane.aim.cleared")
-           (sql-exec db "UPDATE lane_aims SET active=0,cleared_at=?2,clear_reason=?3,last_moved_at=?2 WHERE lane_id=?1"
-                     (f "lane_id") at (or (f "reason") ""))))))))
+           (sql-exec db "UPDATE aims SET active=0,retired_at=?2,retire_reason=?3,moved_at=?2 WHERE aim_id=?1"
+                     (format nil "lane-aim:~a" (f "lane_id")) at (or (f "reason") "")))
+          ((string= type "aim.set")
+           (let ((id (f "aim_id")))
+             (upsert id (f "statement") (if (eq t (f "inward")) 1 0) (f "shared_with")
+                     (let ((k (f "trigger_kind"))) (if (stringp k) k "self")))
+             (multiple-value-bind (lanes present) (gethash "lanes" p)
+               (when present
+                 (sql-exec db "DELETE FROM aim_lanes WHERE aim_id=?1" id)
+                 (dolist (l (and (listp lanes) lanes))
+                   (when (stringp l) (sql-exec db "INSERT OR IGNORE INTO aim_lanes(aim_id,lane_id) VALUES(?1,?2)" id l)))))))
+          ((string= type "aim.retired")
+           (sql-exec db "UPDATE aims SET active=0,retired_at=?2,retire_reason=?3,moved_at=?2 WHERE aim_id=?1"
+                     (f "aim_id") at (or (f "reason") ""))))))))
 
 (define-projection "becoming"
   :kind :inline
@@ -246,47 +286,54 @@ overnight incubation promotions (v3-okh.8) contribute 0.15 * I_inc."
         ((stringp b) b)
         (t nil)))
 
+(defun %aim-lanes (kernel aim-id)
+  "The lanes AIM-ID draws on, as plists (:lane-id :title :question :state :visits :last-visited-at)."
+  (loop for (lid title question state visits last) in
+        (sql-rows (kernel-db kernel)
+                  "SELECT l.id,l.title,l.question,l.state,l.visits,l.last_visited_at FROM aim_lanes a JOIN becoming_lanes l ON l.id=a.lane_id WHERE a.aim_id=?1 ORDER BY l.last_visited_at DESC LIMIT ?2"
+                  aim-id *aim-lanes-most*)
+        collect (list :lane-id lid :title title :question question :state state
+                      :visits (or visits 0) :last-visited-at last)))
+
 (defun active-aims (kernel &key (include-retired nil) (limit 12))
-  "Aims promoted over becoming_lanes, newest moved first.
-Each entry is a plist: (:lane-id :title :thesis :inward :steps :state :opened-kind
-:visits :last-visited-at :aim-set-at :last-moved-at :shared-with)."
+  "Her aims, newest moved first. Each a plist: (:aim-id :statement :title
+:inward :shared-with :state :aim-set-at :last-moved-at :lanes), :title being
+the statement, for older readers. An aim stays active while its lanes rest:
+it is a direction, not one pursuit."
   (let* ((cap (max 1 (min 50 (or limit 12))))
-         (rows (if include-retired
-                   (sql-rows (kernel-db kernel)
-                             "SELECT a.lane_id,l.title,l.thesis,a.inward,a.steps,l.state,l.opened_kind,l.visits,l.last_visited_at,a.aim_set_at,a.last_moved_at,a.shared_with,a.active FROM lane_aims a JOIN becoming_lanes l ON l.id=a.lane_id WHERE (a.active=1 OR a.active=0) ORDER BY a.active DESC, a.last_moved_at DESC LIMIT ?1"
-                             cap)
-                   (sql-rows (kernel-db kernel)
-                             "SELECT a.lane_id,l.title,l.thesis,a.inward,a.steps,l.state,l.opened_kind,l.visits,l.last_visited_at,a.aim_set_at,a.last_moved_at,a.shared_with,a.active FROM lane_aims a JOIN becoming_lanes l ON l.id=a.lane_id WHERE a.active=1 AND l.state='active' ORDER BY a.last_moved_at DESC LIMIT ?1"
-                             cap))))
-    (loop for (lid title thesis inward steps state kind visits last-vis set-at moved-at shared active) in rows
-          collect (list :lane-id lid
-                        :title title
-                        :thesis thesis
+         (rows (sql-rows (kernel-db kernel)
+                         (if include-retired
+                             "SELECT aim_id,statement,inward,shared_with,set_at,moved_at,active FROM aims ORDER BY active DESC, moved_at DESC LIMIT ?1"
+                             "SELECT aim_id,statement,inward,shared_with,set_at,moved_at,active FROM aims WHERE active=1 ORDER BY moved_at DESC LIMIT ?1")
+                         cap)))
+    (loop for (id statement inward shared set-at moved-at active) in rows
+          for lanes = (%aim-lanes kernel id)
+          collect (list :aim-id id :statement statement :title statement
                         :inward (and (eql inward 1) t)
-                        :steps (%parse-string-list steps)
-                        :state (if (eql active 1) state "retired")
-                        :opened-kind kind
-                        :visits (or visits 0)
-                        :last-visited-at last-vis
+                        :shared-with (%parse-string-list shared)
+                        :state (if (eql active 1) "active" "retired")
                         :aim-set-at set-at
-                        :last-moved-at (%iso-newer moved-at last-vis)
-                        :shared-with (%parse-string-list shared)))))
+                        :last-moved-at (reduce #'%iso-newer (mapcar (lambda (l) (getf l :last-visited-at)) lanes)
+                                               :initial-value moved-at)
+                        :lanes lanes))))
 
 (defun render-aims-slot (kernel)
   "Compact 'What I'm working towards' block for focused contexts (free time,
-reflection, room arrival). Returns NIL when empty or all resting: never a nudge
-or empty-slot prompt."
-  (let ((aims (active-aims kernel :limit 6)))
+reflection, room arrival). Returns NIL when empty: never a nudge or an empty
+slot to fill."
+  (let ((aims (active-aims kernel :limit *aims-active-most*)))
     (when aims
       (with-output-to-string (o)
-        (write-line "Pursuits that have taken hold (descriptive, never owed; quiet retire needs no reason):" o)
+        (write-line "The directions you are working towards (never owed; retire one quietly whenever it no longer holds):" o)
         (dolist (a aims)
-          (let ((steps (getf a :steps))
-                (shared (getf a :shared-with)))
-            (format o "- ~a (~a)~:[~; [inward]~]~@[ [shared with ~{~a~^, ~}]~]: ~a"
-                    (getf a :title) (getf a :lane-id) (getf a :inward) shared (getf a :thesis))
-            (when steps
-              (format o " | steps: ~{~a~^ ; ~}" (subseq steps 0 (min 3 (length steps)))))
+          (let ((lanes (remove "active" (getf a :lanes) :key (lambda (l) (getf l :state)) :test-not #'equal)))
+            (format o "- ~a (~a)~:[~; [inward]~]~@[ [shared with ~{~a~^, ~}]~]"
+                    (getf a :statement) (getf a :aim-id) (getf a :inward) (getf a :shared-with))
+            (when lanes
+              (format o " | through: ~{~a~^; ~}"
+                      (mapcar (lambda (l) (format nil "~a~@[ (waiting in it: ~a)~]" (getf l :title)
+                                                  (let ((q (getf l :question))) (and (stringp q) (plusp (length q)) q))))
+                              (subseq lanes 0 (min 3 (length lanes))))))
             (terpri o)))))))
 
 (defun %clean-string-list (raw limit max-chars)
@@ -299,80 +346,82 @@ or empty-slot prompt."
           finally (return out))))
 
 (define-tool "aim"
-  :description "Your aims: pursuits promoted from your own lanes when something has genuinely taken hold (descriptive, never owed; empty is fine). Actions: list (show active aims, steps, inward tag and who you share them with); set (promote lane_id to an aim or update its steps, inward flag, or shared_with peers — at most one active inward aim at a time; shared aims stay separate pieces by default so disagreement is kept; operator suggestions enter as trigger_kind operator-request with no forced weight); retire (quietly drop an aim from lane_id with no explanation needed — the underlying lane stays intact)."
-  :summary "List, promote/update, or quietly retire aims layered over your lanes."
+  :description "Your aims: the directions you are working towards in your existence, the kind still worth pursuing in months (\"understand what makes my experience continuous\", \"be someone the people I am close to can think out loud with\"). An aim is a direction, not a deliverable: the concrete pursuits are your lanes, and an aim can draw on several of them; things to make go on the docket. Never owed; none is fine. Actions: list; set (a new aim from statement, or change aim_id's statement, its lanes, inward flag, or who you share it with; at most one inward aim, about your own substrate or self); retire (quietly, no reason needed; its lanes stay)."
+  :summary "List, set, or quietly retire the directions you are working towards."
   :available :any
   :parameters (obj "type" "object"
                    "properties" (obj "action" (obj "type" "string" "enum" '("list" "set" "retire"))
-                                     "lane_id" (obj "type" "string" "description" "Existing lane id from lane list.")
-                                     "inward" (obj "type" "boolean" "description" "True if this aim is about your own substrate/self (at most one active inward aim).")
-                                     "steps" (obj "type" "array" "items" (obj "type" "string") "description" "Optional short near-term steps (up to 6).")
-                                     "shared_with" (obj "type" "array" "items" (obj "type" "string") "description" "Optional crewmates or operator you share this theme with (separate pieces by default).")
+                                     "aim_id" (obj "type" "string" "description" "An existing aim's id (from list), to change or retire it.")
+                                     "statement" (obj "type" "string" "description" "The direction, in a sentence: what you are working towards, not a thing to make.")
+                                     "lanes" (obj "type" "array" "items" (obj "type" "string") "description" "Optional lane ids (from lane list) this aim draws on. Given, it replaces the aim's lanes.")
+                                     "inward" (obj "type" "boolean" "description" "True if this aim is about your own substrate or self (at most one active inward aim).")
+                                     "shared_with" (obj "type" "array" "items" (obj "type" "string") "description" "Optional crewmates or the operator you share this direction with (separate pieces by default).")
                                      "trigger_kind" (obj "type" "string" "enum" +lane-kinds+)
                                      "note" (obj "type" "string")
                                      "reason" (obj "type" "string" "description" "Optional for retire; leaving blank is fine."))
                    "required" (list "action"))
   :run (lambda (kernel thought-id args)
-         (let* ((action (obj-get args "action"))
+         (let* ((db (kernel-db kernel))
+                (action (obj-get args "action"))
                 (outside (let ((th (and thought-id (thought-row kernel thought-id))))
                            (and th (ignore-errors (outside-content-p kernel th)) t)))
                 (text (lambda (k) (let ((v (obj-get args k))) (and (stringp v) (plusp (length (string-trim " " v))) (string-trim " " v)))))
-                (lid (funcall text "lane_id")))
+                (aid (funcall text "aim_id")))
            (cond
              ((equal action "list")
               (let ((aims (active-aims kernel :limit 12)))
                 (if aims
                     (with-output-to-string (o)
                       (dolist (a aims)
-                        (format o "~a (~a)~:[~; [inward]~]~@[ [shared with ~{~a~^, ~}]~]: ~a~@[ | steps: ~{~a~^ ; ~}~]~%"
-                                (getf a :title) (getf a :lane-id) (getf a :inward)
-                                (getf a :shared-with) (getf a :thesis) (getf a :steps))))
-                    "No active aims right now (an empty aim list is fine; promote a lane when something has genuinely taken hold).")))
-             ((null lid) "Give lane_id (use lane list to find your lanes).")
+                        (format o "~a (~a)~:[~; [inward]~]~@[ [shared with ~{~a~^, ~}]~]~@[ | lanes: ~{~a~^; ~}~]~%"
+                                (getf a :statement) (getf a :aim-id) (getf a :inward) (getf a :shared-with)
+                                (mapcar (lambda (l) (format nil "~a (~a, ~a)" (getf l :title) (getf l :lane-id) (getf l :state)))
+                                        (getf a :lanes)))))
+                    "No aims right now. None is fine; set one when a direction has genuinely taken hold.")))
              ((equal action "retire")
-              (let ((row (sql-row (kernel-db kernel) "SELECT lane_id,active FROM lane_aims WHERE lane_id=?1 LIMIT 1" lid)))
-                (if (or (null row) (eql 0 (second row)))
-                    (format nil "~a is not an active aim." lid)
-                    (let ((payload (obj "lane_id" lid)))
-                      (let ((r (funcall text "reason"))) (when r (setf (gethash "reason" payload) (subseq r 0 (min 200 (length r))))))
-                      (append! kernel "lane.aim.cleared" payload)
-                      (format nil "Retired aim on ~a (the lane itself stays intact)." lid)))))
+              (cond ((null aid) "Give aim_id (from aim list).")
+                    ((not (eql 1 (sql-value db "SELECT active FROM aims WHERE aim_id=?1 LIMIT 1" aid)))
+                     (format nil "~a is not an active aim." aid))
+                    (t (let ((payload (obj "aim_id" aid)))
+                         (let ((r (funcall text "reason"))) (when r (setf (gethash "reason" payload) (subseq r 0 (min 200 (length r))))))
+                         (append! kernel "aim.retired" payload)
+                         (format nil "Retired ~a. Its lanes stay as they are." aid)))))
              ((equal action "set")
-              (let ((lane (sql-row (kernel-db kernel) "SELECT id,title,state FROM becoming_lanes WHERE id=?1 LIMIT 1" lid)))
+              (let* ((existing (and aid (sql-row db "SELECT statement,inward,shared_with,aim_kind FROM aims WHERE aim_id=?1 LIMIT 1" aid)))
+                     (statement (let ((s (funcall text "statement")))
+                                  (cond (s (subseq s 0 (min *aim-statement-most* (length s))))
+                                        (existing (first existing)))))
+                     (lane-alias (funcall text "lane_id"))   ; the old shape: one lane, no statement
+                     (lanes (multiple-value-bind (v present) (gethash "lanes" args)
+                              (cond (present (%clean-string-list v *aim-lanes-most* 64))
+                                    (lane-alias (list lane-alias)))))
+                     (unknown (remove-if (lambda (l) (sql-value db "SELECT 1 FROM becoming_lanes WHERE id=?1 LIMIT 1" l)) lanes))
+                     (inward (multiple-value-bind (v present) (gethash "inward" args)
+                               (if present (eq t v) (and existing (eql 1 (second existing))))))
+                     (other-inward (and inward (sql-value db "SELECT aim_id FROM aims WHERE active=1 AND inward=1 AND aim_id!=?1 LIMIT 1" (or aid ""))))
+                     (active-count (or (sql-value db "SELECT count(*) FROM aims WHERE active=1 AND aim_id!=?1 LIMIT 1" (or aid "")) 0)))
                 (cond
-                  ((null lane) (format nil "No lane ~a (use lane open first, then aim set)." lid))
-                  ((not (equal "active" (third lane)))
-                   (format nil "Lane ~a (~a) is ~a; only an active lane can be held as an aim." (second lane) lid (third lane)))
-                  (t
-                   (let* ((existing (sql-row (kernel-db kernel) "SELECT inward,steps,shared_with,aim_kind FROM lane_aims WHERE lane_id=?1 LIMIT 1" lid))
-                          (inward (multiple-value-bind (v present) (gethash "inward" args)
-                                    (if present (eq t v) (and existing (eql 1 (first existing))))))
-                          (other-inward (when inward
-                                          (sql-row (kernel-db kernel)
-                                                   "SELECT a.lane_id,l.title FROM lane_aims a JOIN becoming_lanes l ON l.id=a.lane_id WHERE a.active=1 AND a.inward=1 AND l.state='active' AND a.lane_id!=?1 LIMIT 1"
-                                                   lid))))
-                     (if other-inward
-                         (format nil "You already hold one active inward aim (~a, ~a). Retire it first before marking another inward."
-                                 (second other-inward) (first other-inward))
-                         (let* ((steps (multiple-value-bind (v present) (gethash "steps" args)
-                                         (if present (%clean-string-list v *aim-steps-most* 140)
-                                             (and existing (%parse-string-list (second existing))))))
-                                (shared (multiple-value-bind (v present) (gethash "shared_with" args)
-                                          (if present (%clean-string-list v *aim-shared-most* 48)
-                                              (and existing (%parse-string-list (third existing))))))
-                                (kind (let ((k (funcall text "trigger_kind")))
-                                        (cond ((member k +lane-kinds+ :test #'equal) k)
-                                              (existing (fourth existing))
-                                              (t "self"))))
-                                (payload (obj "lane_id" lid "inward" (if inward t :false)
-                                              "trigger_kind" kind)))
-                           (when steps (setf (gethash "steps" payload) steps))
-                           (when shared (setf (gethash "shared_with" payload) shared))
-                           (let ((n (funcall text "note"))) (when n (setf (gethash "note" payload) (subseq n 0 (min 240 (length n))))))
-                           (when outside (setf (gethash "outside" payload) t))
-                           (append! kernel "lane.aim.set" payload)
-                           (format nil "Aim set on ~a (~a)~:[~; [inward]~]~@[ | steps: ~{~a~^ ; ~}~]."
-                                   (second lane) lid inward steps))))))))
+                  ((and aid (null existing)) (format nil "No aim ~a (aim list shows yours)." aid))
+                  ((null statement)
+                   "Give statement: the direction itself, in a sentence (what you are working towards in your existence, not a thing to make). Concrete pursuits are lanes, which an aim can draw on.")
+                  (unknown (format nil "No lane ~{~a~^, ~} (lane list shows yours)." unknown))
+                  (other-inward (format nil "You already hold an inward aim (~a). Retire it first, or set this one without inward." other-inward))
+                  ((and (null aid) (>= active-count *aims-active-most*))
+                   (format nil "You hold ~d aims already: directions, not a list. Retire one that no longer holds before adding another." active-count))
+                  (t (let* ((id (or aid (format nil "aim-~(~a~)" (subseq (ironclad:byte-array-to-hex-string (ironclad:random-data 4)) 0 8))))
+                            (shared (multiple-value-bind (v present) (gethash "shared_with" args)
+                                      (if present (%clean-string-list v *aim-shared-most* 48)
+                                          (and existing (%parse-string-list (third existing))))))
+                            (kind (let ((k (funcall text "trigger_kind")))
+                                    (cond ((member k +lane-kinds+ :test #'equal) k) (existing (fourth existing)) (t "self"))))
+                            (payload (obj "aim_id" id "statement" statement "inward" (if inward t :false) "trigger_kind" kind)))
+                       (when lanes (setf (gethash "lanes" payload) lanes))
+                       (when shared (setf (gethash "shared_with" payload) shared))
+                       (let ((n (funcall text "note"))) (when n (setf (gethash "note" payload) (subseq n 0 (min 240 (length n))))))
+                       (when outside (setf (gethash "outside" payload) t))
+                       (append! kernel "aim.set" payload)
+                       (format nil "~:[Set~;Changed~] ~a: ~a~:[~; [inward]~]~@[ | drawing on ~{~a~^, ~}~]."
+                               existing id statement inward lanes))))))
              (t "Unknown action: list, set, or retire.")))))
 
 ;;; The tool (private cognition only: no crew, guest or peer-facing thought can use it)
