@@ -144,10 +144,14 @@ no longer configured."
                          (let ((s (json-encode reply))) (subseq s 0 (min 400 (length s))))))
                 (let ((names (mapcar (lambda (spec) (%register-connector-tool c spec)) specs)))
                   (dolist (n (set-difference (second entry) names :test #'equal)) (remhash n *tools*))
-                  (setf (gethash cname *connector-tools*)
-                        (list (get-universal-time) names session
-                              (and (member (format nil "~a_get_me" cname) names :test #'equal)
-                                   (%connector-login kernel c session))))
+                  (let* ((forge (member (format nil "~a_get_me" cname) names :test #'equal))
+                         (login (and forge (%connector-login kernel c session))))
+                    ;; Fail closed, but say so: with no login nothing counts as her own
+                    ;; repo, and a refused job save would otherwise have no reason (Angel).
+                    (when (and forge (null login))
+                      (ignore-errors (append! kernel "connector.failed"
+                                              (obj "connector" cname "reason" "could not learn my own login (get_me); files from my own repos count as outside content until it can"))))
+                    (setf (gethash cname *connector-tools*) (list (get-universal-time) names session login)))
                   (append! kernel "connector.refreshed" (obj "connector" cname "tools" names))))
             (error (e)
               ;; Try again next time; keep any tools already known.
