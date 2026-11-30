@@ -129,17 +129,30 @@ outside content, such as a connector's tools (connectors.lisp).")
   "Functions (lambda (kernel)) run as a thought gathers its tools, such as
 reading a connector's tools when due.")
 
+(defvar *own-content-call-p* '()
+  "Functions (kernel tool-name arguments-object) returning true when that call,
+though made with a tool whose results are usually outside content, only
+brought back her own work: a file from a repo only she writes (connectors.lisp).")
+
+(defun %own-content-call-p (kernel tool arguments)
+  (let ((args (and (stringp arguments) (ignore-errors (json-parse arguments)))))
+    (and (hash-table-p args)
+         (some (lambda (f) (ignore-errors (funcall f kernel tool args))) *own-content-call-p*))))
+
 (defun outside-content-p (kernel thought)
   "True when THOUGHT, or the thought it belongs to, has taken in outside
-content: woken by it, or having called a tool that brings it in."
+content: woken by it, or having called a tool that brings it in, unless that
+call only brought back her own work (*own-content-call-p*)."
   (or (non-operator-audience-p (getf thought :audience))
       (let ((tools (append (remove-if-not #'stringp (setting kernel "safety.outside_content_tools"))
                            (loop for source in *outside-tool-sources* append (ignore-errors (funcall source))))))
         (and tools
-             (sql-value (kernel-db kernel)
-                        (format nil "SELECT 1 FROM thought_steps s JOIN thoughts t ON t.id=s.thought_id WHERE t.root_id=?1 AND s.kind='tool_call' AND s.tool IN (~{'~a'~^,~}) LIMIT 1"
-                                (mapcar (lambda (n) (remove #\' n)) tools))
-                        (or (getf thought :root-id) (getf thought :id)))))))
+             (loop for (tool arguments) in
+                   (sql-rows (kernel-db kernel)
+                             (format nil "SELECT s.tool,s.arguments FROM thought_steps s JOIN thoughts t ON t.id=s.thought_id WHERE t.root_id=?1 AND s.kind='tool_call' AND s.tool IN (~{'~a'~^,~}) LIMIT 200"
+                                     (mapcar (lambda (n) (remove #\' n)) tools))
+                             (or (getf thought :root-id) (getf thought :id)))
+                   thereis (not (%own-content-call-p kernel tool arguments)))))))
 
 (defun code-tool-withheld-p (kernel tool thought)
   (and (member (tool-name tool) (setting kernel "safety.code_tools") :test #'equal)

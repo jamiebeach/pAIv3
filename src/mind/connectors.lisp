@@ -144,18 +144,56 @@ no longer configured."
                          (let ((s (json-encode reply))) (subseq s 0 (min 400 (length s))))))
                 (let ((names (mapcar (lambda (spec) (%register-connector-tool c spec)) specs)))
                   (dolist (n (set-difference (second entry) names :test #'equal)) (remhash n *tools*))
-                  (setf (gethash cname *connector-tools*) (list (get-universal-time) names session))
+                  (setf (gethash cname *connector-tools*)
+                        (list (get-universal-time) names session
+                              (and (member (format nil "~a_get_me" cname) names :test #'equal)
+                                   (%connector-login kernel c session))))
                   (append! kernel "connector.refreshed" (obj "connector" cname "tools" names))))
             (error (e)
               ;; Try again next time; keep any tools already known.
               (setf (gethash cname *connector-tools*)
-                    (list (- (get-universal-time) (- every 60)) (second entry) (third entry)))
+                    (list (- (get-universal-time) (- every 60)) (second entry) (third entry) (fourth entry)))
               (ignore-errors (append! kernel "connector.failed" (obj "connector" cname "reason" (princ-to-string e)))))))))))
 
 (define-event-type "connector.failed"
   :schema (("connector" :string) ("reason" :string)))
 (define-event-type "connector.refreshed"
   :schema (("connector" :string) ("tools" :array)))
+
+(defparameter *own-repo-file-tools*
+  '("get_file_contents" "get_dir_contents" "get_repository_tree" "create_or_update_file" "delete_file")
+  "A forge connector's tools that read or write files in one repository, named
+by owner and repo. Issues, comments and search are not here: others write those.")
+
+(defun %connector-login (kernel connector session)
+  "Her own login on a forge connector (Forgejo/Gitea MCP: get_me), or NIL."
+  (ignore-errors
+    (let* ((reply (%mcp-post kernel connector (obj "jsonrpc" "2.0" "id" 3 "method" "tools/call"
+                                                   "params" (obj "name" "get_me" "arguments" (obj)))
+                             session))
+           (text (%mcp-result-text reply))
+           (start (position #\{ text))
+           (user (and start (json-parse (subseq text start)))))
+      (and (hash-table-p user) (stringp (obj-get user "login")) (obj-get user "login")))))
+
+(defun connector-own-file-call-p (kernel tool args)
+  "Whether TOOL with ARGS, a forge connector call, touched only her own files:
+a file tool on a repo she owns (her login, learnt from the forge itself), or
+creating a repo of her own. Her own repo's files are her past work coming
+back, not outside content (the operator, 2026-11-30: write a harness from her
+pre-registration and run it in one thought)."
+  (declare (ignore kernel))
+  (loop for cname being the hash-keys of *connector-tools* using (hash-value entry)
+        for prefix = (format nil "~a_" cname)
+        for login = (fourth entry)
+        thereis (and (stringp login) (uiop:string-prefix-p prefix tool)
+                     (let ((base (subseq tool (length prefix))))
+                       (or (and (member base *own-repo-file-tools* :test #'equal)
+                                (stringp (obj-get args "owner"))
+                                (string-equal (obj-get args "owner") login))
+                           (and (equal base "repo_write") (equal (obj-get args "method") "create")))))))
+
+(pushnew 'connector-own-file-call-p *own-content-call-p*)
 
 (defun connector-tool-names ()
   (loop for entry being the hash-values of *connector-tools* append (second entry)))

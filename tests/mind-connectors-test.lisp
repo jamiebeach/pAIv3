@@ -74,4 +74,24 @@ data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[{\"name\":\"publish_p
       (pai-v3.mind::refresh-connectors k)
       (is (null (gethash "botblip_publish_page" *tools*)) "a connector removed takes its tools with it"))))
 
+(deftest her-own-repos-files-are-her-own-work-not-outside-content
+  ;; The operator, 2026-11-30: write the harness from her pre-registration and run it in one thought.
+  (with-temp-kernel (k)
+    (setf (gethash "forgejo" pai-v3.mind::*connector-tools*)
+          (list (get-universal-time) (list "forgejo_get_file_contents" "forgejo_issue_read") nil "angel"))
+    (unwind-protect
+         (flet ((own (tool args) (pai-v3.mind::%own-content-call-p k tool (json-encode args))))
+           (is (own "forgejo_get_file_contents" (obj "owner" "angel" "repo" "angel-workbench" "path" "x.md")) "a file from her own repo")
+           (is (own "forgejo_get_file_contents" (obj "owner" "Angel" "repo" "angel-workbench" "path" "x.md")) "owner compared without case")
+           (is (own "forgejo_create_or_update_file" (obj "owner" "angel" "repo" "w" "path" "y.py" "content" "z")) "writing her own file")
+           (is (own "forgejo_repo_write" (obj "method" "create" "name" "new-lab")) "creating a repo of her own")
+           (is (not (own "forgejo_get_file_contents" (obj "owner" "aria" "repo" "aria-workbench" "path" "x.md"))) "a peer's repo is outside")
+           (is (not (own "forgejo_issue_read" (obj "method" "get_comments" "owner" "angel" "repo" "w" "issue_number" 1))) "comments in her repo are others' words")
+           (is (not (own "forgejo_search_repos" (obj "query" "x"))) "search is outside")
+           (is (not (own "forgejo_repo_write" (obj "method" "fork" "owner" "aria" "repo" "w"))) "forking someone's repo is not hers")
+           (is (not (own "botblip_get_file_contents" (obj "owner" "angel"))) "only the connector whose login is known")
+           (setf (fourth (gethash "forgejo" pai-v3.mind::*connector-tools*)) nil)
+           (is (not (own "forgejo_get_file_contents" (obj "owner" "angel" "repo" "w" "path" "x"))) "no known login, no exception"))
+      (remhash "forgejo" pai-v3.mind::*connector-tools*))))
+
 (run-suite "mind-connectors")
