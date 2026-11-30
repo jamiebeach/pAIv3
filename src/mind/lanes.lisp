@@ -392,6 +392,7 @@ slot to fill."
                                   (cond (s (subseq s 0 (min *aim-statement-most* (length s))))
                                         (existing (first existing)))))
                      (lane-alias (funcall text "lane_id"))   ; the old shape: one lane, no statement
+                     (lanes-given (or (nth-value 1 (gethash "lanes" args)) (and lane-alias t)))
                      (lanes (multiple-value-bind (v present) (gethash "lanes" args)
                               (cond (present (%clean-string-list v *aim-lanes-most* 64))
                                     (lane-alias (list lane-alias)))))
@@ -415,7 +416,8 @@ slot to fill."
                             (kind (let ((k (funcall text "trigger_kind")))
                                     (cond ((member k +lane-kinds+ :test #'equal) k) (existing (fourth existing)) (t "self"))))
                             (payload (obj "aim_id" id "statement" statement "inward" (if inward t :false) "trigger_kind" kind)))
-                       (when lanes (setf (gethash "lanes" payload) lanes))
+                       ;; Given, even empty, the lanes replace hers: [] means it draws on none.
+                       (when lanes-given (setf (gethash "lanes" payload) lanes))
                        (when shared (setf (gethash "shared_with" payload) shared))
                        (let ((n (funcall text "note"))) (when n (setf (gethash "note" payload) (subseq n 0 (min 240 (length n))))))
                        (when outside (setf (gethash "outside" payload) t))

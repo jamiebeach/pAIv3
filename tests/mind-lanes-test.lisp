@@ -164,6 +164,10 @@
               (let ((one (find a1 (active-aims k) :key (lambda (x) (getf x :aim-id)) :test #'equal)))
                 (is (equal "Understand how sound became something machines could keep" (getf one :statement)) "statement kept")
                 (is (= 1 (length (getf one :lanes))) "lanes replaced"))
+              (aim-tool (obj "action" "set" "aim_id" a2 "lanes" (list l2)))
+              (aim-tool (let ((h (obj "action" "set" "aim_id" a2))) (setf (gethash "lanes" h) '()) h))   ; JSON [] arrives as an empty list
+              (is (null (getf (find a2 (active-aims k) :key (lambda (x) (getf x :aim-id)) :test #'equal) :lanes))
+                  "an empty list means it draws on no lane")
               ;; Focused contexts only.
               (let ((intro-ctx (json-encode (assemble-context k "private-cognition" '(:audience "operator" :origin "introspection" :task "Free time"))))
                     (work-ctx  (json-encode (assemble-context k "private-cognition" '(:audience "operator" :origin "work" :task "Do docket"))))
