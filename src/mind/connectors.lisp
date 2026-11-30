@@ -34,7 +34,11 @@
                                 (list (cons "Authorization" (list :secret secret "Bearer ~a")))))
                          (and session (list (cons "Mcp-Session-Id" session))))))
     (multiple-value-bind (body status response-headers)
-        (http-request :post (obj-get connector "url") :headers headers :body (json-encode payload) :read-timeout 60)
+        ;; A connector is the operator's own configured service, never a
+        ;; model-chosen address: with no egress proxy it may be on his private
+        ;; network (a tailnet host, 2026-11-30); with one, the proxy's pins decide.
+        (http-request :post (obj-get connector "url") :headers headers :body (json-encode payload) :read-timeout 60
+                      :allow-private (null (ignore-errors (pai-v3.kernel::%egress-proxy))))
       (let* ((text (if (stringp body) body (if body (babel:octets-to-string body :encoding :utf-8) "")))
              ;; A streamable-HTTP server may answer as an event stream: take its
              ;; last data line. Plain JSON may contain "data:" too, so only lines
