@@ -622,8 +622,8 @@ comes first, then, with none of those, rumination. Returns the thought id, or NI
           ;; Fair turns (the operator, 2026-11-30): concerns always came first,
           ;; and a seat with an open concern never reached her docket. When
           ;; both are ready they alternate, by which ran last.
-          (if (equal "concern" (sql-value db "SELECT origin FROM thoughts WHERE origin IN (?1,?2) ORDER BY id DESC LIMIT 1"
-                                          "concern" "docket"))
+          (if (equal "concern" (sql-value db "SELECT origin FROM thoughts WHERE audience=?3 AND origin IN (?1,?2) ORDER BY id DESC LIMIT 1"
+                                          "concern" "docket" "operator"))
               (or (%start-work kernel) (%start-concern kernel))
               (or (%start-concern kernel) (%start-work kernel)))
           (some (lambda (starter) (ignore-errors (funcall starter kernel))) *quiet-starters*)
