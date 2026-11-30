@@ -725,6 +725,40 @@ records reply.delivered under the room audience."
                    (set-body-pose kernel :place place :spot canon :posture final-posture)
                    (format nil "Moved to ~a (~a) in ~a." canon final-posture place)))))))
 
+(defun %face-target (kernel target)
+  "Turn her body to face TARGET (a present member or a spot in her room), kept
+in body_state so everyone in the room sees the turn. Returns (values text
+turned-p)."
+  (multiple-value-bind (b state err) (%live-room-snapshot kernel)
+    (declare (ignore err))
+    (let* ((place (or (obj-get b "place") "home"))
+           (sx (or (obj-get b "x") 0d0))
+           (sz (or (obj-get b "z") 0d0))
+           (present (and (hash-table-p state) (obj-get state "present")))
+           (person (find-if (lambda (e)
+                              (and (hash-table-p e)
+                                   (or (string-equal target (or (obj-get e "name") ""))
+                                       (string-equal target (or (obj-get e "member") ""))
+                                       (and (string-equal target "operator")
+                                            (equal "operator" (%member-role e))))))
+                            present)))
+      (cond
+        (person
+         (let* ((who (or (obj-get person "name") target))
+                (px (obj-get person "x"))
+                (pz (obj-get person "z"))
+                (facing (if (and (realp px) (realp pz)) (atan (- px sx) (- pz sz)) (or (obj-get b "facing") 0d0))))
+           (set-body-pose kernel :place place :facing facing :gaze who)
+           (values (format nil "Turned to face ~a." who) t)))
+        (t
+         (multiple-value-bind (canon tx tz seatp) (%spot-coords place target)
+           (declare (ignore seatp))
+           (if canon
+               (let ((facing (atan (- tx sx) (- tz sz))))
+                 (set-body-pose kernel :place place :facing facing :gaze canon)
+                 (values (format nil "Turned to face ~a (~a)." canon (%heading-label facing)) t))
+               (values (format nil "Could not find ~s among present members or spots in ~a." target place) nil))))))))
+
 (define-tool "face"
   :description "Turn to face and look at a present member (peer or operator) or a named spot in your current room. Re-reads live positions at call time."
   :summary "Turn to face a person or spot in your current room."
@@ -734,38 +768,10 @@ records reply.delivered under the room audience."
                    "required" (list "target"))
   :run (lambda (kernel thought-id args)
          (declare (ignore thought-id))
-         (let* ((target (string-trim '(#\Space #\Tab) (or (obj-get args "target") ""))))
+         (let ((target (string-trim '(#\Space #\Tab) (or (obj-get args "target") ""))))
            (if (zerop (length target))
                "Specify who or what to face."
-               (multiple-value-bind (b state err) (%live-room-snapshot kernel)
-                 (declare (ignore err))
-                 (let* ((place (or (obj-get b "place") "home"))
-                        (sx (or (obj-get b "x") 0d0))
-                        (sz (or (obj-get b "z") 0d0))
-                        (present (and (hash-table-p state) (obj-get state "present")))
-                        (person (find-if (lambda (e)
-                                           (and (hash-table-p e)
-                                                (or (string-equal target (or (obj-get e "name") ""))
-                                                    (string-equal target (or (obj-get e "member") ""))
-                                                    (and (string-equal target "operator")
-                                                         (equal "operator" (%member-role e))))))
-                                         present)))
-                   (cond
-                     (person
-                      (let* ((who (or (obj-get person "name") target))
-                             (px (obj-get person "x"))
-                             (pz (obj-get person "z"))
-                             (facing (if (and (realp px) (realp pz)) (atan (- px sx) (- pz sz)) (or (obj-get b "facing") 0d0))))
-                        (set-body-pose kernel :place place :facing facing :gaze who)
-                        (format nil "Turned to face ~a." who)))
-                     (t
-                      (multiple-value-bind (canon tx tz seatp) (%spot-coords place target)
-                        (declare (ignore seatp))
-                        (if canon
-                            (let ((facing (atan (- tx sx) (- tz sz))))
-                              (set-body-pose kernel :place place :facing facing :gaze canon)
-                              (format nil "Turned to face ~a (~a)." canon (%heading-label facing)))
-                            (format nil "Could not find ~s among present members or spots in ~a." target place)))))))))))
+               (values (%face-target kernel target))))))
 
 (define-tool "interact"
   :description "Interact with a visible object in the room (for example lamp, door, whiteboard). Re-reads live room state at call time."
@@ -920,6 +926,9 @@ records reply.delivered under the room audience."
   :run (lambda (kernel thought-id args)
          (or (%require-in-shared-room kernel)
              (let ((at (let ((s (string-trim '(#\Space #\Tab) (or (obj-get args "at") "")))) (and (plusp (length s)) s))))
+               ;; Turn for real first, so the room sees her look (the operator, 2026-11-29:
+               ;; she said she saw the board while facing away from it).
+               (when at (ignore-errors (%face-target kernel at)))
                (multiple-value-bind (res err) (%safe-room-call *room-glance-fn* kernel at)
                  (cond
                    (err (format nil "You could not look~@[ at ~a~]: ~a" at err))

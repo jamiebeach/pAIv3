@@ -487,6 +487,7 @@
              (out (%invoke k tid "look" (obj "at" "window"))))
         (is (equal '("window") asked))
         (is (search "toward the window" out))
+        (is (equal "window" (obj-get (body-now k) "gaze")) "she turns for real, so the room sees her look")
         (is (search "a glance, not archived" out))
         (let ((imgs (pai-v3.mind::thought-images k (thought-row k tid))))
           (is (= 1 (length imgs)) "the view is in front of her, so the step sees")
