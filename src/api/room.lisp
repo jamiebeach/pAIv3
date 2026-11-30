@@ -162,8 +162,11 @@ counted as reached when it is sent on its way."
   (let ((jitter (or (ignore-errors (setting kernel "room.speech_jitter_seconds")) 0)))
     (loop for m in members
           when (if (and (plusp jitter) (equal (obj-get payload "kind") "said") (not (equal m +room-operator+)))
-                   (let ((delay (/ (random (* 1000 jitter)) 1000.0)) (deliver *room-deliver*))
-                     (bt:make-thread (lambda () (sleep delay) (ignore-errors (funcall deliver kernel m payload)))
+                   ;; M is rebound per member: LOOP reuses one binding, and a thread
+                   ;; closing over it would see only the last member (2026-11-30:
+                   ;; every line went to Angel three times, and to no one else).
+                   (let ((member m) (delay (/ (random (* 1000 jitter)) 1000.0)) (deliver *room-deliver*))
+                     (bt:make-thread (lambda () (sleep delay) (ignore-errors (funcall deliver kernel member payload)))
                                      :name "room-speech")
                      t)
                    (ignore-errors (funcall *room-deliver* kernel m payload) t))

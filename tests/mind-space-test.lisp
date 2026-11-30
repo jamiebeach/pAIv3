@@ -205,6 +205,17 @@
           (is (equal "peers" (second (first mems))))
           (is (search "Beta" (third (first mems)))))))))
 
+(deftest a-room-line-heard-twice-is-heard-once
+  ;; 2026-11-30: one line reached Angel three times and woke three replies.
+  (with-temp-kernel (k)
+    (clrhash pai-v3.mind::*room-lines-heard*)
+    (set-body-pose k :place +shared-room-place+ :spot "centre" :activity "idle" :posture "standing" :gaze "aside")
+    (is (record-room-heard k :room "the shared room" :kind "said" :speaker "operator" :role "operator" :name "Sam" :text "Did you hear me?" :line-id 51239))
+    (is (null (record-room-heard k :room "the shared room" :kind "said" :speaker "operator" :role "operator" :name "Sam" :text "Did you hear me?" :line-id 51239))
+        "the same line id again is dropped")
+    (is (record-room-heard k :room "the shared room" :kind "said" :speaker "operator" :role "operator" :name "Sam" :text "Did you hear me?" :line-id 51240)
+        "the same words as a new line are heard")))
+
 (deftest room-heard-copresence-arrivals-and-stay-quiet-suppression
   (with-clock
     (with-temp-kernel (k)

@@ -473,6 +473,9 @@ resets her own body back to home cleanly (failure invariant)."
 
 ;;; Receiving /room/heard from the kernel client (Dagney's D4 client calls this)
 
+(defvar *room-lines-lock* (bt:make-lock "room-lines"))
+(defvar *room-lines-heard* (make-hash-table :test 'equal) "Room line ids already heard, so a repeat is dropped.")
+
 (defun record-room-heard (kernel &key room (kind "said") speaker (role "peer") name text facing at line-id)
   "Record one live /room/heard notification (kind: \"said\", \"arrived\", or \"left\").
 Enforces co-presence: ignored when this kernel's body is not in the shared room.
@@ -482,6 +485,15 @@ a verified timestamp, room name, speaker name and structural role (operator|peer
          (place (obj-get body "place")))
     (unless (equal place +shared-room-place+)
       (return-from record-room-heard nil))
+    ;; A line already heard is not heard again: delivery is at least once, and a
+    ;; repeat would wake a second reply to the same words.
+    (let ((key (cond ((integerp line-id) (princ-to-string line-id))
+                     ((and (stringp line-id) (plusp (length line-id))) line-id))))
+      (when key
+        (bt:with-lock-held (*room-lines-lock*)
+          (when (gethash key *room-lines-heard*) (return-from record-room-heard nil))
+          (when (> (hash-table-count *room-lines-heard*) 500) (clrhash *room-lines-heard*))
+          (setf (gethash key *room-lines-heard*) t))))
     (let* ((room-label (or (and (stringp room) (plusp (length room)) room) "the shared room"))
            (who (or (and (stringp name) (plusp (length name)) name)
                     (and (stringp speaker) speaker) "Someone"))

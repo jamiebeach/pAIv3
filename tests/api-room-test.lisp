@@ -56,7 +56,10 @@
       (is (equal 2 (length (obj-get res "heard_by"))) "both are counted as reached at once")
       (is (zerop (count-if (lambda (h) (equal "Morning, both." (ignore-errors (obj-get (cdr h) "text")))) heard)) "but neither has it yet"))
     (sleep 1.5)
-    (is (= 2 (count-if (lambda (h) (equal "Morning, both." (ignore-errors (obj-get (cdr h) "text")))) heard)) "each has it within the jitter")))
+    (let ((got (remove-if-not (lambda (h) (equal "Morning, both." (ignore-errors (obj-get (cdr h) "text")))) heard)))
+      (is (= 2 (length got)) "each has it within the jitter")
+      (is (equal '("p-beta" "p-gamma") (sort (mapcar #'car got) #'string<))
+          "once each, to the right member: not twice to the last one (2026-11-30)"))))
 
 (deftest no-one-outside-the-room-can-be-heard
   (with-room (k heard)
