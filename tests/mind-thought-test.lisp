@@ -1138,6 +1138,24 @@ perception says someone is present, keeping every request it was sent."
       (is (sql-value (kernel-db k) "SELECT 1 FROM thought_steps WHERE kind='nudge' AND tool='reply-check:room-long' LIMIT 1"))
       (is (equal '("Mostly yes, and that's fine by me.") spoken) "only the shortened reply is said"))))
 
+(deftest a-room-reply-about-her-own-turn-is-sent-back-once
+  ;; the operator, 2026-11-30: "Nothing was done this turn, and rightly so ..." was said aloud.
+  (with-thinking (k)
+    (let* ((*script* (list (obj "content" "Nothing was done this turn, and rightly so: my offer waits on the operator.")
+                           (obj "content" "Happy to set that up whenever you say.")))
+           (spoken '())
+           (pai-v3.mind::*room-say-fn* (lambda (kk text) (declare (ignore kk)) (push text spoken) (obj "status" "said" "heard_by" (list "beta"))))
+           (turn (receive-turn k :channel "room" :audience +shared-room-audience+ :speaker "Operator"
+                                 :text "Why so long between commits?" :origin (obj "principal_type" "peer" "said_by" "operator"))))
+      (request-thought k "responding" "Operator spoke to you in the shared room." :channel "room"
+                                                                                  :audience +shared-room-audience+
+                                                                                  :source-event-id (event-id turn))
+      (run-until-idle k)
+      (is (sql-value (kernel-db k) "SELECT 1 FROM thought_steps WHERE kind='nudge' AND tool='reply-check:room-self-report' LIMIT 1"))
+      (is (equal '("Happy to set that up whenever you say.") spoken) "only what she'd say to them is said")))
+  (is (not (cl-ppcre:scan pai-v3.mind::+room-self-report+ "Let's run the next step of the sweep tonight.")) "ordinary talk passes")
+  (is (cl-ppcre:scan pai-v3.mind::+room-self-report+ "No action taken; I'll wait.") "a plain self-report is caught"))
+
 (deftest a-board-photo-is-seen-through-the-room-vision-route
   ;; the operator, 2026-11-29: photos from the room's board go to the local model.
   (with-temp-kernel (k)

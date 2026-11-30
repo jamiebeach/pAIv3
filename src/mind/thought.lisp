@@ -419,7 +419,7 @@ returns true, or returns NIL to let the thought go on (fastpath.lisp).")
                         (when said (%record-text (mind-kernel mind) (getf (mind-thought mind) :id) "said_note" +already-said-note+))
                         (recur mind (append messages (list reply) results
                                             (and said (list (obj "role" "user" "content" +already-said-note+))))))))
-                   (t (let* ((problem (or (%room-too-long mind reply) (%reply-problem mind reply)))
+                   (t (let* ((problem (or (%room-too-long mind reply) (%room-self-report mind reply) (%reply-problem mind reply)))
                              (thought (mind-thought mind))
                              ;; What it read, checked or saw, set against its own records, once.
                              (sources (and (null problem) *provenance-hook* (direct-reply-p thought)
@@ -435,7 +435,7 @@ returns true, or returns NIL to let the thought go on (fastpath.lisp).")
                             (answer mind reply))
                           (t
                             (let* ((kernel (mind-kernel mind)) (thought (mind-thought mind))
-                                   (nudge (case problem (:room-long +room-long-nudge+) (:announces +announce-nudge+) (:false-receipt +receipt-nudge+) (:repeats +repeat-nudge+) (:absent +absence-nudge+) (t +grounding-nudge+))))
+                                   (nudge (case problem (:room-long +room-long-nudge+) (:room-self-report +room-self-report-nudge+) (:announces +announce-nudge+) (:false-receipt +receipt-nudge+) (:repeats +repeat-nudge+) (:absent +absence-nudge+) (t +grounding-nudge+))))
                               ;; A reply that only says what it is about to do
                               ;; is said as status and the thought goes on; one
                               ;; that states the operator's state unsupported
@@ -515,6 +515,25 @@ returns true, or returns NIL to let the thought go on (fastpath.lisp).")
 
 (defparameter +room-long-nudge+
   "This is said aloud in the shared room, and it is too long for one turn there. That reply has not been said. Say it again in a few sentences: the one thing that matters most now, leaving room for the others; offer more if they want it. Do not mention the change.")
+
+(defparameter +room-self-report-nudge+
+  "This is said aloud in the shared room, and it reads as a note about your own turn (what this turn did or didn't do, or why), not something you would say to them. That reply has not been said. Write what you would actually say to the people in the room, or call stay_quiet if there is nothing to say. Do not mention the change.")
+
+(defparameter +room-self-report+
+  "(?i)\\b(this turn|this thought|nothing (was|got) done|no action (was )?taken|nothing to (do|action) (here|this turn))\\b"
+  "A room reply that talks about her own turn rather than to the room (the operator,
+2026-11-30: 'Nothing was done this turn, and rightly so ...' was said aloud).")
+
+(defun %room-self-report (mind reply)
+  "(:room-self-report) when REPLY, a final reply in the shared room, narrates her
+own turn instead of speaking to the room, and this thought has not been sent back yet."
+  (let* ((thought (mind-thought mind))
+         (text (or (obj-get reply "content") "")))
+    (and (room-audience-p (getf thought :audience))
+         (stringp text)
+         (cl-ppcre:scan +room-self-report+ text)
+         (not (%nudged-p (mind-kernel mind) (getf thought :id)))
+         :room-self-report)))
 
 (defun %room-too-long (mind reply)
   "(:room-long) when REPLY, a final reply in the shared room, is longer than
