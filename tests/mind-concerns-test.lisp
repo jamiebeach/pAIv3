@@ -274,6 +274,24 @@
       (is (search "the last one began" (getf (thought-row k id) :reason)) "and when the last one was")
       (is (search "you have had 1 this past week" (getf (thought-row k id) :reason))))))
 
+(deftest concerns-and-docket-work-take-turns
+  ;; the operator, 2026-11-30: a seat with an open concern never reached her docket.
+  (with-quiet (k)
+    (raise-concern k "SYNTHETIC something to settle")
+    (funcall (pai-v3.mind::tool-run (gethash "work_docket" *tools*)) k 1
+             (obj "action" "open" "title" "SYNTHETIC landmark perceptor" "purpose" "the research"
+                  "operator_benefit" "a finding" "next_step" "write the plan"))
+    (let ((first (quiet-tick k)))
+      (is (equal "concern" (getf (thought-row k first) :origin)) "a concern first, as before")
+      (sql-exec (kernel-db k) "UPDATE thoughts SET status='ended' WHERE id=?1" first))
+    (advance 2000)
+    (let ((second (quiet-tick k)))
+      (is (equal "docket" (getf (thought-row k second) :origin)) "then the docket, though the concern is ready again")
+      (sql-exec (kernel-db k) "UPDATE thoughts SET status='ended' WHERE id=?1" second))
+    (advance 2000)
+    (let ((third (quiet-tick k)))
+      (is (equal "concern" (getf (thought-row k third) :origin)) "and back to the concern"))))
+
 (deftest repairs-at-once-are-capped-per-day
   (with-quiet (k)
     (change-setting k "quiet.repairs_per_day" 1 :origin *operator*)

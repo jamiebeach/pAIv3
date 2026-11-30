@@ -524,6 +524,22 @@
                                                         "answers" (obj "reply" (obj "type" "score" "score" level "probabilities" p))
                                                         "usage" (obj "input_tokens" 10 "output_tokens" 1 "cost" 0.000001)))))))))
 
+(defun commit-judge ()
+  "A Decisions provider that finds a reply saying I'LL KEEP committing to later work, and others not."
+  (make-provider-profile
+   :name "affect-jev" :model "typesafe/jev-1.13" :base-url "https://openrouter.ai/api/v1" :secret "openrouter"
+   :transport (lambda (url headers body &key timeout)
+                (declare (ignore url headers timeout))
+                (let* ((req (json-parse body))
+                       (reply (obj-get (obj-get req "state") "reply"))
+                       (answers (obj)))
+                  (when (obj-get (obj-get req "questions") "commit")
+                    (let ((level (if (search "I'll keep" reply) 0 2)) (p (obj)))
+                      (dotimes (i 3) (setf (gethash (write-to-string i) p) (if (= i level) 1d0 0d0)))
+                      (setf (gethash "commit" answers) (obj "type" "score" "score" level "probabilities" p))))
+                  (values 200 nil (json-encode (obj "model" "typesafe/jev-test" "answers" answers
+                                                    "usage" (obj "input_tokens" 10 "output_tokens" 1 "cost" 0.000001))))))))
+
 (defun sources-judge (&key (calls (list 0)))
   "A Decisions provider that finds a reply saying I READ claiming its sources, and others not."
   (make-provider-profile
@@ -1199,6 +1215,24 @@ perception says someone is present, keeping every request it was sent."
         (is (equal "big" (model "docket")) "docket work stays on the stronger model")
         (is (equal "big" (model "concern")))
         (is (equal "big" (model "work")))))))
+
+(deftest a-commitment-with-nothing-to-carry-it-is-sent-back-once
+  ;; the operator, 2026-11-30: "I'll keep a running blog" ended with the reply.
+  (with-thinking (k)
+    (let* ((pai-v3.mind::*decision-profile* (commit-judge))
+           (*script* (list (obj "content" "I'll keep a running blog on it.")
+                           (obj "content" "Honestly, I won't commit to a blog right now.")))
+           (id (operator-turn k "Will you write about it?")))
+      (run-until-idle k)
+      (is (sql-value (kernel-db k) "SELECT 1 FROM thought_steps WHERE kind='nudge' AND tool='reply-check:uncarried' LIMIT 1")
+          "sent back to open a docket item or say it won't")
+      (is (= 2 (getf (thought-row k id) :model-calls)) "once, never a loop")))
+  (with-thinking (k)
+    (let* ((pai-v3.mind::*decision-profile* (commit-judge))
+           (*script* (list (obj "content" "Here is the answer, done now.")))
+           (id (operator-turn k "What's two and two?")))
+      (run-until-idle k)
+      (is (= 1 (getf (thought-row k id) :model-calls)) "no commitment, no check"))))
 
 (deftest a-board-photo-is-seen-through-the-room-vision-route
   ;; the operator, 2026-11-29: photos from the room's board go to the local model.
