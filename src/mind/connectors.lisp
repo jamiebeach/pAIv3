@@ -161,9 +161,14 @@ no longer configured."
   :schema (("connector" :string) ("tools" :array)))
 
 (defparameter *own-repo-file-tools*
-  '("get_file_contents" "get_dir_contents" "get_repository_tree" "create_or_update_file" "delete_file")
-  "A forge connector's tools that read or write files in one repository, named
-by owner and repo. Issues, comments and search are not here: others write those.")
+  '("get_file_contents" "get_dir_contents" "get_repository_tree" "create_or_update_file" "delete_file"
+    ;; Her own record of the repo too: whether the seal was committed at that
+    ;; hash, which branches and tags exist, whether protection binds her (Angel,
+    ;; 2026-11-30: verifying the seal and running the harness are one motion).
+    "commit_read" "branch_read" "tag_read" "release_read" "repo_read")
+  "A forge connector's tools that read or write one repository's files or its
+own record (commits, branches, tags, releases, settings), named by owner and
+repo. Issues, comments and search are not here: others write those.")
 
 (defun %connector-login (kernel connector session)
   "Her own login on a forge connector (Forgejo/Gitea MCP: get_me), or NIL."
