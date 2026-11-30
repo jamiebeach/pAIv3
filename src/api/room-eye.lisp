@@ -37,16 +37,25 @@
 
 (defun %room-eye-browser (url)
   "Open URL in a headless browser that sends its JPEG back and exits; the process."
+  ;; Under timeout, so it ends even if the page never answers; stopped with
+  ;; TERM, not KILL, so Chromium shuts its own children down: this process is
+  ;; PID 1 in the container and would not reap orphans.
   (uiop:launch-program
-   (list "chromium" "--headless=new" "--no-sandbox" "--disable-dev-shm-usage" "--mute-audio"
+   (list "timeout" "-s" "TERM" "-k" "5" (princ-to-string (+ 5 *room-eye-wait-seconds*))
+         "chromium" "--headless=new" "--no-sandbox" "--disable-dev-shm-usage" "--mute-audio"
          "--disable-extensions" "--no-first-run" "--hide-scrollbars"
+         "--disable-crash-reporter" "--disable-breakpad"
          "--use-angle=swiftshader" "--enable-unsafe-swiftshader" "--ignore-gpu-blocklist"
          "--window-size=800,600"
          ;; The page's scripts come from a CDN: that leaves through the egress
-         ;; proxy like everything else; the page itself is on loopback.
+         ;; proxy like everything else; the page itself is on loopback. Chromium
+         ;; takes no user name in a proxy address, so any is dropped.
          (format nil "--proxy-server=~a"
-                 (let ((p (or (ignore-errors (setting (agent-kernel *agent*) "net.egress_proxy")) "")))
-                   (if (plusp (length p)) p "http://room@host.docker.internal:3128")))
+                 (let* ((p (or (ignore-errors (setting (agent-kernel *agent*) "net.egress_proxy")) ""))
+                        (p (if (plusp (length p)) p "http://host.docker.internal:3128"))
+                        (at (position #\@ p))
+                        (scheme (search "://" p)))
+                   (if (and at scheme) (concatenate 'string (subseq p 0 (+ scheme 3)) (subseq p (1+ at))) p)))
          "--proxy-bypass-list=127.0.0.1;localhost"
          (format nil "--user-data-dir=/tmp/room-eye-~a" (subseq url (- (length url) 8)))
          url)
@@ -91,8 +100,9 @@ room or someone present) when given. Returns (obj image_data looked_at at)."
                      (t (obj "image_data" (obj-get result "image")
                              "looked_at" (let ((l (obj-get result "looked_at"))) (if (and (stringp l) (plusp (length l))) l :null))
                              "at" (now-iso8601))))))
-        (when (and process (uiop:process-alive-p process))
-          (ignore-errors (uiop:terminate-process process :urgent t)))
+        (when process
+          (when (uiop:process-alive-p process) (ignore-errors (uiop:terminate-process process)))
+          (ignore-errors (uiop:wait-process process)))
         (ignore-errors (uiop:delete-directory-tree
                         (uiop:ensure-directory-pathname (format nil "/tmp/room-eye-~a" (subseq url (- (length url) 8))))
                         :validate t :if-does-not-exist :ignore))
