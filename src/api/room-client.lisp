@@ -38,10 +38,10 @@ or else HOST (this request's, as host[:port]) on the room's port 8093."
         (fleet-peer kernel id)
         (find "Shared room" (fleet-peers kernel) :key #'second :test #'string=))))
 
-(defun %room-call (kernel path &optional payload (method :post))
+(defun %room-call (kernel path &optional payload (method :post) (read-timeout 15))
   "Call PATH on the room, signed. Signals when the room is unreachable or refuses."
   (let ((peer (or (room-peer kernel) (error "I am not paired with the shared room."))))
-    (%fleet-http kernel (third peer) path payload :peer-id (first peer) :method method :read-timeout 15)))
+    (%fleet-http kernel (third peer) path payload :peer-id (first peer) :method method :read-timeout read-timeout)))
 
 (defun %room-state (kernel) (%room-call kernel "/room/state" nil :get))
 
@@ -65,7 +65,11 @@ or else HOST (this request's, as host[:port]) on the room's port 8093."
                                      (when image-data (setf (gethash "image_data" o) image-data))
                                      (%room-call kernel "/room/pin" o)))
       pai-v3.mind::*room-unpin-fn* (lambda (kernel pin-id) (%room-call kernel "/room/unpin" (obj "pin_id" pin-id)))
-      pai-v3.mind::*room-examine-pin-fn* (lambda (kernel pin-id) (%room-call kernel "/room/examine-pin" (obj "pin_id" pin-id))))
+      pai-v3.mind::*room-examine-pin-fn* (lambda (kernel pin-id) (%room-call kernel "/room/examine-pin" (obj "pin_id" pin-id)))
+      ;; A look renders in a headless browser on the room: give it time.
+      pai-v3.mind::*room-glance-fn* (lambda (kernel at)
+                                      (%room-call kernel "/room/glance" (let ((o (obj))) (when at (setf (gethash "at" o) at)) o)
+                                                  :post (+ 10 *room-eye-wait-seconds*))))
 
 (defun %in-shared-room-p (kernel)
   (equal (obj-get (pai-v3.mind:body-now kernel) "place") pai-v3.mind:+shared-room-place+))

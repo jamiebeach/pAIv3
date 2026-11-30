@@ -412,6 +412,7 @@ ambient light/weather, and passive radio headline metadata. Never anything that 
           ((string= path "/room/read-note") (reply 200 (room-read-note kernel member (obj-get args "note_id"))))
           ((string= path "/room/take-note") (reply 200 (room-take-note kernel member (obj-get args "note_id"))))
           ((string= path "/room/interact") (reply 200 (room-interact kernel member (obj-get args "object") (obj-get args "action"))))
+          ((string= path "/room/glance") (reply 200 (room-glance kernel member (obj-get args "at"))))
           ((string= path "/room/pin")
            (reply 200 (room-add-pin kernel member :caption (obj-get args "caption")
                                                   :text (obj-get args "text")

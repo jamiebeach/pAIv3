@@ -111,6 +111,7 @@
                  (:file "room-radio")
                  (:file "room")
                  (:file "room-pins")
+                 (:file "room-eye")
                  (:file "room-client")
                  (:file "boards")
                  (:file "drafts")

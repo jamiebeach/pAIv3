@@ -45,6 +45,8 @@
   "(lambda (kernel pin-id)) -> response object.")
 (defvar *room-examine-pin-fn* nil
   "(lambda (kernel pin-id)) -> response object with caption, text, image_data.")
+(defvar *room-glance-fn* nil
+  "(lambda (kernel at)) -> response object with image_data (one JPEG from her own eyes), looked_at, at.")
 (defvar *room-gate-status-fn* nil
   "(lambda (kernel)) -> (values used limit window-seconds capped-p), bound by src/api/room-client.lisp.")
 
@@ -110,7 +112,23 @@ where private photos are (Dagney, 2026-11-29)."
 
 ;;; Reading a peer's note, examining a bulletin pin, or listening to room objects
 ;;; (e.g. radio) brings outside content into a thought, withholding code tools.
-(pushnew (lambda () (list "read_note" "interact" "examine_pin")) *outside-tool-sources*)
+(pushnew (lambda () (list "read_note" "interact" "examine_pin" "look")) *outside-tool-sources*)
+
+(defun %room-glance-into-thought (kernel thought-id data-url from caption)
+  "Put DATA-URL, a picture met in the room, in front of THOUGHT-ID as a glance:
+stored only for *room-glance-ttl-seconds* unless she already kept it, seen in
+the room's audience (so the board can take it), looked at by this thought.
+Returns the image id."
+  (prune-room-glance-images kernel)
+  (let* ((id (store-image kernel data-url))
+         (already-kept (sql-value (kernel-db kernel) "SELECT 1 FROM seen_images WHERE image_id=?1 AND audience='operator' LIMIT 1" id)))
+    (unless already-kept
+      (sql-exec (kernel-db kernel)
+                "INSERT INTO room_glance_images(image_id,expires_at) VALUES(?1,?2) ON CONFLICT(image_id) DO UPDATE SET expires_at=excluded.expires_at"
+                id (iso8601 (+ (now) *room-glance-ttl-seconds*))))
+    (append! kernel "image.seen" (obj "image_id" id "audience" +shared-room-audience+ "how" "posted" "from" from "caption" caption))
+    (when thought-id (append! kernel "image.looked" (obj "image_id" id "thought_id" thought-id)))
+    id))
 
 ;;; Helpers
 
@@ -891,6 +909,30 @@ records reply.delivered under the room audience."
                                                id)))))
                             (format nil "Bulletin pin ~a (from ~a, pinned ~a): ~s~@[~%~a~]~@[~%The photo is in front of you for this thought (a glance, not archived).~]"
                                     (or (obj-get res "pin_id") pin-id) from when-at cap body (and img-id t)))))))))))
+
+(define-tool "look"
+  :description "Look around the shared room through your own eyes: one picture from where you stand, of what is really there now (the board and its photos, the window with the weather and the time of day, the radio, whoever is here). Give at to turn your head toward something first: bulletin_board, window, radio, worktable, coffee_table, couch, bookshelf, doorway, or the name of someone present. It is a glance: the picture is in front of you for this thought and then fades, unless you keep it."
+  :summary "See the room through your own eyes, optionally toward something."
+  :available :any
+  :parameters (obj "type" "object"
+                   "properties" (obj "at" (obj "type" "string" "description" "Optional: what to turn your head toward."))
+                   "required" '())
+  :run (lambda (kernel thought-id args)
+         (or (%require-in-shared-room kernel)
+             (let ((at (let ((s (string-trim '(#\Space #\Tab) (or (obj-get args "at") "")))) (and (plusp (length s)) s))))
+               (multiple-value-bind (res err) (%safe-room-call *room-glance-fn* kernel at)
+                 (cond
+                   (err (format nil "You could not look~@[ at ~a~]: ~a" at err))
+                   ((not (and (hash-table-p res) (stringp (obj-get res "image_data"))))
+                    "Nothing came into view.")
+                   (t (let* ((toward (let ((l (obj-get res "looked_at"))) (and (stringp l) (plusp (length l)) l)))
+                             (id (ignore-errors
+                                   (%room-glance-into-thought kernel thought-id (obj-get res "image_data") "your own eyes"
+                                                              (format nil "A look around the shared room~@[ toward the ~a~]" toward)))))
+                        (if id
+                            (format nil "You look~@[ toward the ~a~]. What you see is in front of you at your next step: the room as it is now, from where you stand (a glance, not archived).~@[~%(You asked to look at ~a, but it is not something in the room you can turn toward, so this is what is in front of you.)~]"
+                                    toward (and at (not toward) at))
+                            "You looked, but the picture could not be kept in view.")))))))))
 
 (define-tool "pin_to_board"
   :description "Pin a short card or an image you made/have in this room onto the shared room's visual bulletin board so everyone can see it."

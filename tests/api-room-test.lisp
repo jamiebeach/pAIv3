@@ -432,6 +432,40 @@ for every signed call, which the stub answers."
           (is (not (search "brought to you" (obj-get res "bulletin"))) "most hours carry no sponsor")
           (is (eq :null (obj-get res "sponsor"))))))))
 
+(deftest a-look-is-one-frame-from-her-own-eyes-only-while-she-is-here
+  ;; the operator, 2026-11-29: the agents see the room through their own eyes.
+  (with-room (k pushed)
+    (declare (ignorable pushed))
+    (let* ((pai-v3.api::*room-eye-last* (make-hash-table :test 'equal))
+           (pai-v3.api::*room-eye-looks* (make-hash-table :test 'equal))
+           (pai-v3.api::*room-eye-busy* nil)
+           (rendered '())
+           (pai-v3.api::*room-eye-render-fn*
+             (lambda (url token)
+               (push url rendered)
+               ;; What the headless page does: read its look, send one frame back.
+               (let ((look (pai-v3.api::%room-eye-look token)))
+                 (is look "the token opens the look while it is being rendered")
+                 (setf (getf (gethash token pai-v3.api::*room-eye-looks*) :result)
+                       (obj "image" "data:image/jpeg;base64,/9j/AA==" "looked_at" (or (getf look :at) "")))))))
+      (signals pai-v3.api::room-error (pai-v3.api::room-glance k "p-alpha" "window") "no look from outside the room")
+      (pai-v3.api::room-join k "p-alpha")
+      (let ((res (pai-v3.api::room-glance k "p-alpha" "Window")))
+        (is (equal "data:image/jpeg;base64,/9j/AA==" (obj-get res "image_data")) "one frame comes back")
+        (is (equal "window" (obj-get res "looked_at")))
+        (is (search "m=p-alpha" (first rendered)) "from her own vantage")
+        (is (search "at=window" (first rendered)) "turned toward what she asked")
+        (is (search "http://127.0.0.1:" (first rendered)) "rendered on this instance, on loopback"))
+      (is (zerop (hash-table-count pai-v3.api::*room-eye-looks*)) "the token is gone once the look is over")
+      (is (null pai-v3.api::*room-eye-busy*))
+      (signals pai-v3.api::room-error (pai-v3.api::room-glance k "p-alpha") "not a stream: one look, then a pause")
+      (advance (1+ pai-v3.api::*room-eye-every-seconds*))
+      (let ((pai-v3.api::*room-eye-render-fn*
+              (lambda (url token) (declare (ignore url))
+                (setf (getf (gethash token pai-v3.api::*room-eye-looks*) :result) (obj "error" "her body did not load")))))
+        (signals pai-v3.api::room-error (pai-v3.api::room-glance k "p-alpha") "a failed render says so")
+        (is (null pai-v3.api::*room-eye-busy*) "and frees the eyes for the next look")))))
+
 (deftest room-bulletin-board-pins-photos-and-cards-and-serves-bytes-on-demand
   (with-room (k pushed)
     (let ((tiny-png "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))

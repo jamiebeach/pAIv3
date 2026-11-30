@@ -906,6 +906,11 @@ check ran can be read from inside."
                    (reply 401 (obj "error" "not signed in")))
                t))
 
+      ;; One look through a member's eyes: the headless page's own routes,
+      ;; loopback and token only (room-eye.lisp).
+      ((or (string= path "/room-eye") (uiop:string-prefix-p "/room-eye/" path))
+       (values (or (room-eye-route agent method path) (reply 404 (obj "error" "no such route"))) t))
+
       ;; The shared room, on the instance that serves it (room.lisp).
       ((uiop:string-prefix-p "/api/room/" path)
        (values (let ((origin (%signed-in agent)))
