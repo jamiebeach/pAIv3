@@ -1179,6 +1179,27 @@ perception says someone is present, keeping every request it was sent."
       (is (equal '("Angel has it: the work happens, it's the reaching out that waits.") spoken)
           "only the reply written in light of it is said, once"))))
 
+(deftest a-route-named-for-an-origin-wins-and-the-rest-is-unchanged
+  ;; the operator, 2026-11-30: quiet thinking on the local model, work on the stronger one.
+  (with-temp-kernel (k)
+    (let ((pai-v3.mind::*thought-provider* nil) (op (obj "principal_type" "operator")))
+      (change-setting k "llm.profiles"
+                      (list (obj "name" "main" "base_url" "https://a.example/v1" "model" "big")
+                            (obj "name" "local" "base_url" "http://box/v1" "model" "small" "local" t))
+                      :origin op)
+      (change-setting k "llm.routes" (obj "default" (list (obj "profile" "main"))
+                                          "introspection" (list (obj "profile" "local"))
+                                          "reflection" (list (obj "profile" "local")))
+                      :origin op)
+      (flet ((model (origin)
+               (let ((th (thought-row k (request-thought k origin "x"))))
+                 (pai-v3.mind::provider-profile-model (pai-v3.mind::%consult-profile k th '())))))
+        (is (equal "small" (model "introspection")) "free time and quiet thinking go local")
+        (is (equal "small" (model "reflection")))
+        (is (equal "big" (model "docket")) "docket work stays on the stronger model")
+        (is (equal "big" (model "concern")))
+        (is (equal "big" (model "work")))))))
+
 (deftest a-board-photo-is-seen-through-the-room-vision-route
   ;; the operator, 2026-11-29: photos from the room's board go to the local model.
   (with-temp-kernel (k)

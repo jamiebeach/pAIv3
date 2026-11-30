@@ -78,6 +78,17 @@ sub-calls. Change budgets here, not per kind.")
           ((string= origin "work") "work")
           (t "thinking"))))
 
+(defun %purpose-for (kernel thought)
+  "The route THOUGHT uses: one named for its own origin when the operator has
+set one (\"introspection\", \"reflection\"...), else its purpose. So quiet
+thinking can go to a local model while docket work and concerns stay on the
+stronger one (the operator, 2026-11-30: a trial on Specter)."
+  (let ((origin (getf thought :origin))
+        (routes (setting kernel "llm.routes")))
+    (if (and (stringp origin) (hash-table-p routes) (obj-get routes origin))
+        origin
+        (%purpose thought))))
+
 (defparameter *step-text-limit* 12000
   "Characters per recorded step part; longer text is split, never cut (I9).")
 
@@ -1185,7 +1196,7 @@ the parent's tool result, which re-queues the parent."
 
 (defun %consult-profile (kernel thought images)
   "The profile THOUGHT's next step asks, given the IMAGES in front of it."
-  (let ((p (profile-for kernel (%purpose thought) (funcall *route-signals* kernel thought))))
+  (let ((p (profile-for kernel (%purpose-for kernel thought) (funcall *route-signals* kernel thought))))
     (cond
       ;; A glance at a room-board photo sees through the room-vision route when
       ;; one is set (the operator, 2026-11-29: the local model, so the photo stays on
