@@ -148,11 +148,26 @@ kernel that stopped answering leaves no frozen body behind."
           (when peer (%fleet-http kernel (third peer) "/room/heard" payload :peer-id member :read-timeout 10)))))
   "(lambda (kernel member payload)): push one thing heard or seen to MEMBER.")
 
+(define-setting "room.speech_jitter_seconds"
+  :type :integer :min 0 :max 30 :default 6 :group "Shared room"
+  :description "Speech reaches each agent after a random delay of up to this many seconds, so they do not all start answering the same line at once (the operator's page hears it at once). 0: no delay.")
+
 (defun %room-tell (kernel members payload)
   "Push PAYLOAD to each of MEMBERS; returns those it reached. Best effort,
-never queued: a member who cannot be reached simply misses it."
-  (loop for m in members
-        when (ignore-errors (funcall *room-deliver* kernel m payload) t) collect m))
+never queued: a member who cannot be reached simply misses it. Speech reaches
+each agent after her own random delay (room.speech_jitter_seconds), on its
+own thread, so the crew do not all start on a line at once and pile answers
+on answers (the operator, 2026-11-30: jitter, not wake limits); she is
+counted as reached when it is sent on its way."
+  (let ((jitter (or (ignore-errors (setting kernel "room.speech_jitter_seconds")) 0)))
+    (loop for m in members
+          when (if (and (plusp jitter) (equal (obj-get payload "kind") "said") (not (equal m +room-operator+)))
+                   (let ((delay (/ (random (* 1000 jitter)) 1000.0)) (deliver *room-deliver*))
+                     (bt:make-thread (lambda () (sleep delay) (ignore-errors (funcall deliver kernel m payload)))
+                                     :name "room-speech")
+                     t)
+                   (ignore-errors (funcall *room-deliver* kernel m payload) t))
+            collect m)))
 
 (defun %room-arrival (kernel member kind)
   "Everyone present is told who came in or went out: no one is ever in the

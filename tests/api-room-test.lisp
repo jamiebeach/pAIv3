@@ -11,6 +11,7 @@
   `(with-clock
      (with-temp-kernel (,k)
        (change-setting ,k "room.serve" t :origin *room-operator*)
+       (change-setting ,k "room.speech_jitter_seconds" 0 :origin *room-operator*)   ; deliveries observed in order
        (dolist (p '(("p-alpha" "Alpha") ("p-beta" "Beta") ("p-gamma" "Gamma")))
          (append! ,k "fleet.peer.joined" (obj "peer_id" (first p) "name" (second p) "address" "http://synthetic.invalid" "how" "test")))
        (let* ((,heard '())
@@ -42,6 +43,20 @@
                (sql-value (kernel-db k) "SELECT present FROM room_said ORDER BY event_id DESC LIMIT 1")))
     (is (not (sql-value (kernel-db k) "SELECT 1 FROM pragma_table_info('room_said') WHERE name='text' LIMIT 1"))
         "the projection keeps who heard a line, not the line")))
+
+(deftest speech-reaches-each-agent-after-her-own-small-delay
+  ;; the operator, 2026-11-30: jitter instead of wake limits.
+  (with-room (k heard)
+    (change-setting k "room.speech_jitter_seconds" 1 :origin *room-operator*)
+    (pai-v3.api::room-join k "p-alpha")
+    (pai-v3.api::room-join k "p-beta")
+    (pai-v3.api::room-join k "p-gamma")
+    (setf heard '())
+    (let ((res (pai-v3.api::room-say k "p-alpha" "Morning, both.")))
+      (is (equal 2 (length (obj-get res "heard_by"))) "both are counted as reached at once")
+      (is (zerop (count-if (lambda (h) (equal "Morning, both." (ignore-errors (obj-get (cdr h) "text")))) heard)) "but neither has it yet"))
+    (sleep 1.5)
+    (is (= 2 (count-if (lambda (h) (equal "Morning, both." (ignore-errors (obj-get (cdr h) "text")))) heard)) "each has it within the jitter")))
 
 (deftest no-one-outside-the-room-can-be-heard
   (with-room (k heard)
