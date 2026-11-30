@@ -466,6 +466,37 @@ for every signed call, which the stub answers."
         (signals pai-v3.api::room-error (pai-v3.api::room-glance k "p-alpha") "a failed render says so")
         (is (null pai-v3.api::*room-eye-busy*) "and frees the eyes for the next look")))))
 
+(deftest a-persistent-renderer-takes-looks-from-the-queue
+  ;; the operator, 2026-11-29: the ThinkStation's GPU renders looks; headless only when it is not there.
+  (with-room (k pushed)
+    (declare (ignorable pushed))
+    ;; Globals, not bindings: the renderer runs in another thread.
+    (clrhash pai-v3.api::*room-eye-last*)
+    (clrhash pai-v3.api::*room-eye-looks*)
+    (setf pai-v3.api::*room-eye-queue* '()
+          pai-v3.api::*room-eye-busy* nil
+          pai-v3.api::*room-eye-renderer-seen* (get-universal-time))
+    (progn
+      (pai-v3.api::room-join k "p-alpha")
+      ;; The renderer: takes the next look off the queue and answers it.
+      (let ((thread (bt:make-thread
+                     (lambda ()
+                       (loop repeat 50
+                             for tok = (bt:with-lock-held (pai-v3.api::*room-eye-lock*) (pop pai-v3.api::*room-eye-queue*))
+                             when tok do (bt:with-lock-held (pai-v3.api::*room-eye-lock*)
+                                           (setf (getf (gethash tok pai-v3.api::*room-eye-looks*) :result)
+                                                 (obj "image" "data:image/jpeg;base64,GPU" "looked_at" "board")))
+                                         (return)
+                             do (sleep 0.1))))))
+        (let ((res (pai-v3.api::room-glance k "p-alpha" "board")))
+          (bt:join-thread thread)
+          (is (equal "data:image/jpeg;base64,GPU" (obj-get res "image_data")) "the renderer's frame comes back")))
+      (is (null pai-v3.api::*room-eye-queue*) "nothing is left waiting")
+      (is (null pai-v3.api::*room-eye-busy*))
+      ;; A renderer gone quiet is not waited on.
+      (setf pai-v3.api::*room-eye-renderer-seen* (- (get-universal-time) 120))
+      (is (not (pai-v3.api::%room-eye-renderer-live-p)) "half a minute without asking: not live"))))
+
 (deftest room-bulletin-board-pins-photos-and-cards-and-serves-bytes-on-demand
   (with-room (k pushed)
     (let ((tiny-png "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII="))

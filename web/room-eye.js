@@ -1,16 +1,23 @@
-// One look through an agent's own eyes (Embodied Senses Tier B; the operator,
-// 2026-11-29). The room server opens this page in a headless browser with a
-// one-use token; it draws the room as it is now (board, window, radio, who is
-// here), turns her head toward what she asked to look at, renders one frame
-// from her head with RoomStage.firstPersonView, and hands the JPEG back.
-// Never a stream: one frame per look, and the page closes.
+// Looks through an agent's own eyes (Embodied Senses Tier B; the operator,
+// 2026-11-29). Two ways to run:
+//
+// - One look (?t=<token>&m=<member>&at=<thing>): the room server opens this in
+//   a headless browser on its own loopback; it draws the room as it is now,
+//   renders one frame from her head with RoomStage.firstPersonView, hands the
+//   JPEG back, and the browser closes.
+// - Persistent renderer (?mode=renderer#k=<key>): a browser with a real GPU
+//   (the ThinkStation) keeps the room loaded and takes looks from the room's
+//   queue, answering in well under a second. The key stays in the fragment,
+//   so it never reaches a server log. It never joins the room.
+//
+// Never a stream: one frame per look.
 import { RoomStage } from './room-3d.js';
 
 const params = new URLSearchParams(location.search);
-const token = params.get('t') || '';
-const member = params.get('m') || '';
-const at = (params.get('at') || '').trim().toLowerCase();
 const base = '/room-eye';
+const t0 = performance.now();
+const say = (what) => console.log(`[room-eye] ${Math.round(performance.now() - t0)}ms ${what}`);
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 
 // Where the room's things are, in metres on its floor (room-3d-scene.js,
 // room-3d-core.js COMMONS_SPOTS): what "look at" turns her head toward.
@@ -25,33 +32,18 @@ const TARGETS = {
   doorway: { x: 1.6, z: 1.2 }, door: { x: 1.6, z: 1.2 },
 };
 
-async function send(body) {
-  await fetch(`${base}/result?t=${encodeURIComponent(token)}`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
-  }).catch(() => {});
-  document.title = 'room-eye done';
+function makeStage(cred) {
+  const stage = new RoomStage({
+    canvas: document.getElementById('c'),
+    assetBase: `${base}/asset/${encodeURIComponent(cred)}`,
+    pinImageBase: `${base}/pin/${encodeURIComponent(cred)}`,
+  });
+  // No animation loop: one look needs one frame, plus a few steps to settle.
+  stage.running = false;
+  return stage;
 }
 
-const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
-
-const t0 = performance.now();
-const say = (what) => console.log(`[room-eye] ${Math.round(performance.now() - t0)}ms ${what}`);
-
-async function look() {
-  say('start');
-  const r = await fetch(`${base}/data?t=${encodeURIComponent(token)}`, { cache: 'no-store' });
-  if (!r.ok) throw new Error('no data for this look');
-  const data = await r.json();
-  say(`data: ${(data.avatars || []).length} avatars, ${((data.state || {}).pins || []).length} pins`);
-  const canvas = document.getElementById('c');
-  const stage = new RoomStage({
-    canvas,
-    assetBase: `${base}/asset/${encodeURIComponent(token)}`,
-    pinImageBase: `${base}/pin/${encodeURIComponent(token)}`,
-  });
-  // No animation loop: software rendering draws a frame slowly, and one look
-  // needs only one frame (plus a couple to settle bodies at their spots).
-  stage.running = false;
+async function applyData(stage, data) {
   const state = data.state || {};
   if (state.atmosphere && stage.setAtmosphere) stage.setAtmosphere(state.atmosphere);
   if (stage.setRadioOnAir) stage.setRadioOnAir(Boolean(state.radio && state.radio.headline));
@@ -60,23 +52,16 @@ async function look() {
   }
   if (stage.syncPins) stage.syncPins(state.pins || []);
   await stage.syncAvatars(data.avatars || []);
-  say('avatars synced');
+}
 
-  // Wait for her body (the eye is her head bone) and for photos to load.
-  const until = performance.now() + 20000;
-  while (performance.now() < until) {
-    const entry = stage.avatars.get(member);
-    if (entry && entry.vrm) break;
-    await sleep(250);
-  }
+function settle(stage, steps) {
+  for (let i = 0; i < steps; i++) stage._step(0.1, 0.1 * (i + 1));
+}
+
+// One frame from MEMBER's head, turned toward AT. Returns {jpeg, lookedAt}.
+function renderLook(stage, member, at) {
   const entry = stage.avatars.get(member);
-  if (!entry || !entry.vrm) throw new Error('her body did not load');
-  say('her body is here');
-  await sleep(1200);   // photos on the board and garments finish loading
-  stage._step(0.05, 0.05); stage._step(0.05, 0.1);   // settle bodies and poses
-  say('settled');
-
-  // Turn her head toward what she asked to look at: another member, or a thing.
+  if (!entry || !entry.vrm) throw new Error('her body is not loaded');
   let target = TARGETS[at] || null;
   if (!target && at) {
     for (const [id, other] of stage.avatars) {
@@ -89,14 +74,95 @@ async function look() {
   if (target) {
     const p = entry.vrm.scene.position;
     const want = Math.atan2(target.x - p.x, target.z - p.z);
-    let d = want - entry.vrm.scene.rotation.y;
-    d = Math.atan2(Math.sin(d), Math.cos(d));
-    entry.headGlanceYaw = d;   // turning the head (and, past the neck, the eyes) toward it
+    const d = want - entry.vrm.scene.rotation.y;
+    entry.headGlanceYaw = Math.atan2(Math.sin(d), Math.cos(d));   // turn her head toward it
   }
   const jpeg = stage.firstPersonView(member);
-  say(`rendered ${jpeg ? jpeg.length : 0} chars`);
   if (!jpeg) throw new Error('nothing rendered');
-  await send({ image: jpeg, looked_at: target ? at : '' });
+  return { jpeg, lookedAt: target ? at : '' };
 }
 
-look().catch((e) => send({ error: String((e && e.message) || e) }));
+async function post(token, extra, body) {
+  await fetch(`${base}/result?t=${encodeURIComponent(token)}${extra}`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+  }).catch(() => {});
+}
+
+// ---- One look, then the browser closes.
+async function oneLook() {
+  const token = params.get('t') || '';
+  const member = params.get('m') || '';
+  const at = (params.get('at') || '').trim().toLowerCase();
+  try {
+    say('start');
+    const r = await fetch(`${base}/data?t=${encodeURIComponent(token)}`, { cache: 'no-store' });
+    if (!r.ok) throw new Error('no data for this look');
+    const data = await r.json();
+    say(`data: ${(data.avatars || []).length} avatars, ${((data.state || {}).pins || []).length} pins`);
+    const stage = makeStage(token);
+    await applyData(stage, data);
+    const until = performance.now() + 20000;
+    while (performance.now() < until && !(stage.avatars.get(member) || {}).vrm) await sleep(250);
+    say('her body is here');
+    await sleep(1200);   // photos on the board and garments finish loading
+    settle(stage, 2);
+    const { jpeg, lookedAt } = renderLook(stage, member, at);
+    say(`rendered ${jpeg.length} chars`);
+    await post(token, '', { image: jpeg, looked_at: lookedAt });
+  } catch (e) {
+    await post(token, '', { error: String((e && e.message) || e) });
+  }
+  document.title = 'room-eye done';
+}
+
+// ---- The persistent renderer.
+async function renderer() {
+  const key = new URLSearchParams(location.hash.slice(1)).get('k') || '';
+  const headers = { 'X-PAI-Eye-Key': key };
+  let session = '', expires = 0, stage = null, synced = 0;
+  for (;;) {
+    try {
+      if (!session || performance.now() > expires) {
+        const h = await fetch(`${base}/renderer/hello`, { method: 'POST', headers });
+        if (!h.ok) throw new Error(`hello ${h.status}`);
+        const j = await h.json();
+        session = j.session;
+        expires = performance.now() + (j.expires_in - 60) * 1000;
+        stage = null;   // asset URLs carry the session: build afresh
+        say('session');
+      }
+      if (!stage || performance.now() - synced > 8000) {
+        const r = await fetch(`${base}/data?s=${encodeURIComponent(session)}`, { cache: 'no-store' });
+        if (r.ok) {
+          if (!stage) stage = makeStage(session);
+          await applyData(stage, await r.json());
+          settle(stage, 3);
+          synced = performance.now();
+        }
+      }
+      const n = await fetch(`${base}/renderer/next?s=${encodeURIComponent(session)}`, { headers, cache: 'no-store' });
+      if (n.status === 401) { session = ''; continue; }
+      const job = n.ok ? await n.json() : null;
+      if (!job || !job.token) continue;
+      say(`look by ${job.member}${job.at ? ' at ' + job.at : ''}`);
+      try {
+        // The room as it is this moment, then bodies settled where they are.
+        const r = await fetch(`${base}/data?s=${encodeURIComponent(session)}`, { cache: 'no-store' });
+        if (r.ok) { await applyData(stage, await r.json()); synced = performance.now(); }
+        const until = performance.now() + 8000;
+        while (performance.now() < until && !(stage.avatars.get(job.member) || {}).vrm) await sleep(100);
+        settle(stage, 10);
+        const { jpeg, lookedAt } = renderLook(stage, job.member, String(job.at || '').toLowerCase());
+        await post(job.token, `&s=${encodeURIComponent(session)}`, { image: jpeg, looked_at: lookedAt });
+        say(`rendered ${jpeg.length} chars`);
+      } catch (e) {
+        await post(job.token, `&s=${encodeURIComponent(session)}`, { error: String((e && e.message) || e) });
+      }
+    } catch (e) {
+      say(`waiting: ${(e && e.message) || e}`);
+      await sleep(5000);
+    }
+  }
+}
+
+if (params.get('mode') === 'renderer') renderer(); else oneLook();
