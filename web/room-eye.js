@@ -32,21 +32,26 @@ async function send(body) {
   document.title = 'room-eye done';
 }
 
-const frames = (n) => new Promise((res) => {
-  const step = () => (n-- <= 0 ? res() : requestAnimationFrame(step));
-  requestAnimationFrame(step);
-});
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+
+const t0 = performance.now();
+const say = (what) => console.log(`[room-eye] ${Math.round(performance.now() - t0)}ms ${what}`);
 
 async function look() {
+  say('start');
   const r = await fetch(`${base}/data?t=${encodeURIComponent(token)}`, { cache: 'no-store' });
   if (!r.ok) throw new Error('no data for this look');
   const data = await r.json();
+  say(`data: ${(data.avatars || []).length} avatars, ${((data.state || {}).pins || []).length} pins`);
   const canvas = document.getElementById('c');
   const stage = new RoomStage({
     canvas,
     assetBase: `${base}/asset/${encodeURIComponent(token)}`,
     pinImageBase: `${base}/pin/${encodeURIComponent(token)}`,
   });
+  // No animation loop: software rendering draws a frame slowly, and one look
+  // needs only one frame (plus a couple to settle bodies at their spots).
+  stage.running = false;
   const state = data.state || {};
   if (state.atmosphere && stage.setAtmosphere) stage.setAtmosphere(state.atmosphere);
   if (stage.setRadioOnAir) stage.setRadioOnAir(Boolean(state.radio && state.radio.headline));
@@ -55,17 +60,21 @@ async function look() {
   }
   if (stage.syncPins) stage.syncPins(state.pins || []);
   await stage.syncAvatars(data.avatars || []);
+  say('avatars synced');
 
   // Wait for her body (the eye is her head bone) and for photos to load.
   const until = performance.now() + 20000;
   while (performance.now() < until) {
     const entry = stage.avatars.get(member);
     if (entry && entry.vrm) break;
-    await frames(10);
+    await sleep(250);
   }
   const entry = stage.avatars.get(member);
   if (!entry || !entry.vrm) throw new Error('her body did not load');
-  await frames(45);   // let avatars settle at their spots and textures upload
+  say('her body is here');
+  await sleep(1200);   // photos on the board and garments finish loading
+  stage._step(0.05, 0.05); stage._step(0.05, 0.1);   // settle bodies and poses
+  say('settled');
 
   // Turn her head toward what she asked to look at: another member, or a thing.
   let target = TARGETS[at] || null;
@@ -85,6 +94,7 @@ async function look() {
     entry.headGlanceYaw = d;   // turning the head (and, past the neck, the eyes) toward it
   }
   const jpeg = stage.firstPersonView(member);
+  say(`rendered ${jpeg ? jpeg.length : 0} chars`);
   if (!jpeg) throw new Error('nothing rendered');
   await send({ image: jpeg, looked_at: target ? at : '' });
 }

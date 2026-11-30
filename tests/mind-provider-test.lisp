@@ -70,6 +70,21 @@
           "local and via_proxy: through the egress proxy")
       (is (null (private-asked (obj "name" "r" "base_url" "https://api/v1" "model" "m" "secret" "x"))) "remote: always the proxy"))))
 
+(deftest a-local-model-gets-one-system-message-first
+  ;; Qwen's template in llama.cpp refuses a system message anywhere but first.
+  (let ((out (pai-v3.mind::%system-first
+              (list (obj "role" "system" "content" "You are Alpha.")
+                    (obj "role" "system" "content" "Where you are: the room.")
+                    (obj "role" "user" "content" "Hello")
+                    (obj "role" "system" "content" "Allowance nearly spent.")
+                    (obj "role" "assistant" "content" "Hi.")))))
+    (is (= 4 (length out)))
+    (is (equal "system" (obj-get (first out) "role")))
+    (is (equal (format nil "You are Alpha.~%~%Where you are: the room.") (obj-get (first out) "content")) "the leading ones are one")
+    (is (= 1 (count "system" out :key (lambda (m) (obj-get m "role")) :test #'equal)) "and only one")
+    (is (equal "(System note) Allowance nearly spent." (obj-get (third out) "content")) "a later one stays in place as a note")
+    (is (equal "user" (obj-get (third out) "role")))))
+
 (deftest asking-again-happens-once-and-only-when-out-of-room
   (with-temp-kernel (k)
     (let* ((calls 0)

@@ -45,6 +45,8 @@
          "chromium" "--headless=new" "--no-sandbox" "--disable-dev-shm-usage" "--mute-audio"
          "--disable-extensions" "--no-first-run" "--hide-scrollbars"
          "--disable-crash-reporter" "--disable-breakpad"
+         ;; Its console and errors go to /tmp/room-eye.log, the last look's only.
+         "--enable-logging=stderr" "--v=0"
          "--use-angle=swiftshader" "--enable-unsafe-swiftshader" "--ignore-gpu-blocklist"
          "--window-size=800,600"
          ;; The page's scripts come from a CDN: that leaves through the egress
@@ -59,7 +61,7 @@
          "--proxy-bypass-list=127.0.0.1;localhost"
          (format nil "--user-data-dir=/tmp/room-eye-~a" (subseq url (- (length url) 8)))
          url)
-   :output nil :error-output nil))
+   :output nil :error-output "/tmp/room-eye.log" :if-error-output-exists :supersede))
 
 (defun room-glance (kernel member &optional at)
   "One look by MEMBER, present, through her own eyes, toward AT (a thing in the
@@ -154,10 +156,15 @@ Returns the body, or NIL when PATH is not one of them."
                 (peer (and look member (room-present-p k member) (fleet-peer k member))))
            (if (null peer)
                (no)
-               (multiple-value-bind (octets type)
-                   (%fleet-get-octets k peer (format nil "/room/asset?path=~a" (quri:url-encode (quri:url-decode file))))
-                 (setf (hunchentoot:content-type*) type)
-                 octets))))
+               (handler-case
+                   (multiple-value-bind (octets type)
+                       (%fleet-get-octets k peer (format nil "/room/asset?path=~a" (quri:url-encode (quri:url-decode file))))
+                     (setf (hunchentoot:content-type*) type)
+                     octets)
+                 (error (e)
+                   (format *error-output* "~&room-eye: asset ~a for ~a failed: ~a~%" file member e)
+                   (finish-output *error-output*)
+                   (reply 502 (obj "error" (princ-to-string e))))))))
         ((and (eq method :get) (uiop:string-prefix-p "/room-eye/pin/" path))
          (let* ((rest (subseq path (length "/room-eye/pin/")))
                 (s1 (position #\/ rest))

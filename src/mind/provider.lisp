@@ -222,6 +222,28 @@ Other servers (a local model) are sent no provider field at all."
       (setf (gethash "provider" body) policy)))
   body)
 
+(defun %system-first (messages)
+  "MESSAGES with every system message's content gathered into one leading
+system message, and any system message after the conversation began turned
+into a user message marked as a note, in place. Local chat templates (Qwen's
+in llama.cpp, LM Studio) refuse a system message anywhere but first
+(Specter's first look, 2026-11-29)."
+  (let ((lead '()) (rest '()) (begun nil))
+    (dolist (m messages)
+      (let ((role (obj-get m "role")))
+        (cond ((and (equal role "system") (not begun)) (push (obj-get m "content") lead))
+              ((equal role "system")
+               (let ((c (make-hash-table :test (hash-table-test m))))
+                 (maphash (lambda (k v) (setf (gethash k c) v)) m)
+                 (setf (gethash "role" c) "user"
+                       (gethash "content" c) (let ((x (obj-get m "content")))
+                                               (if (stringp x) (format nil "(System note) ~a" x) x)))
+                 (push c rest)))
+              (t (setf begun t) (push m rest)))))
+    (let ((texts (remove-if-not #'stringp (nreverse lead))))
+      (append (and texts (list (obj "role" "system" "content" (format nil "~{~a~^~%~%~}" texts))))
+              (nreverse rest)))))
+
 (defun %complete (kernel profile messages &key tools on-delta work-id (lane "background") grown)
   "Call PROFILE with MESSAGES (list of objects with role and content).
 Returns an object with \"content\", \"tool_calls\" and \"finish_reason\".
@@ -234,7 +256,7 @@ once with more room (GROWN marks that second ask)."
          (chars (%messages-chars messages))
          (estimate (estimate-tokens (make-string chars :initial-element #\x)))
          (body (json-encode (%with-data-policy profile (obj "model" (provider-profile-model profile)
-                                 "messages" messages
+                                 "messages" (if (provider-profile-local profile) (%system-first messages) messages)
                                  "tools" tools
                                  "max_tokens" (provider-profile-max-tokens profile)
                                  "temperature" (provider-profile-temperature profile)
