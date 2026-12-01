@@ -61,6 +61,40 @@
         (is (equal "waiting" (obj-get item "display_state")))
         (is (= 0 (obj-get item "steps")) "its allowance starts again")))))
 
+(deftest lifetime-trial-resumes-after-revisit-and-respects-older-parks
+  (with-docket (k)
+    (let ((old (open-one k "Already parked")))
+      (append! k "docket.parked" (obj "work_id" old "code" "steps-cap"))
+      (change-setting k "docket.max_item_steps" 0 :origin *operator*)
+      (let* ((id (open-one k "Continue the fixture"))
+             (first-run (quiet-tick k)))
+        (sql-exec (kernel-db k) "UPDATE docket_items SET steps=25 WHERE work_id=?1" id)
+        (sql-exec (kernel-db k) "UPDATE thoughts SET status='ended' WHERE id=?1" first-run)
+        (is (null (quiet-tick k)) "normal revisit interval still applies")
+        (sql-exec (kernel-db k) "UPDATE docket_items SET next_eligible_at='2000-01-01' WHERE work_id=?1" id)
+        (let ((resumed (quiet-tick k)))
+          (is (search "Continue the fixture" (getf (thought-row k resumed) :reason)))
+          (sql-exec (kernel-db k) "UPDATE docket_items SET microusd=150000 WHERE work_id=?1" id)
+          (sql-exec (kernel-db k) "UPDATE thoughts SET status='ended' WHERE id=?1" resumed))
+        (is (null (quiet-tick k)))
+        (advance 7200)
+        (is (null (quiet-tick k)) "spending the item budget prevents automatic re-entry")
+        (is (equal "cost-cap" (obj-get (pai-v3.mind::%docket-item k id) "parked_code")))
+        (is (search "only the operator can reopen" (docket-tool k "action" "list")))
+        (is (eq t (obj-get (pai-v3.mind::%docket-item k old) "parked")))))))
+
+
+(deftest due-free-time-can-take-a-turn-before-an-eligible-research-step
+  (with-docket (k)
+    (change-setting k "docket.max_item_steps" 0 :origin *operator*)
+    (open-one k "Score the synthetic control")
+    (change-setting k "quiet.free_time_minutes" 120 :origin *operator*)
+    (let ((first-run (quiet-tick k)))
+      (is (search "Free time." (getf (thought-row k first-run) :reason)))
+      (sql-exec (kernel-db k) "UPDATE thoughts SET status='ended' WHERE id=?1" first-run))
+    (is (search "Score the synthetic control" (getf (thought-row k (quiet-tick k)) :reason))
+        "after free time receives its turn the same item can be selected")))
+
 (deftest a-run-counts-its-steps-against-its-item
   (with-docket (k)
     (let ((id (open-one k "Counted")))
@@ -84,6 +118,7 @@
 
 (deftest a-run-pays-from-its-item-and-the-cost-cap-parks-it
   (with-docket (k)
+    (change-setting k "docket.max_item_steps" 0 :origin *operator*)
     (open-one k "Costly")
     (let* ((thought (quiet-tick k))
            (work (sql-value (kernel-db k) "SELECT id FROM v3_work WHERE handler=?1 AND entity=?2 LIMIT 1"

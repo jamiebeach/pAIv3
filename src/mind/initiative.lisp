@@ -67,8 +67,8 @@ For an operator need worth returning to, use carry (what it is, why it matters, 
           memories summary))
 
 (defun docket-work-prompt (id priority title purpose benefit next note steps cap)
-  (format nil "Quiet time. You are working on one of your maintained work items (~a, ~a priority):~%~%~a~%~%Purpose: ~a~%How it helps the operator: ~a~%Next useful step: ~a~@[~%Where you got to: ~a~]~%~%Spent so far: ~d of ~d model calls. Take the next useful step now, then use work_docket to record progress and the new next step, wait if needed, complete, or cancel. Read prior document revisions to resume rather than recreate work. If this work makes a document or card, use document to save an actual artifact and deliberately keep, deliver or abandon it. A description of what you would make is not the deliverable. Reconsider whether the result meets the operator's actual need; do not expand the task merely to stay busy."
-          id priority title purpose benefit next note steps cap))
+  (format nil "Quiet time. You are working on one of your maintained work items (~a, ~a priority):~%~%~a~%~%Purpose: ~a~%How it helps the operator: ~a~%Next useful step: ~a~@[~%Where you got to: ~a~]~%~%Spent so far: ~d model calls across sessions.~@[ Lifetime call limit: ~d.~] Take the next useful step now, then use work_docket to record progress and the new next step, wait if needed, complete, or cancel. Read prior document revisions to resume rather than recreate work. If this work makes a document or card, use document to save an actual artifact and deliberately keep, deliver or abandon it. A description of what you would make is not the deliverable. Reconsider whether the result meets the operator's actual need; do not expand the task merely to stay busy."
+          id priority title purpose benefit next note steps (and (plusp cap) cap)))
 
 (defun carried-consideration-prompt (item &optional kernel)
   (flet ((str (key) (let ((v (obj-get item key))) (and (stringp v) v))))

@@ -19,11 +19,11 @@
   :type :integer :min 1 :max 64 :default 3 :group "Work docket"
   :description "Most open (active or waiting, not parked) work items.")
 (define-setting "docket.max_item_steps"
-  :type :integer :min 1 :max 1000 :default 12 :group "Work docket"
-  :description "Most model calls one work item may spend across all its runs before it is parked.")
+  :type :integer :min 0 :max 1000 :default 12 :group "Work docket"
+  :description "Most model calls one work item may spend across all its runs before it is parked. Zero disables lifetime call-count parking.")
 (define-setting "docket.max_item_usd"
   :type :number :min 0 :max 100 :default 0.15d0 :group "Work docket"
-  :description "Most one work item may spend across all its runs before it is parked.")
+  :description "Most one work item may spend across all its runs before it is parked. Zero disables lifetime call-count parking.")
 (define-setting "docket.revisit_seconds"
   :type :integer :min 60 :max 604800 :default 1800 :group "Work docket"
   :description "How long after a run before an item may be worked on again, unless the run says otherwise.")
@@ -157,7 +157,7 @@
   (let ((max-steps (setting kernel "docket.max_item_steps"))
         (max-micro (round (* 1000000 (setting kernel "docket.max_item_usd")))))
     (dolist (item (%live-items kernel))
-      (let ((code (cond ((>= (obj-get item "steps") max-steps) "steps-cap")
+      (let ((code (cond ((and (plusp max-steps) (>= (obj-get item "steps") max-steps)) "steps-cap")
                         ((and (plusp max-micro) (>= (obj-get item "microusd") max-micro)) "cost-cap"))))
         (when code
           (append! kernel "docket.parked" (obj "work_id" (obj-get item "work_id") "code" code))
@@ -196,8 +196,8 @@
   :description "Keep work that should outlive this conversation: real goals that help the operator, worked on a step at a time
 in quiet time. action: open (title, purpose, operator_benefit, next_step, optionally priority normal|high), list,
 update (work_id, note: what was done, next_step), wait (work_id, note, next_step, revisit_after_seconds), complete
-(work_id, note), cancel (work_id, note). Open items are capped, and each item has a step and cost allowance; an item
-that spends it is parked until the operator reopens it. A parked item can only be completed or cancelled.
+(work_id, note), cancel (work_id, note). Open items are capped, and items have configured lifetime limits on calls and cost; an item
+that reaches an enabled limit is parked until the operator reopens it. A parked item can only be completed or cancelled.
 In the shared room only open is allowed: the item is worked on later in a thought of your own, and your docket is not read out where others can hear."
   :summary "Keep work that should outlive this conversation, and record progress on it."
   ;; The shared room too, open only (the operator, 2026-11-28: asked in the room for a
@@ -232,9 +232,13 @@ In the shared room only open is allowed: the item is worked on later in a though
               (let ((items (docket-items kernel)))
                 (if (null items) "No open work items."
                     (format nil "~{~a~^~%~}"
-                            (mapcar (lambda (i) (format nil "~a [~a, ~a, ~d calls] ~a~%  next: ~a"
+                            (mapcar (lambda (i) (format nil "~a [~a, ~a, ~d calls] ~a~%  next: ~a~%  ~a"
                                                         (obj-get i "work_id") (obj-get i "display_state") (obj-get i "priority")
-                                                        (obj-get i "steps") (obj-get i "title") (obj-get i "next_step")))
+                                                        (obj-get i "steps") (obj-get i "title") (obj-get i "next_step")
+                                                        (if (eq t (obj-get i "parked"))
+                                                            (format nil "~a; only the operator can reopen." (obj-get i "parked_code"))
+                                                            (format nil "Eligible from ~a, subject to quiet-time selection."
+                                                                    (obj-get i "next_eligible_at")))))
                                     items)))))
              ;; Say which id and why: one bare refusal for different causes was
              ;; read as one bug through five retries (v3-up6).
