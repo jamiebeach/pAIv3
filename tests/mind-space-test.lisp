@@ -205,6 +205,28 @@
           (is (equal "peers" (second (first mems))))
           (is (search "Beta" (third (first mems)))))))))
 
+(deftest a-reply-to-a-line-someone-else-holds-is-not-said
+  ;; the operator, 2026-11-30: the first to answer a line holds it.
+  (with-temp-kernel (k)
+    (set-body-pose k :place +shared-room-place+ :spot "centre" :activity "idle" :posture "standing" :gaze "aside")
+    (let* ((asked '()) (spoken '())
+           (*room-say-fn* (lambda (kk text &key answering)
+                            (declare (ignore kk))
+                            (push answering asked) (push text spoken)
+                            (obj "status" "floor-taken" "reason" "Aria has already answered that line." "by" "Aria")))
+           (turn (receive-turn k :channel "room" :audience +shared-room-audience+ :speaker "Operator"
+                                 :text "[stamp]: Always quiet in here" :origin (obj "principal_type" "peer" "said_by" "operator" "line_id" 51251)))
+           (tid (request-thought k "responding" "Operator spoke to you in the shared room." :channel "room"
+                                                                                           :audience +shared-room-audience+
+                                                                                           :source-event-id (event-id turn)))
+           (th (thought-row k tid)))
+      (is (eql 51251 (pai-v3.mind::%answering-line k th)) "she knows which room line she is answering")
+      (is (equal "stayed-quiet" (deliver-room-speech k th "Evening, Jamie.")) "a lost claim is a quiet turn")
+      (is (equal '(51251) asked) "and the room was told which line")
+      (is (sql-value (kernel-db k) "SELECT 1 FROM room_quiet_log WHERE kind='floor-taken' LIMIT 1") "the choice is kept like any other")
+      (is (not (sql-value (kernel-db k) "SELECT 1 FROM thoughts t JOIN thought_steps s ON s.thought_id=t.id WHERE t.id=?1 AND s.kind='reply' LIMIT 1" tid))
+          "nothing is recorded as said"))))
+
 (deftest a-room-line-heard-twice-is-heard-once
   ;; 2026-11-30: one line reached Angel three times and woke three replies.
   (with-temp-kernel (k)

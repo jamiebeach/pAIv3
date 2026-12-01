@@ -52,7 +52,9 @@ or else HOST (this request's, as host[:port]) on the room's port 8093."
                                     (prog1 (%room-call kernel "/room/join" (obj))
                                       (setf (gethash (kernel-agent-id kernel) *room-last-checkin*) (get-universal-time))))
       pai-v3.mind::*room-leave-fn* (lambda (kernel &key why) (declare (ignore why)) (%room-call kernel "/room/leave" (obj)))
-      pai-v3.mind::*room-say-fn* (lambda (kernel text) (%room-call kernel "/room/say" (obj "text" text)))
+      pai-v3.mind::*room-say-fn* (lambda (kernel text &key answering)
+                                   (%room-call kernel "/room/say"
+                                               (let ((o (obj "text" text))) (when answering (setf (gethash "answering" o) answering)) o)))
       pai-v3.mind::*room-leave-note-fn* (lambda (kernel text &key spot)
                                           (%room-call kernel "/room/note" (let ((o (obj "text" text))) (when spot (setf (gethash "spot" o) spot)) o)))
       pai-v3.mind::*room-read-note-fn* (lambda (kernel note-id) (%room-call kernel "/room/read-note" (obj "note_id" note-id)))

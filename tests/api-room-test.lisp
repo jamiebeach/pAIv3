@@ -61,6 +61,40 @@
       (is (equal '("p-beta" "p-gamma") (sort (mapcar #'car got) #'string<))
           "once each, to the right member: not twice to the last one (2026-11-30)"))))
 
+(deftest one-member-holds-each-line-and-a-named-one-is-held-for-her
+  ;; the operator, 2026-11-30: everyone hears, one holds the floor.
+  (with-room (k heard)
+    (pai-v3.api::room-join k pai-v3.api::+room-operator+)
+    (pai-v3.api::room-join k "p-alpha")
+    (pai-v3.api::room-join k "p-beta")
+    (pai-v3.api::room-join k "p-gamma")
+    (flet ((line-id (res) (declare (ignore res)) (sql-value (kernel-db k) "SELECT max(event_id) FROM room_said")))
+      ;; A line to the room: the first to answer holds it.
+      (pai-v3.api::room-say k pai-v3.api::+room-operator+ "Morning, all.")
+      (let ((line (line-id nil)))
+        (is (equal "said" (obj-get (pai-v3.api::room-say k "p-alpha" "Morning." :answering line) "status")) "the first answer is said")
+        (let ((second (pai-v3.api::room-say k "p-beta" "Morning too." :answering line)))
+          (is (equal "floor-taken" (obj-get second "status")) "the second is not")
+          (is (search "Alpha" (obj-get second "reason")) "and she is told who holds it"))
+        (is (equal "said" (obj-get (pai-v3.api::room-say k "p-alpha" "And one more thing." :answering line) "status"))
+            "the holder may say more")
+        (is (equal "said" (obj-get (pai-v3.api::room-say k "p-beta" "A new line of mine.") "status")) "a line answering nothing is free"))
+      ;; A line that names someone: held for her.
+      (pai-v3.api::room-say k pai-v3.api::+room-operator+ "Gamma, what do you think?")
+      (let ((line (line-id nil)))
+        (let ((other (pai-v3.api::room-say k "p-alpha" "I think so." :answering line)))
+          (is (equal "floor-taken" (obj-get other "status")) "someone else may not jump in first")
+          (is (search "Gamma" (obj-get other "reason"))))
+        (is (equal "said" (obj-get (pai-v3.api::room-say k "p-gamma" "Yes." :answering line) "status")) "the one named answers")
+        (let ((after (pai-v3.api::room-say k "p-alpha" "Agreed." :answering line)))
+          (is (equal "floor-taken" (obj-get after "status")) "and then it is held by her"))))
+    ;; Turned off, every answer is said.
+    (change-setting k "room.floor_claim" :false :origin *room-operator*)
+    (pai-v3.api::room-say k pai-v3.api::+room-operator+ "Another line.")
+    (let ((line (sql-value (kernel-db k) "SELECT max(event_id) FROM room_said")))
+      (is (equal "said" (obj-get (pai-v3.api::room-say k "p-alpha" "One." :answering line) "status")))
+      (is (equal "said" (obj-get (pai-v3.api::room-say k "p-beta" "Two." :answering line) "status"))))))
+
 (deftest no-one-outside-the-room-can-be-heard
   (with-room (k heard)
     (pai-v3.api::room-join k "p-beta")

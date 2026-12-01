@@ -624,6 +624,24 @@ interrupts active working/unfinished posture. Never runs on a clock or on moveme
       (cl-ppcre:scan (cl-ppcre:create-scanner +quiet-narration+ :case-insensitive-mode t) text)
     (and start (string-trim '(#\Space #\Newline #\Tab #\. #\( #\)) (subseq text end)))))
 
+(defun %answering-line (kernel thought)
+  "The room's id for the line that woke THOUGHT, or NIL when it was not a room line."
+  (let* ((source (getf thought :source-event-id))
+         (event (and (integerp source) (ignore-errors (event-by-id kernel source))))
+         (origin (and event (obj-get (event-payload event) "origin")))
+         (line (and (hash-table-p origin) (obj-get origin "line_id"))))
+    (and (or (integerp line) (and (stringp line) (plusp (length line)))) line)))
+
+(defun %say-to-room (kernel thought text)
+  "Say TEXT in the room, naming the line she is answering. Returns (values result error)."
+  (let ((answering (and thought (%answering-line kernel thought))))
+    (if answering
+        (%safe-room-call *room-say-fn* kernel text :answering answering)
+        (%safe-room-call *room-say-fn* kernel text))))
+
+(defun %floor-taken-p (res)
+  (and (hash-table-p res) (equal "floor-taken" (obj-get res "status"))))
+
 (defun deliver-room-speech (kernel thought text)
   "Called from THOUGHT.LISP ANSWER for responding room-audience thoughts.
 If stay_quiet was called on this thought, suppresses speech and returns
@@ -643,13 +661,20 @@ records reply.delivered under the room audience."
                                (if (plusp (length quiet)) quiet "chose not to speak") nil)
        "stayed-quiet")
       (t
-       (multiple-value-bind (res err) (%safe-room-call *room-say-fn* kernel trimmed)
-         (declare (ignore res))
-         (when err
-           (emit-percept kernel "room" "heard" "left" :subject "say-failed" :salience 0.4d0))
-         (deliver-reply kernel :channel "room" :audience (getf thought :audience)
-                        :text trimmed :in-reply-to tid)
-         "replied")))))
+       (multiple-value-bind (res err) (%say-to-room kernel thought trimmed)
+         (cond
+           ;; Someone else already holds this line: nothing is said, and the
+           ;; reason is kept like any other choice not to speak.
+           ((%floor-taken-p res)
+            (%record-quiet-decision kernel tid (getf thought :audience) "floor-taken"
+                                    (or (obj-get res "reason") "someone else answered that line") nil)
+            "stayed-quiet")
+           (t
+            (when err
+              (emit-percept kernel "room" "heard" "left" :subject "say-failed" :salience 0.4d0))
+            (deliver-reply kernel :channel "room" :audience (getf thought :audience)
+                           :text trimmed :in-reply-to tid)
+            "replied")))))))
 
 (setf *room-answer-hook* #'deliver-room-speech)
 
@@ -1022,15 +1047,19 @@ turned-p)."
                   (format nil "Not said: that is too long for one turn in the room (~d characters; ~d at most). Say it in a few sentences, the one thing that matters most." (length text) most))
                  ((%quiet-narration text) "Not said: to stay quiet, call stay_quiet instead of saying so.")
                  (t
-                   (multiple-value-bind (res err) (%safe-room-call *room-say-fn* kernel text)
-                     (if err
-                         (format nil "Could not speak in the room: ~a" err)
+                   (multiple-value-bind (res err) (%say-to-room kernel (and thought-id (thought-row kernel thought-id)) text)
+                     (cond
+                       (err (format nil "Could not speak in the room: ~a" err))
+                       ((%floor-taken-p res)
+                        (format nil "Not said: ~a If you have something to add that they have not said, say it after they have spoken; otherwise call stay_quiet."
+                                (or (obj-get res "reason") "someone else answered that line.")))
+                       (t
                          (let ((heard-by (and (hash-table-p res) (obj-get res "heard_by"))))
                            (deliver-reply kernel :channel "room" :audience +shared-room-audience+
                                           :text text :in-reply-to thought-id)
                            (if (and (listp heard-by) heard-by)
                                (format nil "Said in the shared room (heard by ~d present)." (length heard-by))
-                               "Said in the shared room (no one else was present to hear)."))))))))))
+                               "Said in the shared room (no one else was present to hear).")))))))))))
 
 (define-tool "stay_quiet"
   :description "Choose not to speak on this room turn (for example, when someone addressed another member directly). Records your short reason and the live room snapshot for audit, and ends the turn without speaking aloud."

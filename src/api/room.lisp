@@ -179,20 +179,75 @@ room unseen, the operator included (the operator, 2026-11-27)."
               (obj "kind" kind "room" (setting kernel "room.name") "member" member
                    "name" (%room-member-name kernel member) "at" (now-iso8601))))
 
-(defun room-say (kernel speaker text)
+(define-setting "room.floor_claim"
+  :type :boolean :default t :group "Shared room"
+  :description "One answer per line: the first member to answer a line in the room holds it, and another's answer to the same line is not said (she is told who has it). A line that names someone is held for her for room.floor_hold_seconds. Everyone still hears every line.")
+(define-setting "room.floor_hold_seconds"
+  :type :integer :min 0 :max 600 :default 60 :group "Shared room"
+  :description "How long a line that names a member in the room is held for her to answer first. 0: no hold.")
+
+;;; The floor (the operator, 2026-11-30, from how people take turns: everyone
+;;; hears, one holds the floor). Ephemeral and in memory: a restart forgets it,
+;;; which only means the next line starts fresh.
+
+(defvar *room-floor-lock* (bt:make-lock "room-floor"))
+(defvar *room-floor-lines* (make-hash-table :test 'equal)
+  "Line id -> (:addressed (member ...) :at universal-time :claimed-by member-or-nil).")
+
+(defun %room-floor-prune ()
+  (let ((cutoff (- (get-universal-time) 900)))
+    (maphash (lambda (k v) (when (< (getf v :at) cutoff) (remhash k *room-floor-lines*))) *room-floor-lines*)))
+
+(defun %room-addressed (members text speaker)
+  "The members (not SPEAKER) whose name TEXT uses as a word."
+  (loop for (member name) in members
+        when (and (stringp name) (plusp (length name)) (not (equal member speaker)) (not (equal member +room-operator+))
+                  (cl-ppcre:scan (format nil "(?i)\\b~a\\b" (cl-ppcre:quote-meta-chars name)) text))
+          collect member))
+
+(defun %room-floor-register (line-id addressed)
+  (bt:with-lock-held (*room-floor-lock*)
+    (%room-floor-prune)
+    (setf (gethash line-id *room-floor-lines*) (list :addressed addressed :at (get-universal-time) :claimed-by nil))))
+
+(defun %room-floor-claim (kernel speaker answering)
+  "Whether SPEAKER may answer line ANSWERING: (values t) and the claim is hers,
+or (values nil reason-text who). Atomic: two answering at once cannot both win."
+  (if (or (null answering) (not (eq t (setting kernel "room.floor_claim"))))
+      t
+      (bt:with-lock-held (*room-floor-lock*)
+        (let ((line (gethash answering *room-floor-lines*)))
+          (cond
+            ((null line) t)                              ; an old line, or one this room has not seen: no floor to hold
+            ((and (getf line :claimed-by) (not (equal (getf line :claimed-by) speaker)))
+             (let ((who (%room-member-name kernel (getf line :claimed-by))))
+               (values nil (format nil "~a has already answered that line." who) who)))
+            ((and (getf line :addressed) (not (member speaker (getf line :addressed) :test #'equal))
+                  (< (- (get-universal-time) (getf line :at)) (or (setting kernel "room.floor_hold_seconds") 0)))
+             (let ((names (format nil "~{~a~^ and ~}" (mapcar (lambda (m) (%room-member-name kernel m)) (getf line :addressed)))))
+               (values nil (format nil "That line was for ~a, who answers first." names) names)))
+            (t (setf (getf line :claimed-by) speaker (gethash answering *room-floor-lines*) line) t))))))
+
+(defun room-say (kernel speaker text &key answering)
   "SPEAKER, present, says TEXT. It is recorded with who was present and pushed
-to each of them but the speaker; returns who it reached. Nothing serves it again."
+to each of them but the speaker; returns who it reached. Nothing serves it again.
+ANSWERING is the id of the line being answered: one member holds each line."
   (unless (room-present-p kernel speaker)
     (%room-refuse "You are not in ~a, so no one there can hear you." (setting kernel "room.name")))
   (unless (and (stringp text) (plusp (length (string-trim " " text))))
     (%room-refuse "Say something."))
   (when (> (length text) *room-say-most*)
     (%room-refuse "That is too long to say at once (~d characters at most)." *room-say-most*))
-  (let* ((present (mapcar #'first (room-present kernel)))
+  (multiple-value-bind (free reason who) (%room-floor-claim kernel speaker answering)
+    (unless free
+      (return-from room-say (obj "status" "floor-taken" "reason" reason "by" who))))
+  (let* ((members (room-present kernel))
+         (present (mapcar #'first members))
          (event (append! kernel "room.said" (obj "speaker" speaker "name" (%room-member-name kernel speaker)
                                                  "text" text "present" present)))
          (line (obj "kind" "said" "room" (setting kernel "room.name") "speaker" speaker "name" (%room-member-name kernel speaker)
                     "text" text "at" (event-at event) "line_id" (event-id event))))
+    (%room-floor-register (event-id event) (%room-addressed members text speaker))
     (obj "status" "said" "heard_by" (%room-tell kernel (remove speaker present :test #'string=) line))))
 
 ;;; Notes
@@ -425,7 +480,7 @@ ambient light/weather, and passive radio headline metadata. Never anything that 
           ((string= path "/room/join") (reply 200 (room-join kernel member)))
           ((string= path "/room/leave") (reply 200 (room-leave kernel member)))
           ((string= path "/room/here") (reply 200 (room-here kernel member)))
-          ((string= path "/room/say") (reply 200 (room-say kernel member (obj-get args "text"))))
+          ((string= path "/room/say") (reply 200 (room-say kernel member (obj-get args "text") :answering (obj-get args "answering"))))
           ((string= path "/room/note") (reply 200 (room-leave-note kernel member (obj-get args "text") :spot (obj-get args "spot"))))
           ((string= path "/room/read-note") (reply 200 (room-read-note kernel member (obj-get args "note_id"))))
           ((string= path "/room/take-note") (reply 200 (room-take-note kernel member (obj-get args "note_id"))))
