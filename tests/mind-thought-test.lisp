@@ -1234,6 +1234,26 @@ perception says someone is present, keeping every request it was sent."
       (run-until-idle k)
       (is (= 1 (getf (thought-row k id) :model-calls)) "no commitment, no check"))))
 
+(deftest updating-the-item-that-holds-a-promise-counts-as-carrying-it
+  ;; Specter, 2026-12-01: only `open` counted, so updating the item that already
+  ;; held the promise was sent back every turn and her replies filled with docket talk.
+  (with-thinking (k)
+    (let ((id (request-thought k "private" "SYNTHETIC promise")))
+      (flet ((carried (tool args)
+               (pai-v3.mind::%record-text k id "tool_call" "" "tool" tool "call_id" (format nil "c~a" (random 100000)) "arguments" args)
+               (pai-v3.mind::%opened-docket-p k id)))
+        (is (not (pai-v3.mind::%opened-docket-p k id)) "nothing yet")
+        (is (not (carried "work_docket" "{\"action\":\"list\"}")) "a list carries nothing")
+        (is (not (carried "carry" "{\"action\":\"list\"}")) "nor does listing carried items")
+        (is (carried "work_docket" "{\"action\":\"update\",\"work_id\":\"w-x\",\"next_step\":\"report at 3:30\"}")
+            "updating the item that holds the promise carries it")))
+    (let ((id (request-thought k "private" "SYNTHETIC opened")))
+      (pai-v3.mind::%record-text k id "tool_call" "" "tool" "work_docket" "call_id" "c1" "arguments" "{\"action\":\"open\",\"what\":\"x\"}")
+      (is (pai-v3.mind::%opened-docket-p k id) "opening still counts"))
+    (let ((id (request-thought k "private" "SYNTHETIC carried")))
+      (pai-v3.mind::%record-text k id "tool_call" "" "tool" "carry" "call_id" "c1" "arguments" "{\"action\":\"add\",\"what\":\"x\"}")
+      (is (pai-v3.mind::%opened-docket-p k id) "adding a carried item counts"))))
+
 (deftest a-board-photo-is-seen-through-the-room-vision-route
   ;; the operator, 2026-11-29: photos from the room's board go to the local model.
   (with-temp-kernel (k)

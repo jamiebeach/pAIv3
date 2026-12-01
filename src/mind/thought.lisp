@@ -518,13 +518,17 @@ returns true, or returns NIL to let the thought go on (fastpath.lisp).")
                         "It commits to nothing beyond this turn.")))
 
 (defparameter +commit-nudge+
-  "Your reply commits you to work beyond this turn, but nothing in this thought carries it: when this turn ends, nothing brings you back to it. That reply has not been sent yet. If you mean it, open a work_docket item for it now (what, why, the first next step), then send the reply; if you don't, say plainly in the reply that you won't. Do not mention this check.")
+  "Your reply commits you to work beyond this turn, but nothing in this thought carries it: when this turn ends, nothing brings you back to it. That reply has not been sent yet. If you mean it, open a work_docket item for it now (what, why, the first next step), or update the one that already holds it, then send the reply; if you don't, say plainly in the reply that you won't. Do not mention this check, and do not mention the docket, ids or bookkeeping in the reply: speak to them as yourself, in your own words.")
 
 (defun %opened-docket-p (kernel thought-id)
-  "Whether THOUGHT-ID opened a work_docket item."
+  "Whether THOUGHT-ID already carried its commitment: opened, updated or set
+waiting a work_docket item, or added to or revised a carried item. Only `open`
+used to count, so an agent who correctly updated the item that already held
+the promise was nudged again every turn and her replies filled with docket
+talk (Specter, 2026-12-01)."
   (sql-value (kernel-db kernel)
-             "SELECT 1 FROM thought_steps WHERE thought_id=?1 AND kind='tool_call' AND tool='work_docket' AND arguments LIKE ?2 LIMIT 1"
-             thought-id "%\"open\"%"))
+             "SELECT 1 FROM thought_steps WHERE thought_id=?1 AND kind='tool_call' AND ((tool='work_docket' AND (arguments LIKE '%\"open\"%' OR arguments LIKE '%\"update\"%' OR arguments LIKE '%\"wait\"%')) OR (tool='carry' AND (arguments LIKE '%\"add\"%' OR arguments LIKE '%\"revise\"%'))) LIMIT 1"
+             thought-id))
 
 (defparameter +absence-question+
   (obj "type" "score"
