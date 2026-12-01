@@ -395,6 +395,8 @@ Anything the operator can change about the agent, they can change there.
 
 ## 16. Scenarios (acceptance)
 
+The [continued-experience outcomes](continued-experience-outcomes.md) extend these scenarios across sittings, relationships and longer projects, with a scorecard for regular review.
+
 The design is accepted when each scenario works end to end. Names are the
 operator (Sam) and the agent (Alpha); a peer agent is Beta.
 
