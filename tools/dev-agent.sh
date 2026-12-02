@@ -24,7 +24,10 @@
 # Which container, volume and agent folder: the file PAI_DEV_ENV names
 # (default private/dev-agent.env) when it exists (PAI_DEV_NAME, PAI_DEV_VOLUME,
 # PAI_DEV_DIR, PAI_DEV_PORT, and PAI_DEV_ARGS for extra docker options), else
-# these defaults.
+# these defaults. PAI_DEV_NETWORK=pai-internal makes `create` put the agent on
+# the network with no route out (bead v3-r2j.1): no published port, since
+# pai-gateway publishes it and forwards to the agent, and the egress proxy is
+# its only way to the internet.
 set -eu
 export MSYS_NO_PATHCONV=1
 cd "$(dirname "$0")/.."
@@ -39,6 +42,11 @@ volume=${PAI_DEV_VOLUME:-pai-dev-home}
 agent_dir=${PAI_DEV_DIR:-/home/pai/agent}
 port=${PAI_DEV_PORT:-8090}
 extra=${PAI_DEV_ARGS:-}
+if [ -n "${PAI_DEV_NETWORK:-}" ]; then
+  placement="--network $PAI_DEV_NETWORK"
+else
+  placement="-p 127.0.0.1:$port:$port"
+fi
 load='(push #p"/home/pai/v3/" asdf:*central-registry*)'
 
 copy_source() {
@@ -61,7 +69,7 @@ case "${1:-}" in
   create)
     copy_source
     docker rm -f "$name" >/dev/null 2>&1 || true
-    docker create --name "$name" --restart unless-stopped -p 127.0.0.1:$port:$port $extra \
+    docker create --name "$name" --restart unless-stopped $placement $extra \
       -e HOME=/home/pai -w /home/pai -v "$volume:/home/pai" "$image" \
       sbcl --dynamic-space-size 2048 --noinform --non-interactive \
         --load /opt/quicklisp/setup.lisp --eval "$load" \
