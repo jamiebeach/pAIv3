@@ -393,7 +393,10 @@ async def handle(reader, writer):
                 up_r, up_w = await asyncio.wait_for(asyncio.open_connection(addr, port), 15)
                 break
             except (OSError, asyncio.TimeoutError) as e:
-                entry["error"] = f"connect failed: {e}"
+                # A timeout's message is empty; say what happened, and keep
+                # each address's failure, not only the last one's.
+                why = str(e) or type(e).__name__
+                entry["error"] = (entry["error"] + "; " if "error" in entry else "connect failed: ") + f"{addr}: {why}"
         if up_w is None:
             writer.write(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             return
