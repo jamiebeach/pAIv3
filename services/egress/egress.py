@@ -345,7 +345,14 @@ async def handle(reader, writer):
             host, port = host.strip("[]"), int(port or 443)
             path = None
         else:
+            # A forward proxy is sent the whole URL (absolute form), but some
+            # clients send only the path and name the host in Host: the
+            # agents' plain-http fetches did, and were refused with a 400 that
+            # was never logged (2026-12-02, all three seats).
+            if target.startswith("/") and headers.get("host"):
+                target = "http://" + headers["host"] + target
             if not target.lower().startswith("http://"):
+                entry.update({"host": "?", "decision": "deny", "reason": f"not a proxy request: {target[:80]}"})
                 writer.write(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
                 return
             rest = target[7:]
