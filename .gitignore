@@ -7,3 +7,4 @@ __pycache__/
 dist/
 services/relay-hub/.wrangler/
 /services/gateway/config-specter.json
+/services/gateway/config-internal.json
