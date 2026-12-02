@@ -39,10 +39,31 @@ METADATA = {"169.254.169.254", "fd00:ec2::254", "100.100.100.200"}
 LOG_MOST = 50 * 1024 * 1024
 HEAD_MOST = 64 * 1024
 
+# Shared hosts serve everyone's files, so a malware list naming one of them
+# names one file on it, not the host. A host-level deny there would block the
+# whole service: on Specter's dry run (Dec 2026) the only list hits on real
+# traffic were github.com, api.github.com and raw.githubusercontent.com. Lists
+# never deny these or names under them; the config's "shared_hosts" replaces
+# this default.
+SHARED_HOSTS = {
+    "github.com", "githubusercontent.com", "githubassets.com", "gitlab.com", "bitbucket.org",
+    "google.com", "googleapis.com", "googleusercontent.com", "gstatic.com",
+    "amazonaws.com", "cloudfront.net", "azureedge.net", "blob.core.windows.net",
+    "dropbox.com", "dropboxusercontent.com", "onedrive.live.com", "1drv.ms", "sharepoint.com",
+    "archive.org", "cloudflare.com", "workers.dev", "pages.dev", "discordapp.com", "discord.com",
+}
+
 config = {}
 pins = {}
 denied_hosts = {}            # host -> list name
 drop_nets = []               # ip_network
+
+
+def shared(host):
+    """Whether HOST is a shared host or a name under one."""
+    names = set(config.get("shared_hosts", SHARED_HOSTS))
+    labels = host.split(".")
+    return any(".".join(labels[i:]) in names for i in range(len(labels) - 1))
 
 
 def log(entry):
@@ -112,7 +133,7 @@ API_KINDS = {"urlhaus_api": urlhaus_api, "threatfox_api": threatfox_api}
 def load_lists():
     """Fetch the lists, keeping the last good copy on disk when a fetch fails."""
     global denied_hosts, drop_nets
-    hosts, nets, counts = {}, [], {}
+    hosts, nets, counts = {}, [], {"shared hosts not denied": 0}
     lists_dir = os.path.join(config["data_dir"], "lists")
     os.makedirs(lists_dir, exist_ok=True)
 
@@ -180,6 +201,9 @@ def load_lists():
             except ValueError:
                 pass
     counts["spamhaus-drop"] = len(nets) - listed_ips
+    for h in [h for h in hosts if shared(h)]:
+        del hosts[h]
+        counts["shared hosts not denied"] += 1
     denied_hosts, drop_nets = hosts, nets
     log({"ts": time.time(), "event": "lists", "counts": counts})
     print("lists loaded:", counts, flush=True)
@@ -251,7 +275,11 @@ async def judge(host, port):
     try:
         infos = await asyncio.get_running_loop().getaddrinfo(host, port, type=socket.SOCK_STREAM)
     except OSError:
-        return "does not resolve (Quad9 refuses known-malware names)", []
+        # Quad9 refuses known-malware names, but most names that fail here
+        # simply do not exist or failed to resolve this once (archive.org,
+        # openrouter.ai and university sites on Specter's dry run), so the
+        # reason does not claim malware.
+        return "does not resolve", []
     addrs = sorted({i[4][0] for i in infos})
     for a in addrs:
         why = bad_address(a)
