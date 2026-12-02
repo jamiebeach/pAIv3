@@ -103,15 +103,31 @@
                                                   (values 200 nil (thinking-only 4096 485))))))
       (signals provider-failure (complete k p (user "hi")))
       (is (= 2 calls) "out of room with nothing to show is asked again, however the tokens went (bead v3-81b)"))
-    (let* ((calls 0)
+    ;; v3-az3: a model that ends on its own with nothing ("Done. The draft is
+    ;; queued", thinking it had acted) is asked once more and told so.
+    (let* ((calls 0) (bodies '())
            (p (make-provider-profile :name "voice" :base-url "http://fake" :model "m1" :max-tokens 8192
                                      :transport (lambda (url headers body &key stream-fn timeout allow-private)
-                                                  (declare (ignore url headers body stream-fn timeout allow-private))
+                                                  (declare (ignore url headers stream-fn timeout allow-private))
                                                   (incf calls)
+                                                  (push body bodies)
                                                   (values 200 nil (json-encode (obj "choices" (list (obj "message" (obj "content" "") "finish_reason" "stop"))
                                                                                     "usage" (obj "prompt_tokens" 100 "completion_tokens" 3 "cost" 0.0001))))))))
       (signals provider-failure (complete k p (user "hi")))
-      (is (= 1 calls) "an empty answer that ended on its own is not asked again"))))
+      (is (= 2 calls) "an empty answer that ended on its own is asked again once, never in a loop")
+      (is (search "without a reply and without a tool call" (first bodies)) "and the second ask says it said nothing")
+      (is (not (search "without a reply" (second bodies))) "the first ask is untouched"))
+    (flet ((failed () (or (sql-value (kernel-db k) "SELECT count(*) FROM pai_events WHERE agent_id=?1 AND event_type=?2 LIMIT 1" "test-agent" "provider.call.failed") 0)))
+      (let* ((calls 0) (before (failed))
+             (p (make-provider-profile :name "voice" :base-url "http://fake" :model "m1" :max-tokens 8192
+                                       :transport (lambda (url headers body &key stream-fn timeout allow-private)
+                                                    (declare (ignore url headers body stream-fn timeout allow-private))
+                                                    (incf calls)
+                                                    (values 200 nil (if (= calls 1)
+                                                                        (json-encode (obj "choices" (list (obj "message" (obj "content" "") "finish_reason" "stop"))))
+                                                                        (ok-body "Here it is.")))))))
+        (is (equal "Here it is." (obj-get (complete k p (user "hi")) "content")) "the second ask's answer is the turn's")
+        (is (= (1+ before) (failed)) "and the empty first answer stays on the record")))))
 
 (deftest openrouter-is-told-to-use-only-providers-that-keep-nothing
   ;; operator, 2026-11-22: a provider OpenRouter routed Alpha to was compromised.

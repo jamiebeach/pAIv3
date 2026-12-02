@@ -198,6 +198,8 @@ exact exchange of a completed call for the observability page.")
 (defparameter *room-to-answer-factor* 4
   "When a model spends its whole output allowance thinking, ask again once with this many times the allowance.")
 (defparameter *room-to-answer-ceiling* 65536 "...but never more than this many output tokens.")
+(defparameter +nothing-said-note+
+  "(System note) Your last turn ended without a reply and without a tool call, so nothing you meant to do has happened yet. Do it now: make the call, or write the reply.")
 
 (defun %openrouter-p (profile)
   (let ((url (or (provider-profile-base-url profile) "")))
@@ -390,17 +392,27 @@ once with more room (GROWN marks that second ask)."
               ;; however the tokens went. Counting only replies that were 90%
               ;; reasoning left one that streamed its tokens under a field we do
               ;; not read failing for good (bead v3-81b).
-              (if (and (not grown) (equal finish "length")
-                       (< (provider-profile-max-tokens profile) *room-to-answer-ceiling*))
-                  (progn
-                    (handler-case (fail :model status (format nil "~a; retried with ~dx the room" why *room-to-answer-factor*))
-                      (provider-failure () nil))
-                    (let ((roomier (copy-provider-profile profile)))
-                      (setf (provider-profile-max-tokens roomier)
-                            (min *room-to-answer-ceiling* (* *room-to-answer-factor* (provider-profile-max-tokens profile))))
-                      (return-from %complete
-                        (%complete kernel roomier messages :tools tools :on-delta on-delta :work-id work-id :lane lane :grown t))))
-                  (fail :model status why))))
+              (cond ((and (not grown) (equal finish "length")
+                          (< (provider-profile-max-tokens profile) *room-to-answer-ceiling*))
+                     (handler-case (fail :model status (format nil "~a; retried with ~dx the room" why *room-to-answer-factor*))
+                       (provider-failure () nil))
+                     (let ((roomier (copy-provider-profile profile)))
+                       (setf (provider-profile-max-tokens roomier)
+                             (min *room-to-answer-ceiling* (* *room-to-answer-factor* (provider-profile-max-tokens profile))))
+                       (return-from %complete
+                         (%complete kernel roomier messages :tools tools :on-delta on-delta :work-id work-id :lane lane :grown t))))
+                    ;; Ended on its own with nothing said and no call: the model
+                    ;; thought it had already acted ("Done. The draft is queued")
+                    ;; and stopped (Specter on the local Qwen, v3-az3; Aria on glm,
+                    ;; v3-vpp). Asked again once, told it said nothing; the
+                    ;; failure stays on the record.
+                    ((and (not grown) (equal finish "stop"))
+                     (handler-case (fail :model status (format nil "~a; asked again to answer" why))
+                       (provider-failure () nil))
+                     (return-from %complete
+                       (%complete kernel profile (append messages (list (obj "role" "user" "content" +nothing-said-note+)))
+                                  :tools tools :on-delta on-delta :work-id work-id :lane lane :grown t)))
+                    (t (fail :model status why)))))
           (let* ((prompt (or (obj-get usage "prompt_tokens") 0))
                  (completion (or (obj-get usage "completion_tokens") 0))
                  (cached (let* ((details (obj-get usage "prompt_tokens_details"))

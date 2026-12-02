@@ -98,7 +98,7 @@
            (loop-call (obj "content" "thinking" "tool_calls"
                            (list (obj "id" "c" "type" "function"
                                       "function" (obj "name" "clock" "arguments" "{}")))))
-           (*script* (list loop-call loop-call (obj "content" "")))
+           (*script* (list loop-call loop-call (obj "content" "") (obj "content" "")))
            (id (request-thought k "private" "ruminate")))
       (run-until-idle k)
       (is (equal "parked" (getf (thought-row k id) :status)))
@@ -334,7 +334,7 @@
 (deftest exhausted-model-failures-mark-the-thought-failed
   (with-thinking (k)
     (let* ((empty (obj "content" ""))
-           (*script* (list empty empty empty empty))
+           (*script* (list empty empty empty empty empty empty empty empty)) ; each empty answer is asked twice (v3-az3)
            (id (request-thought k "private" "keeps producing nothing")))
       (loop repeat 6 do (run-until-idle k) (advance 7200))
       (is (equal "failed" (getf (thought-row k id) :status)) "dead-lettered work marks the thought")
