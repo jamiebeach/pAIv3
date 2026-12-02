@@ -24,7 +24,8 @@
            ("in_reply_to" :integer :optional)
            ("interrupted" :boolean :optional)    ; partial reply kept (EXT-3)
            ("interim" :boolean :optional)       ; said between steps; the turn goes on
-           ("canned" :boolean :optional))       ; answered without a thought (fastpath.lisp)
+           ("canned" :boolean :optional)        ; answered without a thought (fastpath.lisp)
+           ("time_echo_stripped" :boolean :optional)) ; a copied turn-time tail was cut (v3-3ki)
   :max-bytes 131072)
 
 (define-event-type "dialogue.overheard"
@@ -38,7 +39,8 @@
   :schema (("channel" :string)
            ("audience" :string)
            ("text" :string)
-           ("importance" :string)))
+           ("importance" :string)
+           ("time_echo_stripped" :boolean :optional)))
 
 (defun %clock-label (iso)
   "2026-10-12T08:05:00Z -> 2026-10-12 08:05"
@@ -145,19 +147,27 @@ operator's own turns: Wed 2026-11-25 21:01 EST (the operator, 2026-11-26: the tw
 differed, and a date-less stamp could not tell this Thursday from last)."
   (local-stamp kernel iso))
 
+(defun %echo-stripped (text)
+  "TEXT without a copied turn-time tail, and whether one was cut. The record
+says when it was, so how often a reply copies the stamp can be counted
+(Angel, v3-3ki: the guard cut silently and left no trace of what it caught)."
+  (let ((clean (strip-turn-time-echo text)))
+    (values clean (and (stringp text) (string/= clean text) t))))
+
 (defun deliver-reply (kernel &key channel audience text in-reply-to interrupted interim canned)
-  (setf text (strip-turn-time-echo text))
-  (append! kernel "reply.delivered"
-           (obj "channel" channel "audience" audience "text" text
-                "in_reply_to" in-reply-to "interrupted" (and interrupted t) "interim" (and interim t)
-                "canned" (and canned t))
-           :caused-by in-reply-to))
+  (multiple-value-bind (text stripped) (%echo-stripped text)
+    (append! kernel "reply.delivered"
+             (obj "channel" channel "audience" audience "text" text
+                  "in_reply_to" in-reply-to "interrupted" (and interrupted t) "interim" (and interim t)
+                  "canned" (and canned t) "time_echo_stripped" stripped)
+             :caused-by in-reply-to)))
 
 (defun post-notice (kernel &key channel audience text (importance "normal"))
   ;; A notice is an assistant row too, stamped when read (Angel).
-  (setf text (strip-turn-time-echo text))
-  (append! kernel "notice.posted"
-           (obj "channel" channel "audience" audience "text" text "importance" importance)))
+  (multiple-value-bind (text stripped) (%echo-stripped text)
+    (append! kernel "notice.posted"
+             (obj "channel" channel "audience" audience "text" text "importance" importance
+                  "time_echo_stripped" stripped))))
 
 ;;; Reading
 

@@ -112,6 +112,13 @@
         "and never stored")
     (post-notice k :channel "web" :audience "operator" :text "Brief is ready. · Thu 06:31 EST")
     (is (not (search "06:31 EST" (sql-value (kernel-db k) "SELECT rendered FROM working_dialogue WHERE kind='notice' ORDER BY event_id DESC LIMIT 1")))
-        "a notice is guarded too (Angel)")))
+        "a notice is guarded too (Angel)")
+    ;; v3-3ki: what the guard cut is on the record, so it can be counted.
+    (flet ((stripped (type n)
+             (mapcar (lambda (id) (obj-get (event-payload (event-by-id k id)) "time_echo_stripped"))
+                     (latest-event-ids k type n))))
+      (is (eq t (first (stripped "reply.delivered" 2))) "a reply that copied the stamp says so")
+      (is (not (second (stripped "reply.delivered" 2))) "one that did not, does not")
+      (is (eq t (first (stripped "notice.posted" 1))) "and a notice too"))))
 
 (run-suite "mind-dialogue")
