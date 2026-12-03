@@ -17,7 +17,7 @@
 ;;;   *room-interact-fn*): bound by src/api/ once the signed room client loads,
 ;;;   and injectable in tests without network I/O.
 
-(defparameter +shared-room-place+ "commons")
+;; +shared-room-place+ is defined in body.lisp so context.lisp compiles cleanly.
 (defparameter +shared-room-audience+ "room:commons")
 (defparameter +room-quiet-log-max+ 256)
 

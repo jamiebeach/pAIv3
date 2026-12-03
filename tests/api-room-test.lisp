@@ -756,4 +756,25 @@ for every signed call, which the stub answers."
       (is (equal "cooldown" (pai-v3.api::room-sense-notice k (sensed "faced-me" "operator"))) "nor again within the cooldown")
       (is (= 1 (noticings))))))
 
+(deftest stage-c-jev-gate-routes-room-deltas-to-ignore-glance-or-notice
+  (with-temp-kernel (k)
+    (let ((parsed (obj "kind" "sensed" "delta" "approached" "actor" "operator"
+                       "name" "Operator" "role" "operator" "distance_m" 1.1)))
+      ;; ignore -> no noticing thought started
+      (let ((pai-v3.api::*room-sense-judge-fn* (lambda (kk p) (declare (ignore kk p)) "ignore")))
+        (is (equal "jev: ignored" (pai-v3.api::room-sense-notice k parsed)))
+        (is (null (sql-value (kernel-db k) "SELECT 1 FROM thoughts WHERE origin='noticing' LIMIT 1"))))
+      ;; glance -> calls *room-glance-fn* without starting a noticing thought
+      (let* ((glanced nil)
+             (pai-v3.mind::*room-glance-fn* (lambda (kk target) (declare (ignore kk)) (setf glanced target) nil))
+             (pai-v3.api::*room-sense-judge-fn* (lambda (kk p) (declare (ignore kk p)) "glance")))
+        (is (equal "jev: glanced" (pai-v3.api::room-sense-notice k parsed)))
+        (sleep 0.15)
+        (is (equal "Operator" glanced))
+        (is (null (sql-value (kernel-db k) "SELECT 1 FROM thoughts WHERE origin='noticing' LIMIT 1"))))
+      ;; notice -> starts one noticing thought
+      (let ((pai-v3.api::*room-sense-judge-fn* (lambda (kk p) (declare (ignore kk p)) "notice")))
+        (is (null (pai-v3.api::room-sense-notice k parsed)))
+        (is (not (null (sql-value (kernel-db k) "SELECT 1 FROM thoughts WHERE origin='noticing' LIMIT 1"))))))))
+
 (run-suite "api-room")

@@ -81,3 +81,8 @@
    #:nearest-vectors #:unit-vector-octets
    #:define-open-items #:open-items-about #:mentions-any-p #:define-step-note #:local-stamp #:written-ago
    #:grant-topic #:revoke-topic #:granted-class #:authority-refused #:classify-status #:calibrated-chars-per-token))
+
+(in-package #:pai-v3.mind)
+
+(defparameter +shared-room-place+ "commons"
+  "The place id representing the shared room.")

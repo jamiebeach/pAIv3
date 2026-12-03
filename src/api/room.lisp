@@ -101,6 +101,17 @@
 (defparameter +room-operator+ "operator"
   "The member id of the operator, in the room through his own signed-in page.")
 
+(defvar *room-member-bodies-lock* (bt:make-lock "room-member-bodies"))
+(defvar *room-member-bodies* (make-hash-table :test #'equal)
+  "Ephemeral RAM cache of each present peer's last fetched public body object.")
+(defvar *room-operator-body-lock* (bt:make-lock "room-operator-body"))
+(defvar *room-operator-body* nil
+  "Plist (:spot :x :z :facing :posture :gaze) for the operator's live room pose.")
+(defvar *room-operator-avatar-path* nil
+  "Optional override path for operator-avatar.vrm (test seam).")
+(defvar *room-pin-json-max-bytes* (* 6 1024 1024)
+  "Largest JSON upload body accepted by /api/room/pin (6 MB).")
+
 (defun %room-member-name (kernel member)
   (if (equal member +room-operator+)
       (let ((n (setting kernel "operator.name"))) (if (plusp (length n)) n "the operator"))
@@ -583,10 +594,6 @@ light/weather, and passive radio headline metadata. Never anything that was said
 ;;; zero ledger writes). Served when ~/operator-avatar.vrm exists on the room
 ;;; instance and the operator is present in the room.
 
-(defvar *room-member-bodies-lock* (bt:make-lock "room-member-bodies"))
-(defvar *room-member-bodies* (make-hash-table :test #'equal)
-  "Ephemeral RAM cache of each present peer's last fetched public body object.")
-
 ;;; Stage 0 System-1 structural delta detection (bead v3-byw): server-side in
 ;;; pai-room, ephemeral RAM only (zero ledger writes, zero LLM calls). Pushes
 ;;; closed-token deltas (approached, faced-me, sat-beside) over /room/heard with
@@ -676,12 +683,6 @@ faced-me). Ephemeral RAM only; zero ledger writes."
                        (%room-sense-emit kernel obs "faced-me"
                                          :actor actor-id :name actor-name :role actor-role
                                          :distance nd :spot ns :x nx :z nz)))))))))))))
-
-(defvar *room-operator-body-lock* (bt:make-lock "room-operator-body"))
-(defvar *room-operator-body* nil
-  "Plist (:spot :x :z :facing :posture :gaze) for the operator's live room pose.")
-(defvar *room-operator-avatar-path* nil
-  "Optional override path for operator-avatar.vrm (test seam).")
 
 (defun %room-operator-avatar-file ()
   (let ((p (or *room-operator-avatar-path*
