@@ -221,7 +221,7 @@
                                                                                            :source-event-id (event-id turn)))
            (th (thought-row k tid)))
       (is (eql 51251 (pai-v3.mind::%answering-line k th)) "she knows which room line she is answering")
-      (is (equal "stayed-quiet" (deliver-room-speech k th "Evening, Jamie.")) "a lost claim is a quiet turn")
+      (is (equal "stayed-quiet" (deliver-room-speech k th "Evening, Sam.")) "a lost claim is a quiet turn")
       (is (equal '(51251) asked) "and the room was told which line")
       (is (sql-value (kernel-db k) "SELECT 1 FROM room_quiet_log WHERE kind='floor-taken' LIMIT 1") "the choice is kept like any other")
       (is (not (sql-value (kernel-db k) "SELECT 1 FROM thoughts t JOIN thought_steps s ON s.thought_id=t.id WHERE t.id=?1 AND s.kind='reply' LIMIT 1" tid))
