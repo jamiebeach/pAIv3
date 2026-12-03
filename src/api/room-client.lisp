@@ -175,23 +175,45 @@ joined again, and its state read back."
              (progn (push now (gethash key *room-peer-wakes*))
                     (values t (format nil "woke~@[: not-for-me ~,2f~]" not-mine) snapshot nil))))))))
 
+(defvar *room-sense-hook* nil
+  "Stage (b) hook (v3-byw): (lambda (kernel parsed)) called when a Stage 0 room
+delta arrives (kind=\"sensed\"), allowing the unified percept/orienting layer to
+consume room deltas alongside pai-eyes.")
+
 (defun room-heard (kernel peer parsed)
   "The room pushed something heard or seen. Only the paired room may push,
 and the line reaches her only while her body is in the room."
   (let ((room (room-peer kernel)))
     (unless (and room (equal (first room) (first peer)))
       (%room-refuse "Only the shared room pushes to /room/heard."))
-    (let* ((kind (obj-get parsed "kind"))
-           (speaker (or (obj-get parsed "speaker") (obj-get parsed "member")))
-           (role (if (equal speaker "operator") "operator" "peer"))
-           (name (obj-get parsed "name"))
-           (heard
-             (pai-v3.mind::record-room-heard
-       kernel :room (obj-get parsed "room") :kind kind
-       :speaker speaker
-       :role role
-       :name name :text (obj-get parsed "text")
-       :at (obj-get parsed "at") :line-id (obj-get parsed "line_id"))))
+    (let* ((kind (obj-get parsed "kind")))
+      ;; Stage 0/1 System-1 structural room delta (v3-byw): never writes the ledger
+      ;; and never calls a model. Updates physical orienting reflex + :scratch percept,
+      ;; then hands off to *room-sense-hook* (Stage b/c) if bound.
+      (when (equal kind "sensed")
+        (let* ((actor (or (obj-get parsed "actor") (obj-get parsed "member")))
+               (role (or (obj-get parsed "role") (if (equal actor "operator") "operator" "peer")))
+               (name (obj-get parsed "name"))
+               (delta (obj-get parsed "delta"))
+               (x (obj-get parsed "x"))
+               (z (obj-get parsed "z")))
+          (ignore-errors
+            (pai-v3.mind:apply-room-reflex kernel "sensed"
+                                           :speaker actor :name name :role role
+                                           :delta delta :x x :z z))
+          (when *room-sense-hook*
+            (ignore-errors (funcall *room-sense-hook* kernel parsed)))
+          (return-from room-heard (obj "status" "sensed"))))
+      (let* ((speaker (or (obj-get parsed "speaker") (obj-get parsed "member")))
+             (role (if (equal speaker "operator") "operator" "peer"))
+             (name (obj-get parsed "name"))
+             (heard
+               (pai-v3.mind::record-room-heard
+                kernel :room (obj-get parsed "room") :kind kind
+                :speaker speaker
+                :role role
+                :name name :text (obj-get parsed "text")
+                :at (obj-get parsed "at") :line-id (obj-get parsed "line_id"))))
       ;; The operator speaking to her in the room starts a reply, as his turn
       ;; on any of his own channels does (the operator, 2026-11-27: he said hello and
       ;; she did not answer). A peer's line goes through the floor gate.
@@ -220,7 +242,7 @@ and the line reaches her only while her body is in the room."
                                                                         reason snapshot))))))
         ((and (member kind '("arrived" "left") :test #'equal) heard)
          (ignore-errors (pai-v3.mind:apply-room-reflex kernel kind :speaker speaker :name name :role role))))
-      (obj "status" "heard"))))
+      (obj "status" "heard")))))
 
 ;;; What the room may see of her body, for the operator's room view (D3)
 

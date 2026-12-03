@@ -711,4 +711,31 @@ for every signed call, which the stub answers."
              (is (null (pai-v3.api::room-avatars k))))
         (ignore-errors (delete-file tmp))))))
 
+(deftest stage0-room-deltas-push-sensed-on-approach-sit-and-face-with-cooldown
+  (with-room (k pushed)
+    (clrhash pai-v3.api::*room-sense-last*)
+    (clrhash pai-v3.api::*room-member-bodies*)
+    (let ((pai-v3.api::*room-operator-body* nil))
+      (pai-v3.api::room-join k "p-alpha")
+      (pai-v3.api::room-join k pai-v3.api::+room-operator+)
+      ;; Place p-alpha at (-1.2, -0.8) on the couch
+      (setf (gethash "p-alpha" pai-v3.api::*room-member-bodies*)
+            (obj "spot" "couch" "x" -1.2d0 "z" -0.8d0 "facing" 1.57d0 "posture" "sitting"))
+      (setf pushed '())
+      ;; Operator walks from doorway (1.15, 0.95) right up to (-0.6, -0.8) -> approached delta
+      (pai-v3.api::room-set-operator-pose k :x -0.6d0 :z -0.8d0 :facing -1.57d0 :posture "standing")
+      (let ((ev (find "sensed" (mapcar #'cdr pushed) :key (lambda (p) (obj-get p "kind")) :test #'equal)))
+        (is (not (null ev)) "approaching p-alpha pushes a Stage 0 sensed delta")
+        (is (equal "approached" (obj-get ev "delta"))))
+      ;; Immediate repeat approach within cooldown is suppressed
+      (setf pushed '())
+      (pai-v3.api::room-set-operator-pose k :x -0.55d0 :z -0.8d0 :facing -1.57d0 :posture "standing")
+      (is (null (find "approached" (mapcar #'cdr pushed) :key (lambda (p) (obj-get p "delta")) :test #'equal))
+          "cooldown suppresses duplicate approach deltas")
+      ;; Sitting down beside p-alpha -> sat-beside delta
+      (setf pushed '())
+      (pai-v3.api::room-set-operator-pose k :x -0.8d0 :z -0.8d0 :facing 1.57d0 :posture "sitting")
+      (is (not (null (find "sat-beside" (mapcar #'cdr pushed) :key (lambda (p) (obj-get p "delta")) :test #'equal)))
+          "sitting beside p-alpha emits sat-beside delta"))))
+
 (run-suite "api-room")

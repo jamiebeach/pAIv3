@@ -528,6 +528,39 @@
               "and it fades like any room glance")))
       (let* ((tid (request-thought k "responding" "room" :audience +shared-room-audience+ :channel "room"))
              (out (%invoke k tid "look" (obj "at" "the moon"))))
-        (is (search "not something in the room you can turn toward" out) "an unknown target is said plainly")))))
+        (is (search "not something in the room you can turn toward" out) "an unknown target is said plainly"))
+      ;; Exact-3D in_view line is labeled as the room's own map, not her eyes (Dagney, 2026-12-03)
+      (let* ((pai-v3.mind::*room-glance-fn*
+               (lambda (kk at) (declare (ignore kk at))
+                 (obj "image_data" png "looked_at" "christmas_tree" "at" "2026-12-03T19:00:00Z"
+                      "in_view" (list (obj "kind" "person" "name" "Operator" "role" "operator"
+                                           "zone" "center" "distance_m" 1.3 "posture" "standing" "orientation" "facing you")
+                                      (obj "kind" "object" "id" "christmas_tree" "label" "Christmas tree"
+                                           "zone" "right" "distance_m" 1.8)))))
+             (tid (request-thought k "responding" "room" :audience +shared-room-audience+ :channel "room"))
+             (out (%invoke k tid "look" (obj "at" "christmas_tree"))))
+        (is (search "In this view (the room's own map, not your eyes):" out))
+        (is (search "Operator (operator, standing, facing you)" out))
+        (is (search "Christmas tree" out))))))
+
+(deftest face-relative-turns-and-stage1-sensed-orienting-reflex
+  (with-temp-kernel (k)
+    (set-body-pose k :place +shared-room-place+ :spot "centre"
+                     :facing 0.0d0 :activity "idle" :posture "standing" :gaze "aside")
+    ;; Relative degree turn on face tool
+    (let* ((tid (request-thought k "responding" "turn" :audience +shared-room-audience+ :channel "room"))
+           (out (%invoke k tid "face" (obj "turn" "left" "degrees" 30))))
+      (is (search "Turned left 30 degrees" out))
+      (is (< (abs (- (obj-get (body-now k) "facing") (* 30.0d0 (/ pi 180.0d0)))) 0.05d0)))
+    ;; Stage 1 physical orienting reflex on kind="sensed" (zero ledger writes, zero LLM calls)
+    (let ((events-before (sql-value (kernel-db k) "SELECT count(*) FROM pai_events")))
+      (pai-v3.mind:apply-room-reflex k "sensed" :speaker "operator" :name "Operator" :role "operator"
+                                     :delta "approached" :x 0.0d0 :z -1.0d0)
+      (is (= events-before (sql-value (kernel-db k) "SELECT count(*) FROM pai_events"))
+          "Stage 1 orienting reflex never writes to the ledger")
+      (is (equal "visitor" (obj-get (body-now k) "gaze")) "head glances toward who approached")
+      (is (> (abs (obj-get (body-now k) "facing")) 2.5d0) "standing torso turns toward approach behind her")
+      (let ((p (first (recent-percepts k :receptor "room" :kind "sensed" :limit 1))))
+        (is (equal "approached" (getf p :code)) "closed-token scratch percept recorded in percepts_recent")))))
 
 (run-suite "mind-space")

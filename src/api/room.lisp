@@ -587,6 +587,96 @@ light/weather, and passive radio headline metadata. Never anything that was said
 (defvar *room-member-bodies* (make-hash-table :test #'equal)
   "Ephemeral RAM cache of each present peer's last fetched public body object.")
 
+;;; Stage 0 System-1 structural delta detection (bead v3-byw): server-side in
+;;; pai-room, ephemeral RAM only (zero ledger writes, zero LLM calls). Pushes
+;;; closed-token deltas (approached, faced-me, sat-beside) over /room/heard with
+;;; kind="sensed" so present agents orient physically and feed the unified
+;;; orienting/percept pipeline.
+
+(defvar *room-sense-lock* (bt:make-lock "room-sense"))
+(defvar *room-sense-last* (make-hash-table :test #'equal)
+  "Key (list observer actor delta) -> last universal-time emitted.")
+(defparameter *room-sense-cooldown-seconds* 8
+  "Per-(observer, actor, delta) refractory cooldown in seconds.")
+
+(defun %room-sense-emit (kernel observer delta &key actor name role distance spot x z caption)
+  "Push one closed-token Stage 0 delta to OBSERVER over /room/heard (cooldown-gated,
+ephemeral RAM only, never queued or written to the ledger)."
+  (let* ((key (list observer actor delta))
+         (now-s (get-universal-time))
+         (allow (bt:with-lock-held (*room-sense-lock*)
+                  (let ((prev (gethash key *room-sense-last*)))
+                    (when (or (null prev) (>= (- now-s prev) *room-sense-cooldown-seconds*))
+                      (setf (gethash key *room-sense-last*) now-s)
+                      t)))))
+    (when allow
+      (let ((payload (obj "kind" "sensed"
+                          "delta" delta
+                          "room" (setting kernel "room.name")
+                          "actor" actor
+                          "name" name
+                          "role" role
+                          "at" (now-iso8601))))
+        (when (realp distance)
+          (setf (gethash "distance_m" payload) (/ (round (* distance 10.0d0)) 10.0d0)))
+        (when (stringp spot) (setf (gethash "spot" payload) spot))
+        (when (realp x) (setf (gethash "x" payload) x))
+        (when (realp z) (setf (gethash "z" payload) z))
+        (when (stringp caption) (setf (gethash "caption" payload) caption))
+        (%room-deliver-logged *room-deliver* kernel observer payload)))))
+
+(defun %room-facing-cosine (ax az af ox oz)
+  (let* ((dx (- ox ax))
+         (dz (- oz az))
+         (len (sqrt (+ (* dx dx) (* dz dz)))))
+    (if (< len 1d-4)
+        1.0d0
+        (/ (+ (* (sin af) dx) (* (cos af) dz)) len))))
+
+(defun %room-check-movement-deltas (kernel actor-id actor-name actor-role prev-body next-body)
+  "Compare PREV-BODY vs NEXT-BODY of ACTOR-ID against every other present fleet
+member with known coordinates and emit Stage 0 deltas (approached, sat-beside,
+faced-me). Ephemeral RAM only; zero ledger writes."
+  (when (hash-table-p next-body)
+    (let ((nx (obj-get next-body "x"))
+          (nz (obj-get next-body "z"))
+          (nf (obj-get next-body "facing"))
+          (np (or (obj-get next-body "posture") "standing"))
+          (ns (obj-get next-body "spot"))
+          (px (and (hash-table-p prev-body) (obj-get prev-body "x")))
+          (pz (and (hash-table-p prev-body) (obj-get prev-body "z")))
+          (pf (and (hash-table-p prev-body) (obj-get prev-body "facing")))
+          (pp (and (hash-table-p prev-body) (or (obj-get prev-body "posture") "standing"))))
+      (when (and (realp nx) (realp nz))
+        (dolist (row (room-present kernel))
+          (let ((obs (first row)))
+            (unless (or (equal obs actor-id) (equal obs +room-operator+))
+              (let* ((ob (bt:with-lock-held (*room-member-bodies-lock*)
+                           (gethash obs *room-member-bodies*)))
+                     (ox (and (hash-table-p ob) (obj-get ob "x")))
+                     (oz (and (hash-table-p ob) (obj-get ob "z"))))
+                (when (and (realp ox) (realp oz))
+                  (let* ((nd (sqrt (+ (expt (- nx ox) 2) (expt (- nz oz) 2))))
+                         (pd (if (and (realp px) (realp pz))
+                                 (sqrt (+ (expt (- px ox) 2) (expt (- pz oz) 2)))
+                                 99.0d0)))
+                    (cond
+                      ((and (equal np "sitting") (not (equal pp "sitting")) (<= nd 1.65d0))
+                       (%room-sense-emit kernel obs "sat-beside"
+                                         :actor actor-id :name actor-name :role actor-role
+                                         :distance nd :spot ns :x nx :z nz))
+                      ((and (<= nd 1.45d0) (> pd 1.55d0))
+                       (%room-sense-emit kernel obs "approached"
+                                         :actor actor-id :name actor-name :role actor-role
+                                         :distance nd :spot ns :x nx :z nz))
+                      ((and (<= nd 2.4d0) (realp nf)
+                            (>= (%room-facing-cosine nx nz nf ox oz) 0.78d0)
+                            (or (not (realp pf))
+                                (< (%room-facing-cosine (or px nx) (or pz nz) pf ox oz) 0.65d0)))
+                       (%room-sense-emit kernel obs "faced-me"
+                                         :actor actor-id :name actor-name :role actor-role
+                                         :distance nd :spot ns :x nx :z nz)))))))))))))
+
 (defvar *room-operator-body-lock* (bt:make-lock "room-operator-body"))
 (defvar *room-operator-body* nil
   "Plist (:spot :x :z :facing :posture :gaze) for the operator's live room pose.")
@@ -628,16 +718,20 @@ light/weather, and passive radio headline metadata. Never anything that was said
         (clean-gaze (when (and (stringp gaze) (plusp (length (string-trim " " gaze))))
                       (let ((g (string-trim " " gaze)))
                         (subseq g 0 (min 32 (length g)))))))
-    (bt:with-lock-held (*room-operator-body-lock*)
-      (let ((cur (or *room-operator-body* (%room-operator-body-default))))
-        (setf *room-operator-body*
-              (list :spot (or clean-spot (getf cur :spot))
-                    :x (%clamp-coord x -2.15d0 2.15d0 (getf cur :x))
-                    :z (%clamp-coord z -1.95d0 1.95d0 (getf cur :z))
-                    :facing (if (numberp facing) (coerce facing 'double-float) (getf cur :facing))
-                    :posture (or clean-posture (getf cur :posture))
-                    :gaze (or clean-gaze (getf cur :gaze))))))
-    (%room-operator-body-obj)))
+    (let ((prev-obj (%room-operator-body-obj)))
+      (bt:with-lock-held (*room-operator-body-lock*)
+        (let ((cur (or *room-operator-body* (%room-operator-body-default))))
+          (setf *room-operator-body*
+                (list :spot (or clean-spot (getf cur :spot))
+                      :x (%clamp-coord x -2.15d0 2.15d0 (getf cur :x))
+                      :z (%clamp-coord z -1.95d0 1.95d0 (getf cur :z))
+                      :facing (if (numberp facing) (coerce facing 'double-float) (getf cur :facing))
+                      :posture (or clean-posture (getf cur :posture))
+                      :gaze (or clean-gaze (getf cur :gaze))))))
+      (let ((next-obj (%room-operator-body-obj)))
+        (%room-check-movement-deltas kernel +room-operator+ (%room-member-name kernel +room-operator+)
+                                     "operator" prev-obj next-obj)
+        next-obj))))
 
 (defun %room-operator-asset (file)
   "Strict allowlist for the operator's own room avatar assets: model.vrm and empty wearing.json."
@@ -690,8 +784,10 @@ the operator's live room pose when operator-avatar.vrm is installed."
                              (body (and peer (ignore-errors (%fleet-http kernel (third peer) "/room/body" nil
                                                                          :peer-id member :method :get :read-timeout 10)))))
                         (when (hash-table-p body)
-                          (bt:with-lock-held (*room-member-bodies-lock*)
-                            (setf (gethash member *room-member-bodies*) body)))
+                          (let ((prev (bt:with-lock-held (*room-member-bodies-lock*)
+                                        (prog1 (gethash member *room-member-bodies*)
+                                          (setf (gethash member *room-member-bodies*) body)))))
+                            (%room-check-movement-deltas kernel member name "peer" prev body)))
                         (obj "member" member "name" name "body" (or body :null))))
         when row collect row))
 

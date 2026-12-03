@@ -70,6 +70,7 @@
 (define-receptor "room"
   :sense "hearing"
   :kinds (("heard" "said" "arrived" "left")
+          ("sensed" "approached" "faced-me" "sat-beside" "pin-added")
           ("quiet" "stayed-quiet" "listened-quietly" "peer-cap-reached"))
   :retention-seconds 3600)
 
@@ -564,11 +565,11 @@ Returns NIL when seated, busy, already facing them, or speaker coords unknown."
                 (when (> (abs delta) 0.85d0)
                   want-f)))))))))
 
-(defun apply-room-reflex (kernel kind &key speaker name role wake)
-  "Write small event-driven reflexes (glance, listening posture) to her own
-body_state while she is in the shared room. Never moves her spot, never
-overwrites her deliberate body facing, never stands up a seated body, and never
-interrupts active working/unfinished posture. Never runs on a clock or on movement."
+(defun apply-room-reflex (kernel kind &key speaker name role wake delta x z)
+  "Write small event-driven reflexes (glance, listening posture, Stage 1 orienting)
+to her own body_state while she is in the shared room. Never moves her spot, never
+stands up a seated body, never interrupts active working/unfinished posture, and
+never writes the ledger or calls a model."
   (unless (eq t (setting kernel "room.reflex.enabled"))
     (return-from apply-room-reflex nil))
   (let* ((b (body-now kernel))
@@ -636,6 +637,35 @@ interrupts active working/unfinished posture. Never runs on a clock or on moveme
                    (and clean-name (string-equal cur-gaze clean-name))
                    (and clean-speaker (string-equal cur-gaze clean-speaker)))
            (set-body-pose kernel :place place :gaze "aside" :preserve-since t)))
+        ((equal kind "sensed")
+         ;; Stage 1 System-1 physical orienting reflex (bead v3-byw): zero ledger writes,
+         ;; zero LLM calls. Emits a habituating :scratch percept in percepts_recent and
+         ;; turns gaze (and torso if standing and >48 deg off-axis) toward the change.
+         (when (and (stringp delta) (member delta '("approached" "faced-me" "sat-beside" "pin-added") :test #'equal))
+           (let ((gaze-target (if (equal delta "pin-added") "bulletin_board" target))
+                 (salience (if (member delta '("approached" "sat-beside") :test #'equal) 0.55d0 0.40d0)))
+             (ignore-errors
+               (emit-percept kernel "room" "sensed" delta
+                             :subject gaze-target :salience salience))
+             (when (and glance-on (not busy-work))
+               (let* ((sx (or (obj-get b "x") 0d0))
+                      (sz (or (obj-get b "z") 0d0))
+                      (cur-f (if (realp (obj-get b "facing")) (coerce (obj-get b "facing") 'double-float) 0d0))
+                      (want-f (when (and (not (equal cur-posture "sitting"))
+                                         (realp x) (realp z))
+                                (let* ((wf (atan (- x sx) (- z sz)))
+                                       (d (atan (sin (- wf cur-f)) (cos (- wf cur-f)))))
+                                  (when (> (abs d) 0.85d0) wf))))
+                      (lift-rest (and resting (member delta '("approached" "sat-beside") :test #'equal))))
+                 (if want-f
+                     (set-body-pose kernel :place place
+                                    :activity (if lift-rest "idle" nil)
+                                    :facing want-f :gaze gaze-target
+                                    :preserve-since (not lift-rest))
+                     (set-body-pose kernel :place place
+                                    :activity (if lift-rest "idle" nil)
+                                    :gaze gaze-target
+                                    :preserve-since (not lift-rest))))))))
         (t nil)))))
 
 ;;; Room speech delivery at end of a responding room thought
@@ -1038,7 +1068,7 @@ line so the vision model has grounded identities and distances alongside pixels.
                                           zone dist
                                           (or (obj-get item "label") (obj-get item "id") "object")))))))
       (when parts
-        (format nil "In this view: ~{~a~^; ~}." parts)))))
+        (format nil "In this view (the room's own map, not your eyes): ~{~a~^; ~}." parts)))))
 
 (define-tool "look"
   :description "Look around the shared room through your own eyes: one picture from where you stand, of what is really there now (the board and its photos, the Christmas tree, the window with the weather and the time of day, the radio, whoever is here). Give at to turn toward something first: bulletin_board, christmas_tree, window, radio, worktable, coffee_table, couch, bookshelf, doorway, or the name of someone present. To turn by a specific angle before looking, call face(turn='left'|'right', degrees=30) first. It is a glance: the picture is in front of you for this thought and then fades, unless you keep it."
