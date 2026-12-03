@@ -383,14 +383,14 @@ export class RoomStage {
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x0f1218);
 
-    this.camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.05, 40);
+    this.camera = new THREE.PerspectiveCamera(34, 16 / 9, 0.05, 120);
     this.camera.position.set(1.7, 2.05, 4.15);
 
     this.controls = new OrbitControls(this.camera, canvas);
     this.controls.enableDamping = true;
     this.controls.target.set(0, 1.0, 0.1);
-    this.controls.minDistance = 0.8;
-    this.controls.maxDistance = 10.5;
+    this.controls.minDistance = 0.4;
+    this.controls.maxDistance = Infinity;
     this.controls.maxPolarAngle = Math.PI * 0.49;
 
     // Warm room lighting + soft shadows
