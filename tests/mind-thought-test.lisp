@@ -1172,28 +1172,24 @@ perception says someone is present, keeping every request it was sent."
   (is (not (cl-ppcre:scan pai-v3.mind::+room-self-report+ "Let's run the next step of the sweep tonight.")) "ordinary talk passes")
   (is (cl-ppcre:scan pai-v3.mind::+room-self-report+ "No action taken; I'll wait.") "a plain self-report is caught"))
 
-(deftest a-room-reply-looks-again-before-it-is-said
-  ;; the operator, 2026-11-30: wake with jitter, then check for new lines before answering.
+(deftest a-room-reply-is-said-without-a-second-look
+  ;; the operator, 2026-12-03: the floor claim settles who answers a line, so a
+  ;; reply written while the room went on is said as written, with no extra call.
   (with-thinking (k)
-    (let* ((*script* (list (obj "content" "The repo gaps are just gaps between wakes.")
-                           (obj "content" "Angel has it: the work happens, it's the reaching out that waits.")))
+    (let* ((*script* (list (obj "content" "The repo gaps are just gaps between wakes.")))
            (spoken '())
            (pai-v3.mind::*room-say-fn* (lambda (kk text) (declare (ignore kk)) (push text spoken) (obj "status" "said" "heard_by" (list "beta"))))
            (turn (receive-turn k :channel "room" :audience +shared-room-audience+ :speaker "Operator"
                                  :text "Why so long between commits?" :origin (obj "principal_type" "peer" "said_by" "operator"))))
-      (request-thought k "responding" "Operator spoke to you in the shared room." :channel "room"
-                                                                                  :audience +shared-room-audience+
-                                                                                  :source-event-id (event-id turn))
-      ;; While she thinks, a crewmate answers first.
-      (receive-turn k :channel "room" :audience +shared-room-audience+ :speaker "Angel"
-                      :text "The work does happen between wakes; it's the reaching out that doesn't."
-                      :origin (obj "principal_type" "peer" "said_by" "peer"))
-      (run-until-idle k)
-      (let ((nudge (sql-value (kernel-db k) "SELECT text FROM thought_steps WHERE kind='nudge' AND tool='reply-check:room-moved-on' LIMIT 1")))
-        (is nudge "she is shown what was said while she thought")
-        (is (and nudge (search "reaching out that doesn't" nudge)) "the crewmate's line itself"))
-      (is (equal '("Angel has it: the work happens, it's the reaching out that waits.") spoken)
-          "only the reply written in light of it is said, once"))))
+      (let ((id (request-thought k "responding" "Operator spoke to you in the shared room." :channel "room"
+                                                                                           :audience +shared-room-audience+
+                                                                                           :source-event-id (event-id turn))))
+        (receive-turn k :channel "room" :audience +shared-room-audience+ :speaker "Angel"
+                        :text "The work does happen between wakes; it's the reaching out that doesn't."
+                        :origin (obj "principal_type" "peer" "said_by" "peer"))
+        (run-until-idle k)
+        (is (= 1 (getf (thought-row k id) :model-calls)) "one model call, not two")
+        (is (equal '("The repo gaps are just gaps between wakes.") spoken) "the reply is said as written")))))
 
 (deftest a-route-named-for-an-origin-wins-and-the-rest-is-unchanged
   ;; the operator, 2026-11-30: quiet thinking on the local model, work on the stronger one.

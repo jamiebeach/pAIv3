@@ -431,7 +431,7 @@ returns true, or returns NIL to let the thought go on (fastpath.lisp).")
                         (when said (%record-text (mind-kernel mind) (getf (mind-thought mind) :id) "said_note" +already-said-note+))
                         (recur mind (append messages (list reply) results
                                             (and said (list (obj "role" "user" "content" +already-said-note+))))))))
-                   (t (let* ((problem (or (%room-moved-on mind reply) (%room-too-long mind reply) (%room-self-report mind reply) (%reply-problem mind reply)))
+                   (t (let* ((problem (or (%room-too-long mind reply) (%room-self-report mind reply) (%reply-problem mind reply)))
                              (thought (mind-thought mind))
                              ;; What it read, checked or saw, set against its own records, once.
                              (sources (and (null problem) *provenance-hook* (direct-reply-p thought)
@@ -447,7 +447,7 @@ returns true, or returns NIL to let the thought go on (fastpath.lisp).")
                             (answer mind reply))
                           (t
                             (let* ((kernel (mind-kernel mind)) (thought (mind-thought mind))
-                                   (nudge (case problem (:room-moved-on (%room-moved-on-nudge mind)) (:room-long +room-long-nudge+) (:room-self-report +room-self-report-nudge+) (:announces +announce-nudge+) (:false-receipt +receipt-nudge+) (:repeats +repeat-nudge+) (:absent +absence-nudge+) (:uncarried +commit-nudge+) (t +grounding-nudge+))))
+                                   (nudge (case problem (:room-long +room-long-nudge+) (:room-self-report +room-self-report-nudge+) (:announces +announce-nudge+) (:false-receipt +receipt-nudge+) (:repeats +repeat-nudge+) (:absent +absence-nudge+) (:uncarried +commit-nudge+) (t +grounding-nudge+))))
                               ;; A reply that only says what it is about to do
                               ;; is said as status and the thought goes on; one
                               ;; that states the operator's state unsupported
@@ -571,32 +571,11 @@ own turn instead of speaking to the room, and this thought has not been sent bac
          (not (%nudged-p (mind-kernel mind) (getf thought :id)))
          :room-self-report)))
 
-(defun %room-said-since (kernel thought)
-  "What others said in the shared room after the line that woke THOUGHT, as
-rendered lines, oldest first (at most six)."
-  (let ((source (getf thought :source-event-id)))
-    (and (integerp source)
-         (mapcar #'first
-                 (sql-rows (kernel-db kernel)
-                           "SELECT rendered FROM working_dialogue WHERE audience=?1 AND channel=?2 AND kind=?3 AND speaker!=?4 AND event_id>?5 ORDER BY event_id LIMIT 6"
-                           "room:commons" "room" "turn" "Space" source)))))
-
-(defun %room-moved-on (mind reply)
-  "(:room-moved-on) when REPLY, a final reply in the shared room, was written
-while the room went on: someone spoke after the line she is answering. She is
-shown what was said, once a thought, and answers in light of it or stays quiet
-(the operator, 2026-11-30: wake with jitter, then look again before speaking)."
-  (declare (ignore reply))
-  (let* ((kernel (mind-kernel mind)) (thought (mind-thought mind)))
-    (and (room-audience-p (getf thought :audience))
-         (not (sql-value (kernel-db kernel) "SELECT 1 FROM thought_steps WHERE thought_id=?1 AND kind=?2 AND tool=?3 LIMIT 1"
-                         (getf thought :id) "nudge" "reply-check:room-moved-on"))
-         (%room-said-since kernel thought)
-         :room-moved-on)))
-
-(defun %room-moved-on-nudge (mind)
-  (format nil "Before your reply is said: the room went on while you were thinking. Since the line you are answering:~%~{~a~%~}Your reply has not been said. If it still adds something, say it in light of what was just said (without repeating them); if it has been said or answered already, call stay_quiet. Do not mention this check."
-          (%room-said-since (mind-kernel mind) (mind-thought mind))))
+;; The look-again check (%room-moved-on, 2026-11-30) is gone (the operator,
+;; 2026-12-03): one member holds each line (room.floor_claim), so a reply
+;; written while the room went on no longer needs a second model call to
+;; decide whether it is still worth saying; that round-trip was what made
+;; an addressed reply slow.
 
 (defun %room-too-long (mind reply)
   "(:room-long) when REPLY, a final reply in the shared room, is longer than
