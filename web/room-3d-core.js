@@ -577,3 +577,121 @@ export function describeRelativeOrientation(observerPos, targetPos, targetFacing
   if (dot <= -0.55) return 'facing away';
   return 'side view';
 }
+
+/**
+ * 2D furniture obstacles in the commons room for System-1 collision avoidance.
+ * `seatOnly: true` obstacles (chairs, couch) are avoided by standing/walking
+ * avatars so they never stand on top of a chair, while seated avatars may occupy them.
+ */
+export const ROOM_OBSTACLES = Object.freeze([
+  { id: 'worktable',      shape: 'box',    x0: -0.78, x1: 0.78,  z0: -0.06, z1: 0.86,  seatOnly: false },
+  { id: 'coffee_table',   shape: 'box',    x0: -1.24, x1: -0.66, z0: -1.36, z1: -0.34, seatOnly: false },
+  { id: 'bookshelf',      shape: 'box',    x0: -0.60, x1: 1.00,  z0: -2.22, z1: -1.70, seatOnly: false },
+  { id: 'christmas_tree', shape: 'circle', x: 1.78,   z: -1.62,  r: 0.62,              seatOnly: false },
+  { id: 'couch',          shape: 'box',    x0: -2.22, x1: -1.30, z0: -1.64, z1: -0.06, seatOnly: true },
+  { id: 'chair_south',    shape: 'circle', x: 0.0,    z: 1.18,   r: 0.34,              seatOnly: true },
+  { id: 'chair_north',    shape: 'circle', x: 0.0,    z: -0.38,  r: 0.34,              seatOnly: true },
+  { id: 'chair_west',     shape: 'circle', x: -0.88,  z: 0.40,   r: 0.34,              seatOnly: true },
+  { id: 'chair_east',     shape: 'circle', x: 0.88,   z: 0.40,   r: 0.34,              seatOnly: true },
+]);
+
+/**
+ * Push a floor point (x, z) out of any active furniture obstacle (with avatar radius pad).
+ */
+export function resolveObstacleCollisions(x, z, { seated = false, pad = 0.24 } = {}) {
+  let nx = Math.max(-2.12, Math.min(2.12, Number.isFinite(x) ? x : 0));
+  let nz = Math.max(-1.88, Math.min(1.88, Number.isFinite(z) ? z : 0));
+  for (let pass = 0; pass < 2; pass++) {
+    for (const obs of ROOM_OBSTACLES) {
+      if (seated && obs.seatOnly) continue;
+      if (obs.shape === 'circle') {
+        const dx = nx - obs.x;
+        const dz = nz - obs.z;
+        const minD = obs.r + pad;
+        const d = Math.hypot(dx, dz);
+        if (d < minD) {
+          if (d < 1e-4) { nx = obs.x; nz = obs.z + minD; }
+          else { nx = obs.x + (dx / d) * minD; nz = obs.z + (dz / d) * minD; }
+        }
+      } else if (obs.shape === 'box') {
+        const bx0 = obs.x0 - pad, bx1 = obs.x1 + pad;
+        const bz0 = obs.z0 - pad, bz1 = obs.z1 + pad;
+        if (nx > bx0 && nx < bx1 && nz > bz0 && nz < bz1) {
+          const dL = nx - bx0, dR = bx1 - nx, dB = nz - bz0, dF = bz1 - nz;
+          const m = Math.min(dL, dR, dB, dF);
+          if (m === dL) nx = bx0;
+          else if (m === dR) nx = bx1;
+          else if (m === dB) nz = bz0;
+          else nz = bz1;
+        }
+      }
+    }
+    nx = Math.max(-2.12, Math.min(2.12, nx));
+    nz = Math.max(-1.88, Math.min(1.88, nz));
+  }
+  return { x: nx, z: nz };
+}
+
+/**
+ * System-1 locomotion step with obstacle detour steering and peer personal-space
+ * separation so avatars walk around furniture and never clip through each other.
+ */
+export function computeSystem1WalkStep(cur, target, otherAvatars = [], dt = 0.016, { seated = false, speed = 1.25 } = {}) {
+  const goal = seated ? { x: target.x, z: target.z } : resolveObstacleCollisions(target.x, target.z, { seated: false });
+  const dx = goal.x - cur.x;
+  const dz = goal.z - cur.z;
+  const dist = Math.hypot(dx, dz);
+  if (dist <= 0.025) {
+    const settled = resolveObstacleCollisions(cur.x, cur.z, { seated });
+    return { x: settled.x, z: settled.z, walking: false, walkYaw: null, dist: 0 };
+  }
+
+  let dirX = dx / dist;
+  let dirZ = dz / dist;
+
+  // Tangent steering around blocking obstacles ahead along travel vector
+  const lookAhead = Math.min(dist, 0.55);
+  const probeX = cur.x + dirX * lookAhead;
+  const probeZ = cur.z + dirZ * lookAhead;
+  const pushed = resolveObstacleCollisions(probeX, probeZ, { seated });
+  const pushX = pushed.x - probeX;
+  const pushZ = pushed.z - probeZ;
+  if (Math.hypot(pushX, pushZ) > 0.01) {
+    // Combine push-out with tangential slide around the obstacle
+    const perpLX = -dirZ, perpLZ = dirX;
+    const perpRX = dirZ, perpRZ = -dirX;
+    const dotL = perpLX * pushX + perpLZ * pushZ;
+    const tx = dotL >= 0 ? perpLX : perpRX;
+    const tz = dotL >= 0 ? perpLZ : perpRZ;
+    dirX += pushX * 2.2 + tx * 0.9;
+    dirZ += pushZ * 2.2 + tz * 0.9;
+  }
+
+  // Soft personal-space repulsion from other avatars (minSep = 0.62m)
+  const minSep = 0.62;
+  for (const other of otherAvatars) {
+    if (!other) continue;
+    const ox = cur.x - other.x;
+    const oz = cur.z - other.z;
+    const od = Math.hypot(ox, oz);
+    if (od > 1e-4 && od < minSep) {
+      const strength = ((minSep - od) / minSep) * 1.8;
+      // Radial push + slight right-hand passing bias so two walkers don't deadlock head-on
+      dirX += (ox / od) * strength + (oz / od) * strength * 0.35;
+      dirZ += (oz / od) * strength - (ox / od) * strength * 0.35;
+    }
+  }
+
+  const dLen = Math.hypot(dirX, dirZ) || 1;
+  dirX /= dLen;
+  dirZ /= dLen;
+  const step = Math.min(dist, Math.max(0, dt) * speed);
+  const next = resolveObstacleCollisions(cur.x + dirX * step, cur.z + dirZ * step, { seated });
+  return {
+    x: next.x,
+    z: next.z,
+    walking: true,
+    walkYaw: Math.atan2(next.x - cur.x, next.z - cur.z),
+    dist: Math.hypot(goal.x - next.x, goal.z - next.z),
+  };
+}

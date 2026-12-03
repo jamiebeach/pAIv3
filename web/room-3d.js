@@ -28,7 +28,19 @@ import {
   ROOM_LANDMARKS,
   classifyFrameZone,
   describeRelativeOrientation,
+  ROOM_OBSTACLES,
+  resolveObstacleCollisions,
+  computeSystem1WalkStep,
 } from './room-3d-core.js';
+
+const IDLE_CLIPS = [
+  'IDLE-Stand_Idle_01',
+  'IDLE-Stand_ShiftWeight',
+  'IDLE-Idle_Glance',
+  'IDLE-human_idle_01',
+  'IDLE-Idle_Stance_1',
+];
+const WALK_CLIP = 'WALK-Juno_Walk01_Loop';
 import { buildCommonsRoom } from './room-3d-scene.js';
 
 const {
@@ -344,6 +356,7 @@ export class RoomStage {
     this.operatorId = operatorId;
     this.avatars = new Map(); // memberId -> entry
     this.pinEntries = new Map(); // pinId -> { group, hitMesh, tex, key }
+    this._animJsonCache = new Map(); // clipName -> Promise<json|null>
     this.raycaster = new THREE.Raycaster();
     this._floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this._ptrDown = null;
@@ -693,6 +706,9 @@ export class RoomStage {
       badgeEl.textContent = name;
       this.labelsEl.appendChild(badgeEl);
     }
+    const seated = body.posture === 'sitting' || (body.posture !== 'standing' && anchor.seat);
+    const startPt = seated ? { x: anchor.x, z: anchor.z } : resolveObstacleCollisions(anchor.x, anchor.z, { seated: false });
+    const beam = this.running ? this._createBeamEffect(startPt.x, startPt.z) : null;
     return {
       memberId,
       name,
@@ -700,12 +716,14 @@ export class RoomStage {
       vrm: null,
       mixer: null,
       loading: true,
+      beamingIn: Boolean(beam),
+      beam,
       disposed: false,
-      targetPos: new THREE.Vector3(anchor.x, 0, anchor.z),
+      targetPos: new THREE.Vector3(startPt.x, 0, startPt.z),
       targetFacing: anchor.facing,
       posture: typeof body.posture === 'string' ? body.posture : 'standing',
       seatDrop: -0.38,
-      seated: body.posture === 'sitting' || (body.posture !== 'standing' && anchor.seat),
+      seated,
       faceName: typeof body.face === 'string' ? body.face : 'neutral',
       faceStrength: Number.isFinite(body.strength) ? body.strength : 0,
       gazeTarget: typeof body.gaze === 'string' ? body.gaze : null,
@@ -718,6 +736,13 @@ export class RoomStage {
       stanceB: 0,
       stanceMix: 1,
       nextStanceAt: performance.now() + 8000 + Math.random() * 10000,
+      // VRM animation clip actions (idle pool + walk loop)
+      locoClipsRequested: false,
+      walkAction: null,
+      idleActions: [],
+      activeLocoAction: null,
+      locoMode: 'none', // 'none' | 'idle' | 'walk' | 'seated'
+      nextIdleClipAt: performance.now() + 14000 + Math.random() * 12000,
       breathPhase: Math.random() * Math.PI * 2,
       nextBlink: 2 + Math.random() * 3,
       blinkUntil: 0,
@@ -737,6 +762,190 @@ export class RoomStage {
       basePieces: [],
       lastPerformN: -1,
     };
+  }
+
+  _createBeamEffect(x, z) {
+    const group = new THREE.Group();
+    group.position.set(x, 0, z);
+
+    const cylGeo = new THREE.CylinderGeometry(0.42, 0.42, 2.05, 24, 1, true);
+    const cylMat = new THREE.MeshBasicMaterial({
+      color: 0x7cc4ff,
+      transparent: true,
+      opacity: 0.22,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const cyl = new THREE.Mesh(cylGeo, cylMat);
+    cyl.position.y = 1.025;
+    group.add(cyl);
+
+    const ringGeo = new THREE.RingGeometry(0.32, 0.46, 28);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color: 0xa8e0ff,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.position.y = 0.015;
+    group.add(ring);
+
+    const count = 120;
+    const positions = new Float32Array(count * 3);
+    const seeds = new Float32Array(count * 3); // [angle, radius, heightPhase]
+    for (let i = 0; i < count; i++) {
+      const ang = Math.random() * Math.PI * 2;
+      const rad = 0.12 + Math.random() * 0.34;
+      const hp = Math.random();
+      seeds[i * 3] = ang;
+      seeds[i * 3 + 1] = rad;
+      seeds[i * 3 + 2] = hp;
+      positions[i * 3] = Math.cos(ang) * rad;
+      positions[i * 3 + 1] = hp * 2.05;
+      positions[i * 3 + 2] = Math.sin(ang) * rad;
+    }
+    const ptsGeo = new THREE.BufferGeometry();
+    ptsGeo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const ptsMat = new THREE.PointsMaterial({
+      color: 0xc8ecff,
+      size: 0.048,
+      transparent: true,
+      opacity: 0.9,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const points = new THREE.Points(ptsGeo, ptsMat);
+    group.add(points);
+
+    this.scene.add(group);
+    return {
+      group, cyl, cylGeo, cylMat, ring, ringGeo, ringMat, points, ptsGeo, ptsMat, seeds,
+      count, phase: 0, fadeStart: 0, fading: false,
+    };
+  }
+
+  _revealFromBeam(entry) {
+    if (!entry || entry.disposed || !entry.beamingIn) return;
+    entry.beamingIn = false;
+    if (entry.vrm && entry.vrm.scene && !(this.firstPerson && entry.memberId === this.operatorId)) {
+      entry.vrm.scene.visible = true;
+    }
+    const activeSet = new Set(entry.activePieceIds || []);
+    for (const [pid, rec] of entry.loadedGarments.entries()) {
+      const on = activeSet.has(pid) && !(this.firstPerson && entry.memberId === this.operatorId);
+      for (const o of rec.objs || []) o.visible = on;
+    }
+    if (entry.beam && !entry.beam.fading) {
+      entry.beam.fading = true;
+      entry.beam.fadeStart = performance.now();
+    }
+  }
+
+  _disposeBeam(entry) {
+    const b = entry && entry.beam;
+    if (!b) return;
+    if (b.group && b.group.parent) b.group.parent.remove(b.group);
+    b.cylGeo.dispose();
+    b.cylMat.dispose();
+    b.ringGeo.dispose();
+    b.ringMat.dispose();
+    b.ptsGeo.dispose();
+    b.ptsMat.dispose();
+    entry.beam = null;
+  }
+
+  async _fetchAnimJson(clipName) {
+    if (this._animJsonCache.has(clipName)) return this._animJsonCache.get(clipName);
+    const donor = [...this.avatars.keys()].find((id) => id !== this.operatorId);
+    if (!donor) return null;
+    const p = (async () => {
+      try {
+        const r = await fetch(this.assetUrl(donor, 'anims/' + encodeURIComponent(clipName + '.json')));
+        if (!r.ok) return null;
+        return await r.json();
+      } catch (_) {
+        return null;
+      }
+    })();
+    this._animJsonCache.set(clipName, p);
+    const res = await p;
+    if (!res) this._animJsonCache.delete(clipName);
+    return res;
+  }
+
+  async _ensureLocomotionClips(entry) {
+    if (!entry || entry.disposed || !entry.vrm || !entry.mixer || entry.locoClipsRequested) return;
+    const donor = [...this.avatars.keys()].find((id) => id !== this.operatorId);
+    if (!donor) return; // wait until a fleet avatar is present to serve shared anim JSONs
+    entry.locoClipsRequested = true;
+    try {
+      const walkJson = await this._fetchAnimJson(WALK_CLIP);
+      if (walkJson && !entry.disposed && entry.vrm && entry.mixer) {
+        const clip = buildClipFromJson(entry.vrm, walkJson);
+        if (clip) {
+          const act = entry.mixer.clipAction(clip);
+          act.setLoop(THREE.LoopRepeat, Infinity);
+          entry.walkAction = act;
+        }
+      }
+      for (const name of IDLE_CLIPS) {
+        const j = await this._fetchAnimJson(name);
+        if (!j || entry.disposed || !entry.vrm || !entry.mixer) continue;
+        const clip = buildClipFromJson(entry.vrm, j);
+        if (clip) {
+          const act = entry.mixer.clipAction(clip);
+          act.setLoop(THREE.LoopRepeat, Infinity);
+          entry.idleActions.push(act);
+        }
+      }
+    } catch (_) {
+      // fall back cleanly to procedural stances
+    }
+  }
+
+  _updateLocomotionAnim(entry, walking, seated, now) {
+    if (!entry.vrm || !entry.mixer) return false;
+    if (!entry.locoClipsRequested) this._ensureLocomotionClips(entry);
+    if (seated) {
+      if (entry.activeLocoAction) {
+        entry.activeLocoAction.fadeOut(0.25);
+        entry.activeLocoAction = null;
+      }
+      entry.locoMode = 'seated';
+      return false;
+    }
+    if (walking && entry.walkAction) {
+      if (entry.locoMode !== 'walk') {
+        const prev = entry.activeLocoAction;
+        entry.walkAction.reset().setEffectiveWeight(1).fadeIn(0.2).play();
+        if (prev && prev !== entry.walkAction) prev.fadeOut(0.2);
+        entry.activeLocoAction = entry.walkAction;
+        entry.locoMode = 'walk';
+      }
+      return true;
+    }
+    if (!walking && entry.idleActions.length > 0) {
+      const needSwitch = entry.locoMode !== 'idle' || now > entry.nextIdleClipAt;
+      if (needSwitch) {
+        const prev = entry.activeLocoAction;
+        const pool = entry.idleActions.length > 1 && prev
+          ? entry.idleActions.filter((a) => a !== prev)
+          : entry.idleActions;
+        const next = pool[Math.floor(Math.random() * pool.length)];
+        next.reset().setEffectiveWeight(1).fadeIn(entry.locoMode === 'walk' ? 0.3 : 0.85).play();
+        if (prev && prev !== next) prev.fadeOut(entry.locoMode === 'walk' ? 0.28 : 0.85);
+        entry.activeLocoAction = next;
+        entry.locoMode = 'idle';
+        entry.nextIdleClipAt = now + 16000 + Math.random() * 12000;
+      }
+      return true;
+    }
+    return false;
   }
 
   async _loadVrm(entry) {
@@ -774,14 +983,17 @@ export class RoomStage {
       }
       vrm.scene.position.copy(entry.targetPos);
       vrm.scene.rotation.y = entry.targetFacing;
+      if (entry.beamingIn) vrm.scene.visible = false;
       applyIdleArms(vrm, entry.seated);
       this.scene.add(vrm.scene);
       entry.vrm = vrm;
       entry.mixer = new THREE.AnimationMixer(vrm.scene);
       entry.loading = false;
+      this._ensureLocomotionClips(entry);
       this._pollWearing(entry);
     } catch (e) {
       entry.loading = false;
+      this._disposeBeam(entry);
       console.warn('[room-3d] failed to load VRM for', entry.memberId, e && e.message);
     }
   }
@@ -819,6 +1031,7 @@ export class RoomStage {
       // ignore transient poll failures
     } finally {
       entry.wearingFetching = false;
+      if (entry.beamingIn && entry.vrm) this._revealFromBeam(entry);
     }
   }
 
@@ -857,7 +1070,7 @@ export class RoomStage {
     }
     const nextSet = new Set(plan.nextIds);
     for (const [pid, rec] of entry.loadedGarments.entries()) {
-      const on = nextSet.has(pid);
+      const on = nextSet.has(pid) && !entry.beamingIn;
       for (const o of rec.objs) o.visible = on;
     }
 
@@ -1093,6 +1306,7 @@ export class RoomStage {
     const entry = this.avatars.get(memberId);
     if (!entry) return;
     entry.disposed = true;
+    this._disposeBeam(entry);
     for (const rec of entry.loadedGarments.values()) {
       for (const o of rec.objs || []) {
         if (o.parent) o.parent.remove(o);
@@ -1162,7 +1376,7 @@ export class RoomStage {
   walkOperatorTo(x, z) {
     const entry = this.avatars.get(this.operatorId);
     if (!entry) return false;
-    const pt = clampRoomWalkPoint(x, z);
+    const pt = resolveObstacleCollisions(x, z, { seated: false });
     const cur = entry.vrm ? entry.vrm.scene.position : entry.targetPos;
     const dx = pt.x - cur.x;
     const dz = pt.z - cur.z;
@@ -1283,25 +1497,66 @@ export class RoomStage {
       }
     }
 
+    // Animate transporter beam-in cylinders (even before VRM finishes loading!)
+    for (const entry of this.avatars.values()) {
+      const b = entry.beam;
+      if (!b) continue;
+      b.phase += dt;
+      const posAttr = b.ptsGeo.getAttribute('position');
+      const arr = posAttr.array;
+      for (let i = 0; i < b.count; i++) {
+        const ang0 = b.seeds[i * 3];
+        const rad = b.seeds[i * 3 + 1];
+        const hp = (b.seeds[i * 3 + 2] + b.phase * 0.58) % 1;
+        const ang = ang0 + b.phase * 2.1 + hp * 2.4;
+        arr[i * 3] = Math.cos(ang) * rad;
+        arr[i * 3 + 1] = hp * 2.05;
+        arr[i * 3 + 2] = Math.sin(ang) * rad;
+      }
+      posAttr.needsUpdate = true;
+      b.cyl.rotation.y = b.phase * 1.4;
+      b.ring.scale.setScalar(0.95 + Math.sin(b.phase * 5) * 0.06);
+      if (b.fading) {
+        const alpha = Math.max(0, 1 - (now - b.fadeStart) / 850);
+        b.cylMat.opacity = 0.22 * alpha;
+        b.ringMat.opacity = 0.65 * alpha;
+        b.ptsMat.opacity = 0.9 * alpha;
+        if (alpha <= 0) this._disposeBeam(entry);
+      } else {
+        b.cylMat.opacity = 0.18 + Math.sin(b.phase * 6) * 0.05;
+      }
+    }
+
     for (const entry of this.avatars.values()) {
       if (!entry.vrm) continue;
       const root = entry.vrm.scene;
 
-      // Smooth locomotion toward target spot sub-anchor
-      const dx = entry.targetPos.x - root.position.x;
-      const dz = entry.targetPos.z - root.position.z;
-      const dist = Math.hypot(dx, dz);
-      const isWalking = dist > 0.025 && !(this.firstPerson && entry.memberId === this.operatorId);
-      if (dist > 0.02) {
-        const step = Math.min(dist, dt * 1.35);
-        root.position.x += (dx / dist) * step;
-        root.position.z += (dz / dist) * step;
-        const walkYaw = Math.atan2(dx, dz);
-        const diff = Math.atan2(Math.sin(walkYaw - root.rotation.y), Math.cos(walkYaw - root.rotation.y));
-        root.rotation.y += diff * Math.min(1, dt * 7);
-      } else {
-        const diff = Math.atan2(Math.sin(entry.targetFacing - root.rotation.y), Math.cos(entry.targetFacing - root.rotation.y));
-        root.rotation.y += diff * Math.min(1, dt * 4);
+      // System-1 locomotion with obstacle detour steering & peer personal-space avoidance
+      const otherAvatars = [];
+      for (const other of this.avatars.values()) {
+        if (other === entry || !other.vrm) continue;
+        otherAvatars.push({ x: other.vrm.scene.position.x, z: other.vrm.scene.position.z });
+      }
+      const skipWalk = this.firstPerson && entry.memberId === this.operatorId;
+      let isWalking = false;
+      if (!skipWalk) {
+        const move = computeSystem1WalkStep(
+          { x: root.position.x, z: root.position.z },
+          { x: entry.targetPos.x, z: entry.targetPos.z },
+          otherAvatars,
+          dt,
+          { seated: entry.seated, speed: 1.32 }
+        );
+        root.position.x = move.x;
+        root.position.z = move.z;
+        isWalking = move.walking;
+        if (move.walking && Number.isFinite(move.walkYaw)) {
+          const diff = Math.atan2(Math.sin(move.walkYaw - root.rotation.y), Math.cos(move.walkYaw - root.rotation.y));
+          root.rotation.y += diff * Math.min(1, dt * 7);
+        } else {
+          const diff = Math.atan2(Math.sin(entry.targetFacing - root.rotation.y), Math.cos(entry.targetFacing - root.rotation.y));
+          root.rotation.y += diff * Math.min(1, dt * 4);
+        }
       }
       entry.walkBlend += ((isWalking ? 1 : 0) - entry.walkBlend) * Math.min(1, dt * 8);
       if (entry.walkBlend > 0.01) entry.walkPhase += dt * 7.8;
@@ -1321,22 +1576,27 @@ export class RoomStage {
       const seatY = entry.seated ? entry.seatDrop : 0;
       root.position.y += (seatY - root.position.y) * Math.min(1, dt * 5);
 
-      applyIdleArms(entry.vrm, entry.seated, entry.walkBlend, entry.walkPhase, entry.idlePhase, entry.stanceA, entry.stanceB, entry.stanceMix);
+      const clipDriven = this._updateLocomotionAnim(entry, isWalking, entry.seated, now);
+      if (!clipDriven) {
+        applyIdleArms(entry.vrm, entry.seated, entry.walkBlend, entry.walkPhase, entry.idlePhase, entry.stanceA, entry.stanceB, entry.stanceMix);
+      }
       if (entry.mixer) entry.mixer.update(dt);
 
-      // Breathing, soft head glance (never spins body facing), listening head tilt,
-      // blinking, facial expression, and speech mouth pulse.
+      // Breathing (fallback when not clip-driven), independent natural head turning
+      // toward people OR room landmarks, listening head tilt, blinking, expressions, speech.
       entry.breathPhase += dt * 1.6;
-      const spine = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('spine');
-      if (spine) spine.rotation.x = (entry.seated ? 0.20 : 0) + Math.sin(entry.breathPhase) * 0.02;
+      if (!clipDriven) {
+        const spine = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('spine');
+        if (spine) spine.rotation.x = (entry.seated ? 0.20 : 0) + Math.sin(entry.breathPhase) * 0.02;
+      }
 
       let desiredGlance = 0;
       if (entry.gazeTarget) {
         const low = entry.gazeTarget.toLowerCase();
-        if (low === 'visitor') {
+        if (low === 'visitor' || low === 'operator') {
           const opEntry = this.avatars.get(this.operatorId);
           const vPos = opEntry && opEntry.vrm ? opEntry.vrm.scene.position : this.camera.position;
-          desiredGlance = computeHeadGlanceYaw(root.position, root.rotation.y, vPos);
+          desiredGlance = computeHeadGlanceYaw(root.position, root.rotation.y, vPos, 0.92);
         } else if (low !== 'aside' && low !== 'task' && low !== 'waypoint') {
           const targetEntry = [...this.avatars.values()].find(
             (o) => o.memberId !== entry.memberId &&
@@ -1344,7 +1604,12 @@ export class RoomStage {
           );
           if (targetEntry) {
             const tPos = targetEntry.vrm ? targetEntry.vrm.scene.position : targetEntry.targetPos;
-            desiredGlance = computeHeadGlanceYaw(root.position, root.rotation.y, tPos);
+            desiredGlance = computeHeadGlanceYaw(root.position, root.rotation.y, tPos, 0.92);
+          } else {
+            const lm = ROOM_LANDMARKS.find((l) => l.id === low || l.label.toLowerCase() === low);
+            if (lm) {
+              desiredGlance = computeHeadGlanceYaw(root.position, root.rotation.y, lm, 0.92);
+            }
           }
         }
       }
@@ -1353,9 +1618,9 @@ export class RoomStage {
       entry.headTiltX += (desiredTilt - entry.headTiltX) * Math.min(1, dt * 4);
       const neck = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('neck');
       const head = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('head');
-      if (neck) neck.rotation.y = entry.headGlanceYaw * 0.35;
+      if (neck) neck.rotation.y = entry.headGlanceYaw * 0.38;
       if (head) {
-        head.rotation.y = entry.headGlanceYaw * 0.65;
+        head.rotation.y = entry.headGlanceYaw * 0.62;
         head.rotation.x = entry.headTiltX;
       }
 

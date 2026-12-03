@@ -23,6 +23,9 @@ import {
   ROOM_LANDMARKS,
   classifyFrameZone,
   describeRelativeOrientation,
+  ROOM_OBSTACLES,
+  resolveObstacleCollisions,
+  computeSystem1WalkStep,
 } from '../web/room-3d-core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -293,4 +296,23 @@ test('exact-3D frustum helpers: ROOM_LANDMARKS (incl. christmas_tree), classifyF
   assert.equal(describeRelativeOrientation({ x: 0, z: 0 }, { x: 0, z: 2 }, 0), 'facing away');
   // Facing +X (PI/2) -> side view
   assert.equal(describeRelativeOrientation({ x: 0, z: 0 }, { x: 0, z: 2 }, Math.PI / 2), 'side view');
+});
+
+
+test('System-1 collision avoidance: standing clears chairs/tree and walkers steer around furniture & peers', () => {
+  assert.ok(ROOM_OBSTACLES.some((o) => o.id === 'christmas_tree'));
+  // Standing on south chair (0, 1.18) gets pushed cleanly off the chair
+  const offChair = resolveObstacleCollisions(0.0, 1.18, { seated: false });
+  assert.ok(Math.hypot(offChair.x - 0.0, offChair.z - 1.18) >= 0.55);
+  // Seated on south chair is allowed
+  const onChair = resolveObstacleCollisions(0.0, 1.18, { seated: true });
+  assert.equal(onChair.x, 0.0);
+  assert.equal(onChair.z, 1.18);
+  // Standing inside Christmas tree gets pushed outside tree radius
+  const offTree = resolveObstacleCollisions(1.78, -1.62, { seated: false });
+  assert.ok(Math.hypot(offTree.x - 1.78, offTree.z + 1.62) >= 0.80);
+  // Two avatars too close push apart during System-1 walk step
+  const step = computeSystem1WalkStep({ x: 0.0, z: -1.1 }, { x: 0.0, z: -0.6 }, [{ x: 0.0, z: -0.9 }], 0.1, { seated: false });
+  assert.equal(step.walking, true);
+  assert.ok(Math.abs(step.x) > 0.005, 'expected lateral steering around blocking peer');
 });
