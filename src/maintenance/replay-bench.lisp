@@ -151,3 +151,56 @@ first steps and print per-arm counts and the tools each reply called."
             (format out "~12a ~2d  ~13d  ~6d~%" (string-downcase (symbol-name arm)) (length s)
                     (count-if (lambda (x) (getf x :tool)) s) (count-if (lambda (x) (getf x :refers)) s))))))
     found))
+
+;;; Model comparison (the operator, 2026-12-02: would Inkling-2-Mini serve the
+;;; local routes better than the 9B?). Captured requests that went to MODEL are
+;;; sent unchanged to another server, and each original answer is written
+;;; beside the new one, one JSON line per case, for reading side by side. The
+;;; contexts go only to the operator's own server and the lines stay on this
+;;; machine (Beta's condition for the replay bench).
+
+(defun compare-cases (kernel model count max-chars)
+  "The COUNT newest captured requests to MODEL of at most MAX-CHARS, as
+(call-event-id at body response)."
+  (loop for (id at request response) in (sql-rows (kernel-db kernel) "SELECT call_event_id,at,request,response FROM model_captures ORDER BY seq DESC LIMIT 3000")
+        for body = (and (<= (length request) max-chars) (ignore-errors (json-parse request)))
+        when (and (hash-table-p body) (equal (obj-get body "model") model))
+          collect (list id at body (ignore-errors (json-parse response))) into cases
+        until (>= (length cases) count)
+        finally (return cases)))
+
+(defun %answer (result)
+  (and (hash-table-p result)
+       (obj "content" (obj-get result "content" "")
+            "tools" (loop for c in (ignore-errors (coerce (obj-get result "tool_calls") 'list))
+                          collect (obj "name" (ignore-errors (obj-get (obj-get c "function") "name"))
+                                       "arguments" (ignore-errors (obj-get (obj-get c "function") "arguments"))))
+            "finish" (obj-get result "finish_reason" :null))))
+
+(defun model-compare (kernel &key model base-url target-model key (cases 15) (max-chars 80000) (max-tokens 3000)
+                                  out-file (out *standard-output*))
+  "Send the newest CASES captured requests to MODEL again to TARGET-MODEL at
+BASE-URL (bearer KEY), and append one JSON line per case to OUT-FILE: the
+original answer and the new one, with timing."
+  (let* ((found (compare-cases kernel model cases max-chars))
+         (profile (pai-v3.mind::make-provider-profile
+                   :name "compare" :base-url base-url :model target-model :local t :secret nil :max-tokens max-tokens
+                   :transport (lambda (url headers body &key stream-fn timeout allow-private)
+                                (declare (ignore timeout))
+                                (pai-v3.mind::http-transport url (cons (cons "Authorization" (format nil "Bearer ~a" key)) headers)
+                                                             body :stream-fn stream-fn :timeout 3600 :allow-private allow-private)))))
+    (format out "~d case~:p to ~a (asked ~d)~%" (length found) target-model cases)
+    (dolist (c found)
+      (destructuring-bind (id at body original) c
+        (let* ((start (get-internal-real-time))
+               (result (handler-case (pai-v3.mind:complete kernel profile (coerce (obj-get body "messages") 'list) :on-delta (lambda (d) (declare (ignore d)))
+                                                           :tools (obj-get body "tools") :lane "background")
+                         (error (e) (obj "error" (princ-to-string e)))))
+               (seconds (round (- (get-internal-real-time) start) internal-time-units-per-second)))
+          (with-open-file (s out-file :direction :output :if-exists :append :if-does-not-exist :create)
+            (write-line (json-encode (obj "case" id "at" at "prompt_chars" (length (json-encode (obj-get body "messages")))
+                                          "original" (%answer original) "new" (or (%answer result) result)
+                                          "seconds" seconds))
+                        s))
+          (format out "  case ~d: ~ds~@[ ~a~]~%" id seconds (obj-get result "error")))))
+    found))
