@@ -195,6 +195,9 @@ room unseen, the operator included (the operator, 2026-11-27)."
 (define-setting "room.floor_hold_seconds"
   :type :integer :min 0 :max 600 :default 60 :group "Shared room"
   :description "How long a line that names a member in the room is held for her to answer first. 0: no hold.")
+(define-setting "room.everyone_gap_seconds"
+  :type :integer :min 0 :max 120 :default 8 :group "Shared room"
+  :description "When the operator speaks to everyone, each member may answer; the answers are said one after another, at least this many seconds apart, never at once.")
 
 ;;; The floor (the operator, 2026-11-30, from how people take turns: everyone
 ;;; hears, one holds the floor). Ephemeral and in memory: a restart forgets it,
@@ -202,7 +205,8 @@ room unseen, the operator included (the operator, 2026-11-27)."
 
 (defvar *room-floor-lock* (bt:make-lock "room-floor"))
 (defvar *room-floor-lines* (make-hash-table :test 'equal)
-  "Line id -> (:addressed (member ...) :at universal-time :claimed-by member-or-nil).")
+  "Line id -> (:addressed (member ...) :all bool :at universal-time :claimed-by member-or-nil
+:answered (member ...) :next-slot universal-time).")
 
 (defun %room-floor-prune ()
   (let ((cutoff (- (get-universal-time) 900)))
@@ -215,20 +219,48 @@ room unseen, the operator included (the operator, 2026-11-27)."
                   (cl-ppcre:scan (format nil "(?i)\\b~a\\b" (cl-ppcre:quote-meta-chars name)) text))
           collect member))
 
-(defun %room-floor-register (line-id addressed)
+(defparameter +room-everyone+
+  "(?i)\\b(everyone|everybody|all of you|you all|y'all|you three|you two|both of you|ladies|girls|guys|folks|crew|team)\\b|,\\s*all\\b|\\b(hi|hey|hello|morning|evening|night) all\\b"
+  "Words with which the operator speaks to everyone present.")
+
+(defun %room-everyone-p (members text speaker addressed)
+  "Whether the operator's TEXT is to everyone present: it says so, or names
+every other present member (two or more)."
+  (and (equal speaker +room-operator+)
+       (stringp text)
+       (let ((others (remove-if (lambda (m) (member m (list speaker +room-operator+) :test #'equal))
+                                (mapcar #'first members))))
+         (or (cl-ppcre:scan +room-everyone+ text)
+             (and (>= (length others) 2) (subsetp others addressed :test #'equal))))))
+
+(defun %room-floor-register (line-id addressed &optional all)
   (bt:with-lock-held (*room-floor-lock*)
     (%room-floor-prune)
-    (setf (gethash line-id *room-floor-lines*) (list :addressed addressed :at (get-universal-time) :claimed-by nil))))
+    (setf (gethash line-id *room-floor-lines*)
+          (list :addressed (if all '() addressed) :all all :at (get-universal-time) :claimed-by nil
+                :answered '() :next-slot 0))))
 
 (defun %room-floor-claim (kernel speaker answering)
-  "Whether SPEAKER may answer line ANSWERING: (values t) and the claim is hers,
-or (values nil reason-text who). Atomic: two answering at once cannot both win."
+  "Whether SPEAKER may answer line ANSWERING: (values t nil nil delay) and the
+claim is hers, or (values nil reason-text who). Atomic: two answering at once
+cannot both win. A line to everyone takes one answer from each member, said in
+turn: DELAY is the seconds until her turn (the operator, 2026-12-03: more than
+one may answer when I address everyone, but not at the same time)."
   (if (or (null answering) (not (eq t (setting kernel "room.floor_claim"))))
       t
       (bt:with-lock-held (*room-floor-lock*)
         (let ((line (gethash answering *room-floor-lines*)))
           (cond
             ((null line) t)                              ; an old line, or one this room has not seen: no floor to hold
+            ((getf line :all)
+             (if (member speaker (getf line :answered) :test #'equal)
+                 (values nil "You have already answered that line." nil)
+                 (let* ((now (get-universal-time))
+                        (slot (max now (getf line :next-slot))))
+                   (setf (getf line :next-slot) (+ slot (or (setting kernel "room.everyone_gap_seconds") 0))
+                         (getf line :answered) (cons speaker (getf line :answered))
+                         (gethash answering *room-floor-lines*) line)
+                   (values t nil nil (- slot now)))))
             ((and (getf line :claimed-by) (not (equal (getf line :claimed-by) speaker)))
              (let ((who (%room-member-name kernel (getf line :claimed-by))))
                (values nil (format nil "~a has already answered that line." who) who)))
@@ -248,16 +280,26 @@ ANSWERING is the id of the line being answered: one member holds each line."
     (%room-refuse "Say something."))
   (when (> (length text) *room-say-most*)
     (%room-refuse "That is too long to say at once (~d characters at most)." *room-say-most*))
-  (multiple-value-bind (free reason who) (%room-floor-claim kernel speaker answering)
+  (multiple-value-bind (free reason who delay) (%room-floor-claim kernel speaker answering)
     (unless free
-      (return-from room-say (obj "status" "floor-taken" "reason" reason "by" who))))
+      (return-from room-say (obj "status" "floor-taken" "reason" reason "by" who)))
+    (when (and (integerp delay) (plusp delay))
+      ;; Her turn on a line to everyone comes after the one before: said then.
+      (let ((others (remove speaker (mapcar #'first (room-present kernel)) :test #'string=)))
+        (bt:make-thread (lambda () (sleep delay)
+                          (ignore-errors (when (room-present-p kernel speaker) (%room-say-now kernel speaker text)))))
+        (return-from room-say (obj "status" "queued" "after_seconds" delay "heard_by" others)))))
+  (%room-say-now kernel speaker text))
+
+(defun %room-say-now (kernel speaker text)
   (let* ((members (room-present kernel))
          (present (mapcar #'first members))
          (event (append! kernel "room.said" (obj "speaker" speaker "name" (%room-member-name kernel speaker)
                                                  "text" text "present" present)))
          (line (obj "kind" "said" "room" (setting kernel "room.name") "speaker" speaker "name" (%room-member-name kernel speaker)
                     "text" text "at" (event-at event) "line_id" (event-id event))))
-    (%room-floor-register (event-id event) (%room-addressed members text speaker))
+    (let ((addressed (%room-addressed members text speaker)))
+      (%room-floor-register (event-id event) addressed (%room-everyone-p members text speaker addressed)))
     (obj "status" "said" "line_id" (event-id event)
          "heard_by" (%room-tell kernel (remove speaker present :test #'string=) line))))
 

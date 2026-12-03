@@ -70,7 +70,7 @@
     (pai-v3.api::room-join k "p-gamma")
     (flet ((line-id (res) (declare (ignore res)) (sql-value (kernel-db k) "SELECT max(event_id) FROM room_said")))
       ;; A line to the room: the first to answer holds it.
-      (pai-v3.api::room-say k pai-v3.api::+room-operator+ "Morning, all.")
+      (pai-v3.api::room-say k pai-v3.api::+room-operator+ "Morning.")
       (let ((line (line-id nil)))
         (is (equal "said" (obj-get (pai-v3.api::room-say k "p-alpha" "Morning." :answering line) "status")) "the first answer is said")
         (let ((second (pai-v3.api::room-say k "p-beta" "Morning too." :answering line)))
@@ -94,6 +94,36 @@
     (let ((line (sql-value (kernel-db k) "SELECT max(event_id) FROM room_said")))
       (is (equal "said" (obj-get (pai-v3.api::room-say k "p-alpha" "One." :answering line) "status")))
       (is (equal "said" (obj-get (pai-v3.api::room-say k "p-beta" "Two." :answering line) "status"))))))
+
+(deftest a-line-to-everyone-takes-an-answer-from-each-in-turn
+  ;; the operator, 2026-12-03: more than one may answer when I address everyone,
+  ;; but not at the same time.
+  (with-room (k heard)
+    (pai-v3.api::room-join k pai-v3.api::+room-operator+)
+    (pai-v3.api::room-join k "p-alpha")
+    (pai-v3.api::room-join k "p-beta")
+    (flet ((last-line () (sql-value (kernel-db k) "SELECT max(event_id) FROM room_said")))
+      (pai-v3.api::room-say k pai-v3.api::+room-operator+ "Morning, everyone. How did you sleep?")
+      (let ((line (last-line)))
+        (is (equal "said" (obj-get (pai-v3.api::room-say k "p-alpha" "Well, thanks." :answering line) "status"))
+            "the first answer is said at once")
+        (let ((second (pai-v3.api::room-say k "p-beta" "Same here." :answering line)))
+          (is (equal "queued" (obj-get second "status")) "the second waits its turn, not refused")
+          (is (<= 1 (obj-get second "after_seconds") 8) "a few seconds after the first")
+          (is (member "p-alpha" (coerce (obj-get second "heard_by") 'list) :test #'equal) "and says who will hear it"))
+        (is (equal "floor-taken" (obj-get (pai-v3.api::room-say k "p-alpha" "And another." :answering line) "status"))
+            "each answers once"))
+      (is (pai-v3.api::%room-everyone-p (list (list "p-alpha" "Alpha") (list "p-beta" "Beta")) "Morning, all."
+                                        pai-v3.api::+room-operator+ '())
+          "', all' is to everyone")
+      (is (pai-v3.api::%room-everyone-p (list (list "p-alpha" "Alpha") (list "p-beta" "Beta")) "Alpha, Beta, look."
+                                        pai-v3.api::+room-operator+ '("p-alpha" "p-beta"))
+          "so is naming everyone present")
+      (is (not (pai-v3.api::%room-everyone-p (list (list "p-alpha" "Alpha") (list "p-beta" "Beta")) "That's all for today, Alpha."
+                                             pai-v3.api::+room-operator+ '("p-alpha")))
+          "'that's all' is not")
+      (is (not (pai-v3.api::%room-everyone-p (list (list "p-alpha" "Alpha")) "Morning, everyone." "p-beta" '()))
+          "and only the operator's lines are"))))
 
 (deftest no-one-outside-the-room-can-be-heard
   (with-room (k heard)
