@@ -2,13 +2,36 @@
 #   powershell -File tools\bridges.ps1          start any that are not running
 #   powershell -File tools\bridges.ps1 status   say which are up
 #   powershell -File tools\bridges.ps1 stop     stop them
+#   powershell -File tools\bridges.ps1 install  start them at logon and every 10 minutes
+#                                               after (a scheduled task, this user)
+#   powershell -File tools\bridges.ps1 uninstall  remove that task
 # Each runs hidden, with its output in private\<name>.out.log and .err.log.
 # A bridge whose port already answers is left alone. The relay to cloud guests has
-# no port; it is found by its command line.
+# no port; it is found by its command line. Because start leaves running bridges
+# alone, the 10-minute run also brings back any that died (bead v3-x7g).
 param([string]$Action = 'start')
 $ErrorActionPreference = 'Stop'
 $repo = Split-Path -Parent $PSScriptRoot
 Set-Location $repo
+
+$taskName = 'pAI bridges'
+if ($Action -eq 'install') {
+  $run = New-ScheduledTaskAction -Execute 'powershell.exe' `
+    -Argument "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`"" -WorkingDirectory $repo
+  $atLogon = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+  $atLogon.Delay = 'PT1M'   # after Docker Desktop and the network are up
+  $every = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes 10)
+  $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -MultipleInstances IgnoreNew -ExecutionTimeLimit (New-TimeSpan -Minutes 5)
+  Register-ScheduledTask -TaskName $taskName -Action $run -Trigger @($atLogon, $every) -Settings $settings `
+    -Description 'Starts the pAI bridges (beads, files, guest relay) at logon and brings back any that stop. tools/bridges.ps1, bead v3-x7g.' -Force | Out-Null
+  "${taskName}: installed (at logon, then every 10 minutes)"
+  return
+}
+if ($Action -eq 'uninstall') {
+  Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
+  "${taskName}: removed"
+  return
+}
 
 $bridges = @(
   @{ name = 'beads-dev';    script = 'tools/beads-bridge.py'; config = 'private/beads-bridge.json';           port = 8765 },
