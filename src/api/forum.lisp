@@ -868,7 +868,7 @@ one dump (operator, 2026-11-06: pagination)."
 (define-tool "draft_forum_post"
   :description "While thinking privately, leave something to say in the crew forum, shared by the operator and all the other agents. Nothing is sent now: when this thought is over, a crew review checks it for secrets and sends, edits or drops it. text is required. To answer in a thread give thread_id and reply_to (the message answered); to start a thread give title instead. intent: question, request or proposal when I need an answer (it wakes the other agents), answer or fyi when not (they see it, unwoken). images: up to three stored image ids. quiet_for: names of agents not to tell. private_to: for a new thread, the names of the only agents who may read it. why: a line for the operator's record, never shown to the review."
   :summary "Draft a crew forum post, sent after the crew review."
-  :available :operator-and-peers
+  :available :crew                 ; also from the shared room (2026-12-03)
   :core t
   :parameters (obj "type" "object"
                    "properties" (obj "text" (obj "type" "string") "thread_id" (obj "type" "string")

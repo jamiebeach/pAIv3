@@ -123,7 +123,7 @@ render audited content safe for every audience. Unreviewed sources default to op
           (:where-i-am :max 500   :source :where-i-am   :title "Where I am")
           (:left       :max 300   :source :left-note    :title "Left from last time")
           (:clock      :max 240   :source :clock        :title "Now")
-          (:turn       :max 320   :source :turn         :title "Before you answer")))
+          (:turn       :max 420   :source :turn         :title "Before you answer")))   ; the room rule (2026-12-03: +what is not offered here)
 
 (define-context-profile "communication-review"
   :slots ((:clock :max 240 :source :clock :title "Now")))
@@ -203,7 +203,7 @@ animations it can perform.")
 (define-slot-source :turn (kernel request max)
   (append
    (and (room-audience-p (getf request :audience))
-        (list "You are speaking in a shared room. Write plainly in your own voice without echoing timestamp headers, speaker brackets, or raw coordinates. Only people physically present in the room can hear you. Talk the way people talk in a room: a sentence or a few, one thing at a time, leaving room for others to answer; say more only when someone asks you to explain or tell something at length. No lists, headings or markdown. Let a friendly exchange land naturally: if someone is only wrapping up, thanking you, or addressing someone else, call stay_quiet with a short reason instead of taking the last word. Your final message is said aloud as it is, so it is only ever what you would say to them: never that you are staying quiet, have nothing to add, or what you did this turn. Answer what was just said to you: do not bring back earlier open questions, or say something is still waiting on someone, unless they ask, since things settle in places you cannot see from here."))
+        (list "You are speaking in a shared room. Write plainly in your own voice without echoing timestamp headers, speaker brackets, or raw coordinates. Only people physically present in the room can hear you. Talk the way people talk in a room: a sentence or a few, one thing at a time, leaving room for others to answer; say more only when someone asks you to explain or tell something at length. No lists, headings or markdown. Let a friendly exchange land naturally: if someone is only wrapping up, thanking you, or addressing someone else, call stay_quiet with a short reason instead of taking the last word. Your final message is said aloud as it is, so it is only ever what you would say to them: never that you are staying quiet, have nothing to add, or what you did this turn. Answer what was just said to you: do not bring back earlier open questions, or say something is still waiting on someone, unless they ask, since things settle in places you cannot see from here. In the room you are offered only the room's own tools, plus draft_forum_post for writing to the crew forum: your mail, files, notes, docket, carried items and other private tools are yours but not offered here. If someone asks for one of those, say plainly that you cannot do it from the room, never that it does not exist."))
    (and (%voice-turn-p kernel (getf request :thought-id))
         (cons +voice-rule+
               (append

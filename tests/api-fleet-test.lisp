@@ -375,6 +375,12 @@
       (let ((frame (funcall pai-v3.mind::*assemble-thought-context* k row nil)))
         (is (search "Thinking privately" (json-encode frame)))))))
 
+(deftest a-room-thought-may-draft-to-the-forum-but-not-read-it
+  ;; the operator, 2026-12-03: asked in the room to start a crew thread, Aria had no forum tool.
+  (let ((room '(:id 1 :audience "room:commons" :origin "responding")))
+    (is (pai-v3.mind::tool-available-p (gethash "draft_forum_post" *tools*) room) "she can write to the crew from the room")
+    (is (not (pai-v3.mind::tool-available-p (gethash "read_forum" *tools*) room)) "but forum content is not read into the room")))
+
 (deftest draft-handoff-resumes-the-same-speaking-thought
   (with-two-agents (a b)
     (join a b)

@@ -104,7 +104,11 @@ by default in outside-content-p and %screened-source-p."
              (ecase available
                (:any t)
                (:operator-trust (equal "operator" audience))
-               (:operator-and-peers (or (equal "operator" audience) (peer-audience-p audience))))))))
+               (:operator-and-peers (or (equal "operator" audience) (peer-audience-p audience)))
+               ;; The crew's own places, the shared room among them: for writing to
+               ;; the crew from the room (the operator, 2026-12-03: "use the crew
+               ;; forum and start a thread" was asked in the room and refused).
+               (:crew (or (equal "operator" audience) (peer-audience-p audience) (room-audience-p audience))))))))
 
 ;;; Code execution and outside content do not meet in one thought (bead
 ;;; v3-r2j.4, operator 2026-11-05). A crafted email or page that persuades a
