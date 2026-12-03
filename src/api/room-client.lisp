@@ -186,6 +186,26 @@ consume room deltas alongside pai-eyes.")
 (define-setting "room.touch.enabled"
   :type :boolean :default nil :group "Shared room" :changed-by (:agent)
   :description "Whether I feel being touched in the shared room (someone clicking my avatar). Off unless I choose it. My own boundaries decide; I can turn it off at any time.")
+;; Prose isn't enforcement (Angel and Specter, 2026-12-03): the parts and kinds
+;; she allows are lists she sets, and anything unlisted reaches her as if touch
+;; were off. Empty means none.
+(define-setting "room.touch.parts"
+  :type :array :default '() :group "Shared room" :changed-by (:agent)
+  :description "Where I allow being touched in the shared room, from: hair, head, shoulder, back, torso, arm, hand, glutes, hip, leg, foot. Anywhere not listed reaches me not at all.")
+(define-setting "room.touch.kinds"
+  :type :array :default '() :group "Shared room" :changed-by (:agent)
+  :description "Which kinds of touch I allow in the shared room, from: brush, gentle, tap. Any kind not listed reaches me not at all.")
+(define-setting "room.touch.from"
+  :type :array :default '("operator") :group "Shared room" :changed-by (:agent)
+  :description "Who may touch me in the shared room: \"operator\", or a peer's member id. Anyone not listed reaches me not at all.")
+
+(defun room-touch-allowed-p (kernel parsed)
+  "Whether a touch PARSED reaches her: touch on, and its part, kind and toucher all on her lists."
+  (flet ((listed (setting value) (and (stringp value) (member value (coerce (or (setting kernel setting) '()) 'list) :test #'string-equal))))
+    (and (eq t (setting kernel "room.touch.enabled"))
+         (listed "room.touch.parts" (obj-get parsed "part"))
+         (listed "room.touch.kinds" (obj-get parsed "quality"))
+         (listed "room.touch.from" (if (equal (obj-get parsed "role") "operator") "operator" (obj-get parsed "actor"))))))
 
 (defun room-heard (kernel peer parsed)
   "The room pushed something heard or seen. Only the paired room may push,
@@ -198,7 +218,7 @@ and the line reaches her only while her body is in the room."
       ;; and never calls a model. Updates physical orienting reflex + :scratch percept,
       ;; then hands off to *room-sense-hook* (Stage b/c) if bound.
       (when (and (equal kind "sensed") (equal (obj-get parsed "delta") "touched")
-                 (not (eq t (setting kernel "room.touch.enabled"))))
+                 (not (room-touch-allowed-p kernel parsed)))
         (return-from room-heard (obj "status" "sensed" "touch" "not enabled")))
       (when (equal kind "sensed")
         (let* ((actor (or (obj-get parsed "actor") (obj-get parsed "member")))
@@ -471,7 +491,7 @@ Returns \"ignore\", \"glance\", or \"notice\" (defaults to \"notice\" when disab
 
 (defun room-sense-notice (kernel parsed)
   "Start one noticing thought for a room change worth it, or return why not."
-  (when (and (equal (obj-get parsed "delta") "touched") (not (eq t (setting kernel "room.touch.enabled"))))
+  (when (and (equal (obj-get parsed "delta") "touched") (not (room-touch-allowed-p kernel parsed)))
     (return-from room-sense-notice "touch not enabled"))
   (%room-tactile-affect kernel parsed)
   (let ((bypass-quiet (and (equal (obj-get parsed "delta") "touched")
