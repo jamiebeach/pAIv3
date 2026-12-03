@@ -738,4 +738,22 @@ for every signed call, which the stub answers."
       (is (not (null (find "sat-beside" (mapcar #'cdr pushed) :key (lambda (p) (obj-get p "delta")) :test #'equal)))
           "sitting beside p-alpha emits sat-beside delta"))))
 
+
+(deftest a-room-change-worth-it-starts-one-noticing-thought-in-the-room
+  ;; v3-byw.12 Stage (b): the operator's approach may start one noticing thought, within budget.
+  (with-temp-kernel (k)
+    (flet ((noticings () (or (sql-value (kernel-db k) "SELECT count(*) FROM thoughts WHERE origin='noticing' AND audience='room:commons' LIMIT 1") 0))
+           (sensed (delta role &optional (name "Sam")) (obj "kind" "sensed" "delta" delta "role" role "name" name "distance_m" 1.2)))
+      (is (equal "not a change for a thought" (pai-v3.api::room-sense-notice k (sensed "approached" "peer" "Alpha")))
+          "a peer moving about is the reflex alone")
+      (is (null (pai-v3.api::room-sense-notice k (sensed "approached" "operator"))) "the operator coming up close starts one")
+      (is (= 1 (noticings)))
+      (is (search "came up close to you" (sql-value (kernel-db k) "SELECT reason FROM thoughts WHERE origin='noticing' LIMIT 1"))
+          "framed as what changed")
+      (is (equal "already thinking about the room" (pai-v3.api::room-sense-notice k (sensed "faced-me" "operator")))
+          "not while one is pending")
+      (sql-exec (kernel-db k) "UPDATE thoughts SET status='ended'")
+      (is (equal "cooldown" (pai-v3.api::room-sense-notice k (sensed "faced-me" "operator"))) "nor again within the cooldown")
+      (is (= 1 (noticings))))))
+
 (run-suite "api-room")

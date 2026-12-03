@@ -297,3 +297,70 @@ she is in it."
                     others (cdr others)))))))
 
 (pushnew 'room-invitation pai-v3.mind::*free-time-invitations*)
+
+;;; Stage (b) of continual sensing (v3-byw.12; the operator and Gemini,
+;;; 2026-12-03): a room change worth attention may start one ordinary noticing
+;;; thought in the room, through the same attention budget as a camera
+;;; arrival (perception.wakes_per_hour). Stage 1 (the glance or turn) has
+;;; already happened in apply-room-reflex and costs nothing. Only the
+;;; operator's approach, facing or sitting beside her, or a new pin, are
+;;; candidates; a peer moving about is the reflex alone. Nothing is said: a
+;;; noticing thought speaks only if she chooses say_in_room. Stage (c), a jev
+;;; decision on the concrete change, goes just before request-thought.
+
+(define-setting "perception.room_notice_cooldown_seconds"
+  :type :integer :min 0 :max 3600 :default 240 :group "Senses"
+  :description "Least time between two noticing thoughts started by a change in the shared room.")
+(define-setting "perception.room_notice_quiet_seconds"
+  :type :integer :min 0 :max 3600 :default 90 :group "Senses"
+  :description "A change in the shared room starts no noticing thought while anyone has spoken there within this many seconds: the conversation already has her attention.")
+
+(defparameter +room-notice-prefix+ "Senses (room):")
+
+(defun %room-notice-worthy-p (parsed)
+  (let ((delta (obj-get parsed "delta")) (role (obj-get parsed "role")))
+    (or (equal delta "pin-added")
+        (and (equal role "operator") (member delta '("approached" "faced-me" "sat-beside") :test #'equal)))))
+
+(defun %room-notice-blocked (kernel)
+  "Why a room change may not start a thought now, or NIL."
+  (let ((db (kernel-db kernel)) (now (now)))
+    (cond
+      ((%quiet-now-p kernel (notify-policy kernel)) "quiet hours")
+      ((sql-value db "SELECT 1 FROM thoughts WHERE audience=?1 AND status IN (?2,?3,?4) LIMIT 1"
+                  pai-v3.mind:+shared-room-audience+ "queued" "requested" "running")
+       "already thinking about the room")
+      ((sql-value db "SELECT 1 FROM working_dialogue WHERE audience=?1 AND at>?2 LIMIT 1"
+                  pai-v3.mind:+shared-room-audience+ (iso8601 (- now (setting kernel "perception.room_notice_quiet_seconds"))))
+       "mid-conversation")
+      ((sql-value db "SELECT 1 FROM thoughts WHERE audience=?1 AND reason LIKE ?2 AND created_at>?3 LIMIT 1"
+                  pai-v3.mind:+shared-room-audience+ (format nil "~a%" +room-notice-prefix+)
+                  (iso8601 (- now (setting kernel "perception.room_notice_cooldown_seconds"))))
+       "cooldown")
+      ((>= (or (sql-value db "SELECT count(*) FROM thoughts WHERE audience=?1 AND reason LIKE ?2 AND created_at>=?3 LIMIT 1"
+                          pai-v3.mind:+shared-room-audience+ (format nil "~a%" +room-notice-prefix+) (iso8601 (- now 3600)))
+               0)
+           (setting kernel "perception.wakes_per_hour"))
+       "hourly budget"))))
+
+(defun %room-change-words (parsed)
+  (let ((who (or (obj-get parsed "name") "Someone")) (d (obj-get parsed "distance_m")))
+    (cond ((equal (obj-get parsed "delta") "approached")
+           (format nil "~a came up close to you~@[ (about ~,1f m away)~]." who (and (realp d) d)))
+          ((equal (obj-get parsed "delta") "faced-me") (format nil "~a turned to face you~@[ from about ~,1f m away~]." who (and (realp d) d)))
+          ((equal (obj-get parsed "delta") "sat-beside") (format nil "~a sat down beside you." who))
+          ((equal (obj-get parsed "delta") "pin-added") (format nil "~a pinned something new on the board." who))
+          (t (format nil "Something changed in the room (~a)." (obj-get parsed "delta"))))))
+
+(defun room-sense-notice (kernel parsed)
+  "Start one noticing thought for a room change worth it, or return why not."
+  (cond
+    ((not (%room-notice-worthy-p parsed)) "not a change for a thought")
+    ((%room-notice-blocked kernel))
+    (t (request-thought kernel "noticing"
+                        (format nil "~a ~a~%~%This is a perception, not a message: no one has said anything to you. You have already turned toward it. If it seems to want something (a greeting, a question, noticing them), you may say one short thing with say_in_room, or look with look. Most moments need nothing; if so, call stay_quiet with a short reason."
+                                +room-notice-prefix+ (%room-change-words parsed))
+                        :audience pai-v3.mind:+shared-room-audience+ :channel "room")
+       nil)))
+
+(setf *room-sense-hook* #'room-sense-notice)
