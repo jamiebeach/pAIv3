@@ -159,12 +159,18 @@ first steps and print per-arm counts and the tools each reply called."
 ;;; contexts go only to the operator's own server and the lines stay on this
 ;;; machine (Beta's condition for the replay bench).
 
-(defun compare-cases (kernel model count max-chars)
-  "The COUNT newest captured requests to MODEL of at most MAX-CHARS, as
-(call-event-id at body response)."
+(defun %call-origin (kernel call-event-id)
+  "The origin of the thought that made CALL-EVENT-ID (introspection, reflection...), or NIL."
+  (sql-value (kernel-db kernel) "SELECT t.origin FROM cost_calls c JOIN v3_work w ON w.id=c.work_id AND w.handler=?2 JOIN thoughts t ON t.id=CAST(w.entity AS INTEGER) WHERE c.event_id=?1 LIMIT 1"
+             call-event-id "thought"))
+
+(defun compare-cases (kernel model count max-chars &optional origins)
+  "The COUNT newest captured requests to MODEL of at most MAX-CHARS, made by a
+thought of one of ORIGINS when given, as (call-event-id at body response)."
   (loop for (id at request response) in (sql-rows (kernel-db kernel) "SELECT call_event_id,at,request,response FROM model_captures ORDER BY seq DESC LIMIT 3000")
         for body = (and (<= (length request) max-chars) (ignore-errors (json-parse request)))
-        when (and (hash-table-p body) (equal (obj-get body "model") model))
+        when (and (hash-table-p body) (equal (obj-get body "model") model)
+                  (or (null origins) (member (%call-origin kernel id) origins :test #'equal)))
           collect (list id at body (ignore-errors (json-parse response))) into cases
         until (>= (length cases) count)
         finally (return cases)))
@@ -177,17 +183,19 @@ first steps and print per-arm counts and the tools each reply called."
                                        "arguments" (ignore-errors (obj-get (obj-get c "function") "arguments"))))
             "finish" (obj-get result "finish_reason" :null))))
 
-(defun model-compare (kernel &key model base-url target-model key (cases 15) (max-chars 80000) (max-tokens 3000)
+(defun model-compare (kernel &key model base-url target-model key secret origins (cases 15) (max-chars 240000) (max-tokens 3000)
                                   out-file (out *standard-output*))
-  "Send the newest CASES captured requests to MODEL again to TARGET-MODEL at
-BASE-URL (bearer KEY), and append one JSON line per case to OUT-FILE: the
-original answer and the new one, with timing."
-  (let* ((found (compare-cases kernel model cases max-chars))
+  "Send the newest CASES captured requests to MODEL (by a thought of one of
+ORIGINS, when given) again to TARGET-MODEL at BASE-URL, and append one JSON line
+per case to OUT-FILE: the original answer and the new one, with timing. The key
+is KEY, or the agent's own stored SECRET of that name (the egress guard fills it
+in for the host it is bound to, so the key itself is never handled here)."
+  (let* ((found (compare-cases kernel model cases max-chars origins))
          (profile (pai-v3.mind::make-provider-profile
-                   :name "compare" :base-url base-url :model target-model :local t :secret nil :max-tokens max-tokens
+                   :name "compare" :base-url base-url :model target-model :local t :secret secret :max-tokens max-tokens
                    :transport (lambda (url headers body &key stream-fn timeout allow-private)
                                 (declare (ignore timeout))
-                                (pai-v3.mind::http-transport url (cons (cons "Authorization" (format nil "Bearer ~a" key)) headers)
+                                (pai-v3.mind::http-transport url (if key (cons (cons "Authorization" (format nil "Bearer ~a" key)) headers) headers)
                                                              body :stream-fn stream-fn :timeout 3600 :allow-private allow-private)))))
     (format out "~d case~:p to ~a (asked ~d)~%" (length found) target-model cases)
     (dolist (c found)
