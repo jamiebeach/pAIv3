@@ -258,7 +258,8 @@ ANSWERING is the id of the line being answered: one member holds each line."
          (line (obj "kind" "said" "room" (setting kernel "room.name") "speaker" speaker "name" (%room-member-name kernel speaker)
                     "text" text "at" (event-at event) "line_id" (event-id event))))
     (%room-floor-register (event-id event) (%room-addressed members text speaker))
-    (obj "status" "said" "heard_by" (%room-tell kernel (remove speaker present :test #'string=) line))))
+    (obj "status" "said" "line_id" (event-id event)
+         "heard_by" (%room-tell kernel (remove speaker present :test #'string=) line))))
 
 ;;; Notes
 
@@ -611,6 +612,30 @@ light/weather, and passive radio headline metadata. Never anything that was said
              "application/json"))
     (t nil)))
 
+(defun room-recent-said (kernel &key (after 0) (limit 20))
+  "Recent room.said lines after event_id AFTER (for the operator's page to catch
+up across SSE reconnects without ever missing a reply). When AFTER is 0, returns
+the newest LIMIT lines in chronological order."
+  (let* ((cutoff (iso8601 (- (now) 1800)))
+         (lim (max 1 (min 50 (or limit 20))))
+         (after-id (or after 0))
+         (rows (if (plusp after-id)
+                   (sql-rows (kernel-db kernel)
+                             "SELECT event_id, occurred_at, event_json FROM pai_events WHERE agent_id=?1 AND event_type='room.said' AND event_id>?2 ORDER BY event_id ASC LIMIT ?3"
+                             (kernel-agent-id kernel) after-id lim)
+                   (nreverse
+                    (sql-rows (kernel-db kernel)
+                              "SELECT event_id, occurred_at, event_json FROM pai_events WHERE agent_id=?1 AND event_type='room.said' ORDER BY event_id DESC LIMIT ?2"
+                              (kernel-agent-id kernel) lim)))))
+    (loop for (id at raw) in rows
+          for ev = (and (string>= at cutoff) (ignore-errors (json-parse raw)))
+          for p = (and (hash-table-p ev) (obj-get ev "payload"))
+          when (hash-table-p p)
+            collect (obj "line_id" id "at" at
+                         "speaker" (obj-get p "speaker")
+                         "name" (obj-get p "name")
+                         "text" (obj-get p "text")))))
+
 (defun room-avatars (kernel)
   "Each present member's public body: agents asked of their own kernels, plus
 the operator's live room pose when operator-avatar.vrm is installed."
@@ -664,6 +689,9 @@ makes it a place to leave notes too."
             ((not (eq t (setting k "room.serve"))) (reply 404 (obj "error" "this agent is not the shared room")))
             ((string= path "/api/room/state") (reply 200 (room-state k +room-operator+)))
             ((string= path "/api/room/avatars") (reply 200 (obj "avatars" (room-avatars k))))
+            ((string= path "/api/room/recent")
+             (let ((after (or (ignore-errors (parse-integer (or (hunchentoot:get-parameter "after") ""))) 0)))
+               (reply 200 (obj "lines" (room-recent-said k :after after)))))
             ((string= path "/api/room/radio")
              (let ((full (room-radio-full k)))
                (reply 200 (or full (obj "status" "quiet")))))

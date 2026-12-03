@@ -669,6 +669,12 @@ for every signed call, which the stub answers."
                (is (plusp (length octets)))
                (is (equal "application/json" mime)))
              (is (null (pai-v3.api::%room-operator-asset "../secret")))
+             ;; Recent-said catch-up returns lines after a given id
+             (pai-v3.api::room-say k pai-v3.api::+room-operator+ "Checking catch-up.")
+             (let ((recent (pai-v3.api::room-recent-said k :after 0)))
+               (is (plusp (length recent)))
+               (is (equal "Checking catch-up." (obj-get (car (last recent)) "text")))
+               (is (null (pai-v3.api::room-recent-said k :after (obj-get (car (last recent)) "line_id")))))
              ;; Leave resets ephemeral pose and removes from room-avatars
              (pai-v3.api::room-leave k pai-v3.api::+room-operator+)
              (is (null pai-v3.api::*room-operator-body*))

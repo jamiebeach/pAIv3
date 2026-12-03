@@ -838,12 +838,41 @@ import { pushFifoToast } from './room-3d-core.js';
     } catch (e) { $('status').textContent = e.message; }
   });
 
+  let lastLineId = 0;
+  const seenLineIds = new Set();
+
+  function renderIncomingSaid(d) {
+    if (!d || !d.text) return;
+    if (d.line_id) {
+      if (seenLineIds.has(d.line_id)) return;
+      seenLineIds.add(d.line_id);
+      if (d.line_id > lastLineId) lastLineId = d.line_id;
+    }
+    if (d.speaker === 'operator') return; // already rendered locally on submit
+    heard(`<div class="item line"><span class="name">${esc(d.name)}</span> <span class="at">${esc(time(d.at))}</span><div>${esc(d.text)}</div></div>`);
+    showToast(d.name || 'Someone', d.text || '', 'said');
+    if (stage && d.speaker) stage.pulseSpeech(d.speaker, d.text);
+  }
+
+  async function catchUpLines() {
+    try {
+      const r = await fetch(`/api/room/recent?after=${encodeURIComponent(lastLineId)}`, { cache: 'no-store' });
+      if (!r.ok) return;
+      const data = await r.json();
+      for (const ln of (data.lines || [])) renderIncomingSaid(ln);
+    } catch (_) {}
+  }
+
   $('say').addEventListener('submit', async (ev) => {
     ev.preventDefault();
     const text = $('text').value.trim();
     if (!text) return;
     try {
       const r = await call('say', {text});
+      if (r && r.line_id) {
+        seenLineIds.add(r.line_id);
+        if (r.line_id > lastLineId) lastLineId = r.line_id;
+      }
       heard(`<div class="item line"><span class="name">You</span> <span class="at">${esc(time(new Date().toISOString()))}</span><div>${esc(text)}</div>
              <div class="event">heard by ${(r.heard_by || []).length || 'no one'}</div></div>`, false);
       showToast('You', text, 'said');
@@ -851,30 +880,76 @@ import { pushFifoToast } from './room-3d-core.js';
     } catch (e) { $('status').textContent = e.message; }
   });
 
-  const es = new EventSource('/v1/stream');
-  es.addEventListener('room', (ev) => {
-    const d = JSON.parse(ev.data);
-    if (d.kind === 'said') {
-      heard(`<div class="item line"><span class="name">${esc(d.name)}</span> <span class="at">${esc(time(d.at))}</span><div>${esc(d.text)}</div></div>`);
-      showToast(d.name || 'Someone', d.text || '', 'said');
-      if (stage && d.speaker) stage.pulseSpeech(d.speaker, d.text);
-    } else if (d.kind === 'pinned' || d.kind === 'unpinned') {
-      const msg = d.kind === 'pinned' ? `${d.name} pinned "${d.caption || 'something'}" to the board` : `${d.name} took a pin down`;
-      showToast('Board', msg, 'event');
-      refresh();
-    } else {
-      const msg = `${d.name} ${d.kind === 'arrived' ? 'came in' : 'went out'}`;
-      heard(`<div class="event">${esc(msg)} · ${esc(time(d.at))}</div>`);
-      showToast('Room', msg, 'event');
-      refresh();
-    }
+  let es = null;
+  let esReconnectTimer = null;
+  let esOpenedOnce = false;
+
+  function connectStream() {
+    if (es) { try { es.close(); } catch (_) {} es = null; }
+    es = new EventSource('/v1/stream');
+    es.addEventListener('open', () => {
+      if (esOpenedOnce) {
+        call('here', {}).catch(() => call('join', {}).then(show).catch(() => {}));
+        refresh();
+        catchUpLines();
+      }
+      esOpenedOnce = true;
+    });
+    es.addEventListener('error', () => {
+      if (es && es.readyState === EventSource.CLOSED && !esReconnectTimer) {
+        esReconnectTimer = setTimeout(() => {
+          esReconnectTimer = null;
+          connectStream();
+        }, 2000);
+      }
+    });
+    es.addEventListener('room', (ev) => {
+      const d = JSON.parse(ev.data);
+      if (d.kind === 'said') {
+        renderIncomingSaid(d);
+      } else if (d.kind === 'pinned' || d.kind === 'unpinned') {
+        const msg = d.kind === 'pinned' ? `${d.name} pinned "${d.caption || 'something'}" to the board` : `${d.name} took a pin down`;
+        showToast('Board', msg, 'event');
+        refresh();
+      } else {
+        const msg = `${d.name} ${d.kind === 'arrived' ? 'came in' : 'went out'}`;
+        heard(`<div class="event">${esc(msg)} · ${esc(time(d.at))}</div>`);
+        showToast('Room', msg, 'event');
+        refresh();
+      }
+    });
+  }
+  connectStream();
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    if (!es || es.readyState !== EventSource.OPEN) connectStream();
+    call('here', {}).catch(() => call('join', {}).then(show).catch(() => {}));
+    catchUpLines();
+    refresh();
   });
 
   (async () => {
-    try { show(await call('join', {})); $('status').textContent = ''; await refreshAvatars(); }
+    try {
+      show(await call('join', {}));
+      $('status').textContent = '';
+      await refreshAvatars();
+      // Seed lastLineId to current latest line so we only catch up new replies from this visit onward.
+      const r = await fetch('/api/room/recent?after=0', { cache: 'no-store' });
+      if (r.ok) {
+        const d = await r.json();
+        for (const ln of (d.lines || [])) {
+          if (ln.line_id) {
+            seenLineIds.add(ln.line_id);
+            if (ln.line_id > lastLineId) lastLineId = ln.line_id;
+          }
+        }
+      }
+    }
     catch (e) { $('status').textContent = 'Could not come in: ' + e.message; }
     setInterval(() => call('here', {}).catch(() => call('join', {}).then(show).catch(() => {})), 60000);
     setInterval(refreshAvatars, 1200);
+    setInterval(catchUpLines, 4000);
     setInterval(refresh, 30000);
   })();
   window.addEventListener('pagehide', () => { call('leave', {}).catch(() => {}); });
