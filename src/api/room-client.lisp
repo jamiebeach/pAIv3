@@ -314,15 +314,63 @@ she is in it."
 (define-setting "perception.room_notice_quiet_seconds"
   :type :integer :min 0 :max 3600 :default 90 :group "Senses"
   :description "A change in the shared room starts no noticing thought while anyone has spoken there within this many seconds: the conversation already has her attention.")
+(define-setting "perception.room_glance_cooldown_seconds"
+  :type :integer :min 0 :max 3600 :default 45 :group "Senses"
+  :description "Least time between two quiet room glances triggered by the fast room sense gate (jev).")
 
 (defparameter +room-notice-prefix+ "Senses (room):")
+(defvar *room-glance-last-lock* (bt:make-lock "room-glance-last"))
+(defvar *room-glance-last* (make-hash-table :test #'equal)
+  "Agent-id -> last universal-time a jev 'glance' verdict triggered a render.")
+(defvar *room-touch-affect-lock* (bt:make-lock "room-touch-affect"))
+(defvar *room-touch-affect-last* (make-hash-table :test #'equal)
+  "Agent-id -> last universal-time a tactile room event nudged affect.")
+(defparameter *room-touch-affect-cooldown-seconds* 30
+  "Least time between two tactile affect.moved nudges in the shared room.")
+
+(defun %room-tactile-affect (kernel parsed)
+  "Apply one small, cooldown-gated affect.moved nudge for tactile room events
+(touched / bumped), reusing the existing affect modulator mechanism."
+  (let* ((delta (obj-get parsed "delta"))
+         (role (obj-get parsed "role"))
+         (part (or (obj-get parsed "part") "shoulder"))
+         (qual (or (obj-get parsed "quality") "gentle"))
+         (who (or (obj-get parsed "name") (if (equal role "operator") "the operator" "someone"))))
+    (when (member delta '("touched" "bumped") :test #'equal)
+      (let* ((aid (kernel-agent-id kernel))
+             (now-s (get-universal-time))
+             (allow (bt:with-lock-held (*room-touch-affect-lock*)
+                      (let ((prev (gethash aid *room-touch-affect-last*)))
+                        (when (or (null prev) (>= (- now-s prev) *room-touch-affect-cooldown-seconds*))
+                          (setf (gethash aid *room-touch-affect-last*) now-s)
+                          t)))))
+        (when allow
+          (multiple-value-bind (changes cause)
+              (cond
+                ((equal delta "bumped")
+                 (values (obj "valence" -0.06d0 "arousal" 0.10d0)
+                         (format nil "~a bumped into my ~a in the shared room" who part)))
+                ((and (equal role "operator") (member qual '("brush" "gentle") :test #'equal))
+                 (values (obj "valence" 0.08d0 "arousal" -0.04d0 "social_need" -0.05d0)
+                         (if (equal part "hair")
+                             (format nil "~a brushed a hand through my hair" who)
+                             (format nil "~a gently touched my ~a" who part))))
+                ((and (equal role "operator") (equal qual "tap"))
+                 (values (obj "valence" 0.03d0 "arousal" 0.06d0)
+                         (format nil "~a tapped my ~a" who part)))
+                (t (values nil nil)))
+            (when changes
+              (ignore-errors
+                (append! kernel "affect.moved" (obj "changes" changes "cause" cause)))
+              t)))))))
 
 (defun %room-notice-worthy-p (parsed)
   (let ((delta (obj-get parsed "delta")) (role (obj-get parsed "role")))
-    (or (equal delta "pin-added")
-        (and (equal role "operator") (member delta '("approached" "faced-me" "sat-beside") :test #'equal)))))
+    (or (member delta '("pin-added" "bumped") :test #'equal)
+        (and (equal role "operator")
+             (member delta '("approached" "faced-me" "sat-beside" "touched") :test #'equal)))))
 
-(defun %room-notice-blocked (kernel)
+(defun %room-notice-blocked (kernel &key bypass-quiet)
   "Why a room change may not start a thought now, or NIL."
   (let ((db (kernel-db kernel)) (now (now)))
     (cond
@@ -330,8 +378,9 @@ she is in it."
       ((sql-value db "SELECT 1 FROM thoughts WHERE audience=?1 AND status IN (?2,?3,?4) LIMIT 1"
                   pai-v3.mind:+shared-room-audience+ "queued" "requested" "running")
        "already thinking about the room")
-      ((sql-value db "SELECT 1 FROM working_dialogue WHERE audience=?1 AND at>?2 LIMIT 1"
-                  pai-v3.mind:+shared-room-audience+ (iso8601 (- now (setting kernel "perception.room_notice_quiet_seconds"))))
+      ((and (not bypass-quiet)
+            (sql-value db "SELECT 1 FROM working_dialogue WHERE audience=?1 AND at>?2 LIMIT 1"
+                       pai-v3.mind:+shared-room-audience+ (iso8601 (- now (setting kernel "perception.room_notice_quiet_seconds")))))
        "mid-conversation")
       ((sql-value db "SELECT 1 FROM thoughts WHERE audience=?1 AND reason LIKE ?2 AND created_at>?3 LIMIT 1"
                   pai-v3.mind:+shared-room-audience+ (format nil "~a%" +room-notice-prefix+)
@@ -344,12 +393,24 @@ she is in it."
        "hourly budget"))))
 
 (defun %room-change-words (parsed)
-  (let ((who (or (obj-get parsed "name") "Someone")) (d (obj-get parsed "distance_m")))
+  (let ((who (or (obj-get parsed "name") "Someone"))
+        (d (obj-get parsed "distance_m"))
+        (part (or (obj-get parsed "part") "shoulder"))
+        (qual (or (obj-get parsed "quality") "gentle")))
     (cond ((equal (obj-get parsed "delta") "approached")
            (format nil "~a came up close to you~@[ (about ~,1f m away)~]." who (and (realp d) d)))
           ((equal (obj-get parsed "delta") "faced-me") (format nil "~a turned to face you~@[ from about ~,1f m away~]." who (and (realp d) d)))
           ((equal (obj-get parsed "delta") "sat-beside") (format nil "~a sat down beside you." who))
           ((equal (obj-get parsed "delta") "pin-added") (format nil "~a pinned something new on the board." who))
+          ((equal (obj-get parsed "delta") "bumped")
+           (format nil "~a brushed hard / bumped into your ~a." who part))
+          ((equal (obj-get parsed "delta") "touched")
+           (cond ((and (equal qual "brush") (equal part "hair"))
+                  (format nil "~a brushed a hand gently through your hair." who))
+                 ((equal qual "tap")
+                  (format nil "~a tapped your ~a." who part))
+                 (t
+                  (format nil "~a gently touched your ~a." who part))))
           (t (format nil "Something changed in the room (~a)." (obj-get parsed "delta"))))))
 
 (define-setting "perception.room_sense_judge"
@@ -400,33 +461,46 @@ Returns \"ignore\", \"glance\", or \"notice\" (defaults to \"notice\" when disab
 
 (defun room-sense-notice (kernel parsed)
   "Start one noticing thought for a room change worth it, or return why not."
-  (cond
-    ((not (%room-notice-worthy-p parsed)) "not a change for a thought")
-    ((%room-notice-blocked kernel))
-    (t
-     (let ((decision (%room-sense-judge kernel parsed)))
-       (cond
-         ((equal decision "ignore")
-          (ignore-errors
-            (pai-v3.mind::%record-quiet-decision kernel nil pai-v3.mind:+shared-room-audience+
-                                                 "listened-quietly"
-                                                 (format nil "jev ignored room change: ~a" (%room-change-words parsed))
-                                                 parsed))
-          "jev: ignored")
-         ((equal decision "glance")
-          (let ((fn pai-v3.mind::*room-glance-fn*))
-            (when fn
-              (let ((target (if (equal (obj-get parsed "delta") "pin-added")
-                                "bulletin_board"
-                                (or (obj-get parsed "name") (obj-get parsed "actor")))))
-                (bt:make-thread (lambda () (ignore-errors (funcall fn kernel target)))
-                                :name "room-sense-glance"))))
-          "jev: glanced")
-         (t
-          (request-thought kernel "noticing"
-                           (format nil "~a ~a~%~%This is a perception, not a message: no one has said anything to you. You have already turned toward it. If it seems to want something (a greeting, a question, noticing them), you may say one short thing with say_in_room, or look with look. Most moments need nothing; if so, call stay_quiet with a short reason."
-                                   +room-notice-prefix+ (%room-change-words parsed))
-                           :audience pai-v3.mind:+shared-room-audience+ :channel "room")
-          nil))))))
+  (%room-tactile-affect kernel parsed)
+  (let ((bypass-quiet (and (equal (obj-get parsed "delta") "touched")
+                           (equal (obj-get parsed "role") "operator"))))
+    (cond
+      ((not (%room-notice-worthy-p parsed)) "not a change for a thought")
+      ((%room-notice-blocked kernel :bypass-quiet bypass-quiet))
+      (t
+       (let ((decision (%room-sense-judge kernel parsed)))
+         (cond
+           ((equal decision "ignore")
+            (ignore-errors
+              (pai-v3.mind::%record-quiet-decision kernel nil pai-v3.mind:+shared-room-audience+
+                                                   "listened-quietly"
+                                                   (format nil "jev ignored room change: ~a" (%room-change-words parsed))
+                                                   parsed))
+            "jev: ignored")
+           ((equal decision "glance")
+            (let* ((aid (kernel-agent-id kernel))
+                   (now-s (get-universal-time))
+                   (cd (setting kernel "perception.room_glance_cooldown_seconds"))
+                   (allow (bt:with-lock-held (*room-glance-last-lock*)
+                            (let ((prev (gethash aid *room-glance-last*)))
+                              (when (or (null prev) (>= (- now-s prev) cd))
+                                (setf (gethash aid *room-glance-last*) now-s)
+                                t)))))
+              (if (not allow)
+                  "jev: glance-cooldown"
+                  (let ((fn pai-v3.mind::*room-glance-fn*))
+                    (when fn
+                      (let ((target (if (equal (obj-get parsed "delta") "pin-added")
+                                        "bulletin_board"
+                                        (or (obj-get parsed "name") (obj-get parsed "actor")))))
+                        (bt:make-thread (lambda () (ignore-errors (funcall fn kernel target)))
+                                        :name "room-sense-glance")))
+                    "jev: glanced"))))
+           (t
+            (request-thought kernel "noticing"
+                             (format nil "~a ~a~%~%This is a perception, not a message: no one has said anything to you. You have already turned toward it. If it seems to want something (a greeting, a question, noticing them), you may say one short thing with say_in_room, or look with look. Most moments need nothing; if so, call stay_quiet with a short reason."
+                                     +room-notice-prefix+ (%room-change-words parsed))
+                             :audience pai-v3.mind:+shared-room-audience+ :channel "room")
+            nil)))))))
 
 (setf *room-sense-hook* #'room-sense-notice)

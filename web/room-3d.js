@@ -32,6 +32,7 @@ import {
   resolveObstacleCollisions,
   computeSystem1WalkStep,
   findRoomPath,
+  classifyAvatarTouchPart,
 } from './room-3d-core.js';
 
 const IDLE_CLIPS = [
@@ -343,6 +344,7 @@ export class RoomStage {
     assetBase = '/api/room/asset',
     pinImageBase = '/api/room/pin-image',
     onPinClick = null,
+    onAvatarTouch = null,
     onOperatorPose = null,
     onViewModeChange = null,
     operatorId = 'operator',
@@ -352,6 +354,7 @@ export class RoomStage {
     this.assetBase = assetBase.replace(/\/+$/, '');
     this.pinImageBase = pinImageBase.replace(/\/+$/, '');
     this.onPinClick = typeof onPinClick === 'function' ? onPinClick : null;
+    this.onAvatarTouch = typeof onAvatarTouch === 'function' ? onAvatarTouch : null;
     this.onOperatorPose = typeof onOperatorPose === 'function' ? onOperatorPose : null;
     this.onViewModeChange = typeof onViewModeChange === 'function' ? onViewModeChange : null;
     this.operatorId = operatorId;
@@ -424,6 +427,14 @@ export class RoomStage {
     this._walkMarkerUntil = 0;
     this.scene.add(this._walkMarker);
 
+    // Subtle warm glow pulse where the operator touches a resident avatar
+    const touchGeo = new THREE.SphereGeometry(0.055, 14, 14);
+    const touchMat = new THREE.MeshBasicMaterial({ color: 0xffd6a5, transparent: true, opacity: 0, depthWrite: false });
+    this._touchMarker = new THREE.Mesh(touchGeo, touchMat);
+    this._touchMarker.visible = false;
+    this._touchMarkerUntil = 0;
+    this.scene.add(this._touchMarker);
+
     this.atmosphereRaw = null;
     this.atmosphere = null;
     this._lastWinPaint = -1;
@@ -464,6 +475,16 @@ export class RoomStage {
       const pinId = this.pickPinAtClientPoint(ev.clientX, ev.clientY);
       if (pinId && this.onPinClick) {
         this.onPinClick(pinId);
+        return;
+      }
+      const touchHit = this.pickAvatarTouchAtClientPoint(ev.clientX, ev.clientY);
+      if (touchHit && this.onAvatarTouch) {
+        if (this._touchMarker) {
+          this._touchMarker.position.set(touchHit.point.x, touchHit.point.y, touchHit.point.z);
+          this._touchMarker.visible = true;
+          this._touchMarkerUntil = performance.now() + 700;
+        }
+        this.onAvatarTouch(touchHit);
         return;
       }
       if (!this.firstPerson && this.avatars.has(this.operatorId)) {
@@ -571,6 +592,51 @@ export class RoomStage {
     this.raycaster.setFromCamera(ndc, this.camera);
     const hits = this.raycaster.intersectObjects(meshes, false);
     return hits.length ? hits[0].object.userData.pinId || null : null;
+  }
+
+  pickAvatarTouchAtClientPoint(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    let best = null;
+    for (const entry of this.avatars.values()) {
+      if (!entry.vrm || entry.memberId === this.operatorId || !entry.vrm.scene.visible) continue;
+      const roots = [entry.vrm.scene];
+      for (const rec of entry.loadedGarments.values()) {
+        for (const o of rec.objs || []) {
+          if (o && o.visible && o.parent !== entry.vrm.scene) roots.push(o);
+        }
+      }
+      const hits = this.raycaster.intersectObjects(roots, true);
+      if (hits.length && (!best || hits[0].distance < best.distance)) {
+        const pt = hits[0].point;
+        const head = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('head');
+        let headY = null;
+        if (head) {
+          head.getWorldPosition(_tmpV);
+          headY = _tmpV.y;
+        }
+        const cls = classifyAvatarTouchPart(
+          pt,
+          entry.vrm.scene.position,
+          entry.vrm.scene.rotation.y,
+          { seated: entry.seated, headY }
+        );
+        best = {
+          distance: hits[0].distance,
+          memberId: entry.memberId,
+          name: entry.name || entry.memberId,
+          part: cls.part,
+          quality: cls.quality,
+          point: { x: pt.x, y: pt.y, z: pt.z },
+        };
+      }
+    }
+    return best;
   }
 
   syncPins(pins = []) {
@@ -1566,8 +1632,10 @@ export class RoomStage {
           ? entry.waypoints[0]
           : { x: entry.targetPos.x, z: entry.targetPos.z };
         const isFinalWp = !entry.waypoints || entry.waypoints.length <= 1;
+        const prevX = root.position.x;
+        const prevZ = root.position.z;
         const move = computeSystem1WalkStep(
-          { x: root.position.x, z: root.position.z },
+          { x: prevX, z: prevZ },
           activeGoal,
           otherAvatars,
           dt,
@@ -1575,8 +1643,19 @@ export class RoomStage {
         );
         root.position.x = move.x;
         root.position.z = move.z;
-        isWalking = move.walking || !isFinalWp;
-        if (move.walking && Number.isFinite(move.walkYaw)) {
+        const movedDist = Math.hypot(move.x - prevX, move.z - prevZ);
+        isWalking = move.walking || (!isFinalWp && movedDist > 1e-4);
+        if (isWalking && movedDist < Math.max(0.0008, dt * 0.12)) {
+          entry._walkStallSec = (entry._walkStallSec || 0) + dt;
+          if (entry._walkStallSec > 0.45) {
+            isWalking = false;
+            if (entry.waypoints) entry.waypoints.length = 0;
+            entry._walkStallSec = 0;
+          }
+        } else {
+          entry._walkStallSec = 0;
+        }
+        if (isWalking && move.walking && Number.isFinite(move.walkYaw)) {
           const diff = Math.atan2(Math.sin(move.walkYaw - root.rotation.y), Math.cos(move.walkYaw - root.rotation.y));
           root.rotation.y += diff * Math.min(1, dt * 7);
         } else {
@@ -1706,6 +1785,18 @@ export class RoomStage {
       }
     }
 
+    // Fade touch feedback glow pulse
+    if (this._touchMarker && this._touchMarker.visible) {
+      const rem = (this._touchMarkerUntil - now) / 700;
+      if (rem <= 0) {
+        this._touchMarker.visible = false;
+      } else {
+        this._touchMarker.material.opacity = Math.min(0.75, rem * 0.8);
+        const s = 0.7 + (1 - rem) * 1.4;
+        this._touchMarker.scale.set(s, s, s);
+      }
+    }
+
     if (this.atmosphere && (this._lastWinPaint < 0 || (t - this._lastWinPaint >= 0.1 && (this.atmosphere.precip !== 'none' || this.atmosphere.clouds > 0 || this.atmosphere.stars > 0)))) {
       this._paintWindow(t);
     }
@@ -1772,4 +1863,5 @@ export {
   paintRoomWindow,
   computeBulletinPinLayout,
   paintBulletinPin,
+  classifyAvatarTouchPart,
 };

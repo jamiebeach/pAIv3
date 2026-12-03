@@ -70,7 +70,7 @@
 (define-receptor "room"
   :sense "hearing"
   :kinds (("heard" "said" "arrived" "left")
-          ("sensed" "approached" "faced-me" "sat-beside" "pin-added")
+          ("sensed" "approached" "faced-me" "sat-beside" "pin-added" "touched" "bumped")
           ("quiet" "stayed-quiet" "listened-quietly" "peer-cap-reached"))
   :retention-seconds 3600)
 
@@ -641,9 +641,11 @@ never writes the ledger or calls a model."
          ;; Stage 1 System-1 physical orienting reflex (bead v3-byw): zero ledger writes,
          ;; zero LLM calls. Emits a habituating :scratch percept in percepts_recent and
          ;; turns gaze (and torso if standing and >48 deg off-axis) toward the change.
-         (when (and (stringp delta) (member delta '("approached" "faced-me" "sat-beside" "pin-added") :test #'equal))
+         (when (and (stringp delta) (member delta '("approached" "faced-me" "sat-beside" "pin-added" "touched" "bumped") :test #'equal))
            (let ((gaze-target (if (equal delta "pin-added") "bulletin_board" target))
-                 (salience (if (member delta '("approached" "sat-beside") :test #'equal) 0.55d0 0.40d0)))
+                 (salience (cond ((member delta '("touched" "bumped") :test #'equal) 0.75d0)
+                                 ((member delta '("approached" "sat-beside") :test #'equal) 0.55d0)
+                                 (t 0.40d0))))
              (ignore-errors
                (emit-percept kernel "room" "sensed" delta
                              :subject gaze-target :salience salience))

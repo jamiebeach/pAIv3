@@ -606,14 +606,15 @@ light/weather, and passive radio headline metadata. Never anything that was said
 (defparameter *room-sense-cooldown-seconds* 8
   "Per-(observer, actor, delta) refractory cooldown in seconds.")
 
-(defun %room-sense-emit (kernel observer delta &key actor name role distance spot x z caption)
+(defun %room-sense-emit (kernel observer delta &key actor name role distance spot x z caption part quality cooldown)
   "Push one closed-token Stage 0 delta to OBSERVER over /room/heard (cooldown-gated,
 ephemeral RAM only, never queued or written to the ledger)."
   (let* ((key (list observer actor delta))
          (now-s (get-universal-time))
+         (cd (or cooldown *room-sense-cooldown-seconds*))
          (allow (bt:with-lock-held (*room-sense-lock*)
                   (let ((prev (gethash key *room-sense-last*)))
-                    (when (or (null prev) (>= (- now-s prev) *room-sense-cooldown-seconds*))
+                    (when (or (null prev) (>= (- now-s prev) cd))
                       (setf (gethash key *room-sense-last*) now-s)
                       t)))))
     (when allow
@@ -630,6 +631,8 @@ ephemeral RAM only, never queued or written to the ledger)."
         (when (realp x) (setf (gethash "x" payload) x))
         (when (realp z) (setf (gethash "z" payload) z))
         (when (stringp caption) (setf (gethash "caption" payload) caption))
+        (when (stringp part) (setf (gethash "part" payload) part))
+        (when (stringp quality) (setf (gethash "quality" payload) quality))
         (%room-deliver-logged *room-deliver* kernel observer payload)))))
 
 (defun %room-facing-cosine (ax az af ox oz)
@@ -672,6 +675,16 @@ faced-me). Ephemeral RAM only; zero ledger writes."
                        (%room-sense-emit kernel obs "sat-beside"
                                          :actor actor-id :name actor-name :role actor-role
                                          :distance nd :spot ns :x nx :z nz))
+                      ((and (not (equal np "sitting")) (<= nd 0.55d0) (> pd 0.60d0))
+                       (let* ((of (obj-get ob "facing"))
+                              (c (if (realp of) (%room-facing-cosine ox oz of nx nz) 0.0d0))
+                              (bpart (cond ((< c -0.35d0) "back")
+                                           ((> c 0.35d0) "front")
+                                           (t "shoulder"))))
+                         (%room-sense-emit kernel obs "bumped"
+                                           :actor actor-id :name actor-name :role actor-role
+                                           :distance nd :spot ns :x nx :z nz
+                                           :part bpart :quality "bump")))
                       ((and (<= nd 1.45d0) (> pd 1.55d0))
                        (%room-sense-emit kernel obs "approached"
                                          :actor actor-id :name actor-name :role actor-role
@@ -733,6 +746,42 @@ faced-me). Ephemeral RAM only; zero ledger writes."
         (%room-check-movement-deltas kernel +room-operator+ (%room-member-name kernel +room-operator+)
                                      "operator" prev-obj next-obj)
         next-obj))))
+
+(defparameter +room-touch-parts+
+  '("hair" "head" "shoulder" "back" "torso" "arm" "hand" "glutes" "hip" "leg" "foot")
+  "Closed allowlist of anatomical regions for room touch sensing.")
+
+(defparameter +room-touch-qualities+
+  '("brush" "gentle" "tap" "bump")
+  "Closed allowlist of tactile qualities for room touch sensing.")
+
+(defun room-operator-touch (kernel &key target part quality)
+  "Deliver one deliberate operator tactile touch event to TARGET (a present fleet
+member) over /room/heard kind=\"sensed\" delta=\"touched\" (zero ledger writes in room)."
+  (unless (room-present-p kernel +room-operator+)
+    (%room-refuse "You are not in ~a; join first." (setting kernel "room.name")))
+  (unless (and (stringp target) (plusp (length target)) (not (equal target +room-operator+)))
+    (%room-refuse "Name who you are touching."))
+  (unless (room-present-p kernel target)
+    (%room-refuse "~a is not in ~a right now." target (setting kernel "room.name")))
+  (let* ((clean-part (let ((p (and (stringp part) (string-downcase (string-trim " " part)))))
+                       (if (member p +room-touch-parts+ :test #'equal) p "shoulder")))
+         (clean-qual (let ((q (and (stringp quality) (string-downcase (string-trim " " quality)))))
+                       (if (member q +room-touch-qualities+ :test #'equal)
+                           q
+                           (if (equal clean-part "hair") "brush" "gentle"))))
+         (op-body (%room-operator-body-obj))
+         (ox (obj-get op-body "x"))
+         (oz (obj-get op-body "z")))
+    (%room-sense-emit kernel target "touched"
+                      :actor +room-operator+
+                      :name (%room-member-name kernel +room-operator+)
+                      :role "operator"
+                      :spot (obj-get op-body "spot")
+                      :x ox :z oz
+                      :part clean-part :quality clean-qual
+                      :cooldown 3)
+    (obj "status" "touched" "target" target "part" clean-part "quality" clean-qual)))
 
 (defun %room-operator-asset (file)
   "Strict allowlist for the operator's own room avatar assets: model.vrm and empty wearing.json."
@@ -880,6 +929,11 @@ makes it a place to leave notes too."
                                               :spot (obj-get args "spot")
                                               :posture (obj-get args "posture")
                                               :gaze (obj-get args "gaze"))))
+          ((string= path "/api/room/touch")
+           (reply 200 (room-operator-touch k
+                                           :target (obj-get args "target")
+                                           :part (obj-get args "part")
+                                           :quality (obj-get args "quality"))))
           ((string= path "/api/room/say") (reply 200 (room-say k +room-operator+ (obj-get args "text"))))
           ((string= path "/api/room/read-note") (reply 200 (room-read-note k +room-operator+ (obj-get args "note_id"))))
           ((string= path "/api/room/note")

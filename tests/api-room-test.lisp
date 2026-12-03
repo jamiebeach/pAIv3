@@ -764,17 +764,57 @@ for every signed call, which the stub answers."
       (let ((pai-v3.api::*room-sense-judge-fn* (lambda (kk p) (declare (ignore kk p)) "ignore")))
         (is (equal "jev: ignored" (pai-v3.api::room-sense-notice k parsed)))
         (is (null (sql-value (kernel-db k) "SELECT 1 FROM thoughts WHERE origin='noticing' LIMIT 1"))))
-      ;; glance -> calls *room-glance-fn* without starting a noticing thought
+      ;; glance -> calls *room-glance-fn* without starting a noticing thought, and second immediate glance hits cooldown
+      (clrhash pai-v3.api::*room-glance-last*)
       (let* ((glanced nil)
              (pai-v3.mind::*room-glance-fn* (lambda (kk target) (declare (ignore kk)) (setf glanced target) nil))
              (pai-v3.api::*room-sense-judge-fn* (lambda (kk p) (declare (ignore kk p)) "glance")))
         (is (equal "jev: glanced" (pai-v3.api::room-sense-notice k parsed)))
         (sleep 0.15)
         (is (equal "Operator" glanced))
+        (is (equal "jev: glance-cooldown" (pai-v3.api::room-sense-notice k parsed)))
         (is (null (sql-value (kernel-db k) "SELECT 1 FROM thoughts WHERE origin='noticing' LIMIT 1"))))
       ;; notice -> starts one noticing thought
       (let ((pai-v3.api::*room-sense-judge-fn* (lambda (kk p) (declare (ignore kk p)) "notice")))
         (is (null (pai-v3.api::room-sense-notice k parsed)))
         (is (not (null (sql-value (kernel-db k) "SELECT 1 FROM thoughts WHERE origin='noticing' LIMIT 1"))))))))
+
+(deftest room-touch-delivers-body-part-and-nudges-affect
+  (with-room (k pushed)
+    (clrhash pai-v3.api::*room-sense-last*)
+    (pai-v3.api::room-join k "alpha")
+    (pai-v3.api::room-join k pai-v3.api::+room-operator+)
+    (setf pushed nil)
+    (let ((res (pai-v3.api::room-operator-touch k :target "alpha" :part "hair" :quality "brush")))
+      (is (equal "touched" (obj-get res "status")))
+      (is (equal "hair" (obj-get res "part")))
+      (is (equal "brush" (obj-get res "quality")))
+      (let ((hit (find-if (lambda (p) (and (equal (car p) "alpha")
+                                           (equal (obj-get (cdr p) "delta") "touched")))
+                          pushed)))
+        (is (not (null hit)) "alpha receives sensed touched payload")
+        (is (equal "hair" (obj-get (cdr hit) "part")))
+        (is (equal "brush" (obj-get (cdr hit) "quality"))))))
+  ;; Agent-side affect nudge: hair brush raises valence; peer bump lowers valence & raises arousal
+  (with-temp-kernel (k)
+    (clrhash pai-v3.api::*room-touch-affect-last*)
+    (let ((pai-v3.api::*room-sense-judge-fn* (lambda (kk p) (declare (ignore kk p)) "ignore")))
+      (pai-v3.api::room-sense-notice k (obj "kind" "sensed" "delta" "touched" "actor" "operator"
+                                            "name" "Operator" "role" "operator" "part" "hair" "quality" "brush"))
+      (let ((ev (sql-value (kernel-db k) "SELECT event_json FROM pai_events WHERE event_type='affect.moved' ORDER BY event_id DESC LIMIT 1")))
+        (is (not (null ev)) "hair brush appends affect.moved")
+        (is (search "hair" ev)))
+      ;; Second touch within 30s does not flood affect.moved
+      (let ((before (sql-value (kernel-db k) "SELECT count(*) FROM pai_events WHERE event_type='affect.moved'")))
+        (pai-v3.api::room-sense-notice k (obj "kind" "sensed" "delta" "bumped" "actor" "beta"
+                                              "name" "Beta" "role" "peer" "part" "back" "quality" "bump"))
+        (is (= before (sql-value (kernel-db k) "SELECT count(*) FROM pai_events WHERE event_type='affect.moved'"))))
+      ;; Clearing cooldown allows peer bump to record negative valence + positive arousal
+      (clrhash pai-v3.api::*room-touch-affect-last*)
+      (pai-v3.api::room-sense-notice k (obj "kind" "sensed" "delta" "bumped" "actor" "beta"
+                                            "name" "Beta" "role" "peer" "part" "back" "quality" "bump"))
+      (let ((ev2 (sql-value (kernel-db k) "SELECT event_json FROM pai_events WHERE event_type='affect.moved' ORDER BY event_id DESC LIMIT 1")))
+        (is (search "bumped" ev2))
+        (is (search "-0.06" ev2))))))
 
 (run-suite "api-room")

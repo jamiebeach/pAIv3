@@ -27,6 +27,7 @@ import {
   resolveObstacleCollisions,
   computeSystem1WalkStep,
   findRoomPath,
+  classifyAvatarTouchPart,
 } from '../web/room-3d-core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -335,4 +336,27 @@ test('findRoomPath routes cleanly around the worktable without getting stuck', (
   }
   assert.ok(Math.hypot(pos.x - goal.x, pos.z - goal.z) < 0.15,
     `expected arrival near (${goal.x},${goal.z}), ended at (${pos.x.toFixed(2)},${pos.z.toFixed(2)})`);
+});
+
+test('seated couch neighbors do not walk in place, and classifyAvatarTouchPart maps body regions', () => {
+  assert.ok(COMMONS_SPOTS.christmas_tree, 'christmas_tree spot aligned with body.lisp');
+  // Couch neighbor at 0.50m must NOT push a seated avatar into endless walking
+  const seatedStep = computeSystem1WalkStep(
+    { x: -1.60, z: -1.10 },
+    { x: -1.60, z: -1.10 },
+    [{ x: -1.60, z: -0.60 }],
+    0.016,
+    { seated: true }
+  );
+  assert.equal(seatedStep.walking, false);
+
+  const pos = { x: 0, y: 0, z: 0 };
+  // Facing +Z (0 rad)
+  assert.deepEqual(classifyAvatarTouchPart({ x: 0, y: 1.60, z: 0 }, pos, 0), { part: 'hair', quality: 'brush' });
+  assert.deepEqual(classifyAvatarTouchPart({ x: 0.18, y: 1.32, z: 0 }, pos, 0), { part: 'shoulder', quality: 'tap' });
+  assert.deepEqual(classifyAvatarTouchPart({ x: 0, y: 1.15, z: -0.12 }, pos, 0), { part: 'back', quality: 'gentle' });
+  assert.deepEqual(classifyAvatarTouchPart({ x: 0, y: 0.80, z: -0.12 }, pos, 0), { part: 'glutes', quality: 'gentle' });
+  assert.deepEqual(classifyAvatarTouchPart({ x: 0.05, y: 0.08, z: 0.05 }, pos, 0), { part: 'foot', quality: 'tap' });
+  const html = fs.readFileSync(path.join(rootDir, 'web', 'room.html'), 'utf8');
+  assert.ok(html.includes("call('touch'"), 'room.html posts avatar touch events to /api/room/touch');
 });

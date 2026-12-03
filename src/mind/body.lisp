@@ -24,9 +24,9 @@
 (defparameter *places*
   '(("home" . (("centre" 0.0d0 0.0d0) ("window" -1.2d0 -0.6d0) ("desk" 1.1d0 -0.4d0)
                ("chair" 0.9d0 0.6d0 :seat) ("shelf" -0.9d0 0.8d0)))
-    ("commons" . (("centre" 0.0d0 0.0d0) ("worktable" 0.0d0 0.4d0 :seat)
-                  ("window" -1.4d0 0.8d0) ("bookshelf" 0.2d0 -1.6d0)
-                  ("couch" -1.2d0 -0.8d0 :seat) ("coffee_table" -0.95d0 -0.85d0)
+    ("commons" . (("centre" 0.0d0 -0.55d0) ("worktable" 0.0d0 1.18d0 :seat)
+                  ("window" -1.4d0 0.8d0) ("bookshelf" 0.2d0 -1.45d0)
+                  ("couch" -1.60d0 -0.85d0 :seat) ("coffee_table" -0.95d0 -0.85d0)
                   ("bulletin_board" -1.28d0 -1.55d0) ("christmas_tree" 1.35d0 -1.25d0)
                   ("doorway" 1.6d0 1.2d0))))
   "Each place's named spots: (name x z [:seat]), metres on its floor.")
@@ -217,11 +217,15 @@ happened, if it is told late). Returns T when it wrote."
          (detail (or detail :null)))
     (unless (and (equal activity (obj-get current "activity")) (equal detail (obj-get current "detail")))
       (let* ((spot (let ((s (obj-get current "spot"))) (if (stringp s) s (obj-get (body-anchor-of current) "spot"))))
+             (cur-anchor (body-anchor-of current))
              (anchor (make-body-anchor :activity activity :detail (and (stringp detail) detail)
                                        :place (obj-get current "place") :spot spot
-                                       :facing (obj-get current "facing") :since at
+                                       :facing (obj-get current "facing")
+                                       :posture (let ((p (obj-get cur-anchor "posture"))) (and (stringp p) p))
+                                       :gaze (let ((g (obj-get cur-anchor "gaze"))) (and (stringp g) g))
+                                       :since at
                                        :feeling (body-feeling kernel at)
-                                       :wearing (or wearing (obj-get (body-anchor-of current) "wearing")))))
+                                       :wearing (or wearing (obj-get cur-anchor "wearing")))))
         (bt:with-recursive-lock-held ((pai-v3.kernel::kernel-lock kernel))
           (sql-exec (kernel-db kernel)
                     "INSERT INTO body_state(body,anchor,at) VALUES(?1,?2,?3) ON CONFLICT(body) DO UPDATE SET anchor=excluded.anchor,at=excluded.at"

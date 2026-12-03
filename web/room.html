@@ -458,6 +458,13 @@ import { pushFifoToast } from './room-3d-core.js';
       canvas: $('room-canvas'),
       labelsEl: $('room-labels'),
       onPinClick: (pinId) => openPinModal(pinId),
+      onAvatarTouch: (hit) => {
+        call('touch', { target: hit.memberId, part: hit.part, quality: hit.quality }).catch(() => {});
+        const verb = hit.quality === 'brush' ? 'Brushed' : (hit.quality === 'tap' ? 'Tapped' : 'Gently touched');
+        if (typeof enqueueToast === 'function') {
+          enqueueToast({ speaker: 'Room', kind: 'event', text: `${verb} ${hit.name}'s ${hit.part}.` });
+        }
+      },
       onOperatorPose: (pose) => {
         call('pose', pose).catch(() => {});
         updateNavControls();

@@ -13,6 +13,7 @@ export const COMMONS_SPOTS = Object.freeze({
   couch:          { x: -1.60,z: -0.85, facing: Math.PI / 2,    radius: 0.78, seat: true, bench: { axis: 'z', spacing: 0.50, maxSpan: 1.0 } },
   coffee_table:   { x: -0.95,z: -0.85, facing: -Math.PI / 2,   radius: 0.65, seat: false },
   bulletin_board: { x: -1.28,z: -1.55, facing: Math.PI,        radius: 0.65, seat: false },
+  christmas_tree: { x: 1.35, z: -1.25, facing: -2.4,           radius: 0.65, seat: false },
   doorway:        { x: 1.6,  z: 1.2,   facing: -2.2,           radius: 0.65, seat: false },
 });
 
@@ -641,7 +642,7 @@ export function computeSystem1WalkStep(cur, target, otherAvatars = [], dt = 0.01
   const dx = goal.x - cur.x;
   const dz = goal.z - cur.z;
   const dist = Math.hypot(dx, dz);
-  if (dist <= 0.025) {
+  if (dist <= 0.035) {
     const settled = resolveObstacleCollisions(cur.x, cur.z, { seated });
     return { x: settled.x, z: settled.z, walking: false, walkYaw: null, dist: 0 };
   }
@@ -667,18 +668,22 @@ export function computeSystem1WalkStep(cur, target, otherAvatars = [], dt = 0.01
     dirZ += pushZ * 2.2 + tz * 0.9;
   }
 
-  // Soft personal-space repulsion from other avatars (minSep = 0.62m)
-  const minSep = 0.62;
-  for (const other of otherAvatars) {
-    if (!other) continue;
-    const ox = cur.x - other.x;
-    const oz = cur.z - other.z;
-    const od = Math.hypot(ox, oz);
-    if (od > 1e-4 && od < minSep) {
-      const strength = ((minSep - od) / minSep) * 1.8;
-      // Radial push + slight right-hand passing bias so two walkers don't deadlock head-on
-      dirX += (ox / od) * strength + (oz / od) * strength * 0.35;
-      dirZ += (oz / od) * strength - (ox / od) * strength * 0.35;
+  // Soft personal-space repulsion from other avatars (standing/walking only;
+  // seated bench spacing is 0.50m, and repulsion tapers near goal so avatars never walk in place).
+  if (!seated) {
+    const minSep = 0.62;
+    const goalEase = Math.min(1, dist / 0.45);
+    for (const other of otherAvatars) {
+      if (!other) continue;
+      const ox = cur.x - other.x;
+      const oz = cur.z - other.z;
+      const od = Math.hypot(ox, oz);
+      if (od > 1e-4 && od < minSep) {
+        const strength = ((minSep - od) / minSep) * 1.4 * goalEase;
+        // Radial push + slight right-hand passing bias so two walkers don't deadlock head-on
+        dirX += (ox / od) * strength + (oz / od) * strength * 0.35;
+        dirZ += (oz / od) * strength - (ox / od) * strength * 0.35;
+      }
     }
   }
 
@@ -687,13 +692,51 @@ export function computeSystem1WalkStep(cur, target, otherAvatars = [], dt = 0.01
   dirZ /= dLen;
   const step = Math.min(dist, Math.max(0, dt) * speed);
   const next = resolveObstacleCollisions(cur.x + dirX * step, cur.z + dirZ * step, { seated });
+  const actualMoved = Math.hypot(next.x - cur.x, next.z - cur.z);
+  const remDist = Math.hypot(goal.x - next.x, goal.z - next.z);
+  const stalled = actualMoved < Math.max(0.0005, Math.max(0, dt) * 0.06);
   return {
     x: next.x,
     z: next.z,
-    walking: true,
-    walkYaw: Math.atan2(next.x - cur.x, next.z - cur.z),
-    dist: Math.hypot(goal.x - next.x, goal.z - next.z),
+    walking: !stalled,
+    walkYaw: actualMoved > 1e-4 ? Math.atan2(next.x - cur.x, next.z - cur.z) : null,
+    dist: remDist,
   };
+}
+
+/**
+ * Classify a 3D hit point on an avatar into a closed-token anatomical region
+ * and tactile quality for room touch sensing (hair, head, shoulder, back,
+ * torso, arm, hand, glutes, hip, leg, foot).
+ */
+export function classifyAvatarTouchPart(hitPoint, avatarPos, avatarFacing = 0, { seated = false, headY = null } = {}) {
+  if (!hitPoint || !avatarPos) return { part: 'shoulder', quality: 'tap' };
+  const relY = (hitPoint.y || 0) - (avatarPos.y || 0);
+  const hHead = Number.isFinite(headY) ? (headY - (avatarPos.y || 0)) : (seated ? 1.15 : 1.48);
+  const dx = (hitPoint.x || 0) - (avatarPos.x || 0);
+  const dz = (hitPoint.z || 0) - (avatarPos.z || 0);
+  const fx = Math.sin(avatarFacing || 0);
+  const fz = Math.cos(avatarFacing || 0);
+  const rx = Math.cos(avatarFacing || 0);
+  const rz = -Math.sin(avatarFacing || 0);
+  const fwdDot = dx * fx + dz * fz;
+  const sideDist = Math.abs(dx * rx + dz * rz);
+
+  if (relY >= hHead + 0.06) return { part: 'hair', quality: 'brush' };
+  if (relY >= hHead - 0.12) return { part: 'head', quality: 'gentle' };
+  if (relY >= hHead - 0.28) {
+    if (sideDist >= 0.13) return { part: 'shoulder', quality: 'tap' };
+    return { part: fwdDot < -0.02 ? 'back' : 'torso', quality: 'gentle' };
+  }
+  if (relY >= hHead - 0.58) {
+    if (sideDist >= 0.21) return { part: relY < hHead - 0.44 ? 'hand' : 'arm', quality: 'gentle' };
+    return { part: fwdDot < -0.02 ? 'back' : 'torso', quality: 'gentle' };
+  }
+  if (relY >= hHead - 0.80) {
+    return { part: fwdDot < -0.02 ? 'glutes' : 'hip', quality: 'gentle' };
+  }
+  if (relY <= 0.16) return { part: 'foot', quality: 'tap' };
+  return { part: 'leg', quality: 'gentle' };
 }
 
 /**
