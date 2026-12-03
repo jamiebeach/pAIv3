@@ -1226,6 +1226,11 @@ the parent's tool result, which re-queues the parent."
         thereis (sql-value (kernel-db kernel) "SELECT 1 FROM seen_images WHERE image_id=?1 AND audience=?2 LIMIT 1"
                            id "room:commons")))   ; +shared-room-audience+, defined later in space.lisp
 
+(defun %camera-image-in-p (kernel image-ids)
+  "Whether any of IMAGE-IDS came from a camera."
+  (loop for id in image-ids
+        thereis (sql-value (kernel-db kernel) "SELECT 1 FROM camera_images WHERE image_id=?1 LIMIT 1" id)))
+
 (defun %consult-profile (kernel thought images)
   "The profile THOUGHT's next step asks, given the IMAGES in front of it."
   (let ((p (profile-for kernel (%purpose-for kernel thought) (funcall *route-signals* kernel thought))))
@@ -1235,6 +1240,11 @@ the parent's tool result, which re-queues the parent."
       ;; this machine); no other route stands in for it if that one fails.
       ((and images (obj-get (setting kernel "llm.routes") "room-vision") (%room-glance-in-p kernel images))
        (profile-for kernel "room-vision" (funcall *route-signals* kernel thought)))
+      ;; A camera frame (sent with a chat message, or taken by senses look) is
+      ;; seen through the camera-vision route when one is set (the operator,
+      ;; 2026-12-03: the cameras are seen by the local model).
+      ((and images (obj-get (setting kernel "llm.routes") "camera-vision") (%camera-image-in-p kernel images))
+       (profile-for kernel "camera-vision" (funcall *route-signals* kernel thought)))
       ;; A turn with images asks for a model that can see, if one is routed.
       ((and images (not (provider-profile-vision p)))
        (let ((v (ignore-errors (profile-for kernel "vision" (funcall *route-signals* kernel thought)))))

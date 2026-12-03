@@ -30,19 +30,25 @@
 
 (define-projection "seeing"
   :kind :inline
-  :version 2                    ; 2: a picture I send a peer is one that peer has met
+  :version 3                    ; 2: a picture I send a peer is one that peer has met; 3: camera frames kept apart
   :consumes ("turn.received" "image.generated" "fleet.board.posted" "fleet.op" "image.seen" "image.captioned" "image.looked")
   :tables ("CREATE TABLE IF NOT EXISTS seen_images (image_id TEXT NOT NULL, audience TEXT NOT NULL, how TEXT NOT NULL, source TEXT, at TEXT NOT NULL, PRIMARY KEY(image_id,audience))"
            "CREATE INDEX IF NOT EXISTS seen_images_recent_idx ON seen_images(audience,at)"
            "CREATE TABLE IF NOT EXISTS image_captions (image_id TEXT PRIMARY KEY, caption TEXT NOT NULL)"
            "CREATE INDEX IF NOT EXISTS image_captions_pending_idx ON image_captions(caption,image_id)"
-           "CREATE TABLE IF NOT EXISTS looked_images (thought_id INTEGER NOT NULL, image_id TEXT NOT NULL, PRIMARY KEY(thought_id,image_id))")
+           "CREATE TABLE IF NOT EXISTS looked_images (thought_id INTEGER NOT NULL, image_id TEXT NOT NULL, PRIMARY KEY(thought_id,image_id))"
+           ;; Frames from a camera: with a chat message, or taken by senses look.
+           ;; Not listed as seen lately; known so a step that has one in front of
+           ;; it can be seen by the camera-vision route (the operator, 2026-12-03).
+           "CREATE TABLE IF NOT EXISTS camera_images (image_id TEXT PRIMARY KEY)")
   :reduce (lambda (db e)
             (let ((p (event-payload e)) (type (event-type e)) (at (event-at e)))
               (flet ((ids (v) (and (listp v) (remove-if-not #'stringp v))))
                 (cond ((string= type "turn.received")
                        (dolist (id (ids (obj-get p "images")))
-                         (%seen db id (obj-get p "audience") "sent" (obj-get p "speaker") nil at)))
+                         (%seen db id (obj-get p "audience") "sent" (obj-get p "speaker") nil at))
+                       (dolist (id (ids (obj-get p "camera_images")))
+                         (sql-exec db "INSERT OR IGNORE INTO camera_images(image_id) VALUES(?1)" id)))
                       ((string= type "image.generated")
                        (%seen db (obj-get p "image_id") "operator" "made" nil (obj-get p "prompt") at))
                       ((string= type "fleet.board.posted")
@@ -60,6 +66,8 @@
                               (dolist (id (ids (obj-get (obj-get (obj-get p "body") "request") "image_ids")))
                                 (%seen db id (format nil "peer:~a" (obj-get p "peer_id")) "shared" nil nil at)))))
                       ((string= type "image.seen")
+                       (when (equal (obj-get p "how") "looked")
+                         (sql-exec db "INSERT OR IGNORE INTO camera_images(image_id) VALUES(?1)" (obj-get p "image_id")))
                        (%seen db (obj-get p "image_id") (obj-get p "audience") (obj-get p "how") (obj-get p "from")
                               (obj-get p "caption") at))
                       ((string= type "image.captioned")

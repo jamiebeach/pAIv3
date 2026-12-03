@@ -1281,6 +1281,17 @@ perception says someone is present, keeping every request it was sent."
                         :origin op)
         (is (equal "local-eyes" (funcall model (list board))) "a board photo goes to the room-vision route")
         (is (equal "local-eyes" (funcall model (list chat board))) "and so does any step it is in")
-        (is (equal "cloud-eyes" (funcall model (list chat))) "a photo from chat is not a board photo")))))
+        (is (equal "cloud-eyes" (funcall model (list chat))) "a photo from chat is not a board photo")
+        ;; the operator, 2026-12-03: camera frames are seen by the local model.
+        (let ((frame (store-image k "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAYAAABytg0kAAAAEklEQVR42mP8z8DwnwEKGEEcAEXXBP1wTv1lAAAAAElFTkSuQmCC")))
+          (receive-turn k :channel "web" :audience "operator" :speaker "Sam" :text "what do you see?"
+                          :camera-images (list frame) :origin op)
+          (is (equal "cloud-eyes" (funcall model (list frame))) "with no camera-vision route, a frame goes the usual way")
+          (change-setting k "llm.routes" (obj "default" (list (obj "profile" "main")) "vision" (list (obj "profile" "eyes"))
+                                              "room-vision" (list (obj "profile" "local"))
+                                              "camera-vision" (list (obj "profile" "local")))
+                          :origin op)
+          (is (equal "local-eyes" (funcall model (list frame))) "a camera frame goes to the camera-vision route")
+          (is (equal "cloud-eyes" (funcall model (list chat))) "an attached photo still does not"))))))
 
 (run-suite "mind-thought")
