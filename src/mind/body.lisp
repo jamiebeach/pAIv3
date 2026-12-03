@@ -27,7 +27,8 @@
     ("commons" . (("centre" 0.0d0 0.0d0) ("worktable" 0.0d0 0.4d0 :seat)
                   ("window" -1.4d0 0.8d0) ("bookshelf" 0.2d0 -1.6d0)
                   ("couch" -1.2d0 -0.8d0 :seat) ("coffee_table" -0.95d0 -0.85d0)
-                  ("bulletin_board" -1.28d0 -1.55d0) ("doorway" 1.6d0 1.2d0))))
+                  ("bulletin_board" -1.28d0 -1.55d0) ("christmas_tree" 1.35d0 -1.25d0)
+                  ("doorway" 1.6d0 1.2d0))))
   "Each place's named spots: (name x z [:seat]), metres on its floor.")
 
 (defparameter *talk-lingers* (* 10 60) "A conversation with no event for this long has ended: idle.")

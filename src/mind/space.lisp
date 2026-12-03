@@ -534,6 +534,36 @@ a verified timestamp, room name, speaker name and structural role (operator|peer
 
 ;;; Event-driven fast-layer body reflexes (Phase D5, v3-baw.4.6)
 
+(defun %reflex-turn-facing-if-behind (kernel b speaker name role)
+  "System-1 body turn reflex: if standing and the speaker is outside comfortable
+neck range (>~48 deg from current facing), return the new facing radian toward
+the speaker so her torso turns naturally without needing a System-2 tool call.
+Returns NIL when seated, busy, already facing them, or speaker coords unknown."
+  (let* ((posture (or (obj-get b "posture") "standing"))
+         (activity (or (obj-get b "activity") "idle")))
+    (when (and (not (equal posture "sitting"))
+               (not (member activity '("working" "unfinished" "away") :test #'equal))
+               *room-state-fn*)
+      (multiple-value-bind (state err) (%safe-room-call *room-state-fn* kernel)
+        (when (and (null err) (hash-table-p state))
+          (let* ((present (obj-get state "present"))
+                 (person (find-if (lambda (e)
+                                    (and (hash-table-p e)
+                                         (or (and (equal role "operator") (equal "operator" (%member-role e)))
+                                             (and (stringp speaker) (string-equal speaker (or (obj-get e "member") "")))
+                                             (and (stringp name) (string-equal name (or (obj-get e "name") ""))))))
+                                  present))
+                 (px (and person (obj-get person "x")))
+                 (pz (and person (obj-get person "z"))))
+            (when (and (realp px) (realp pz))
+              (let* ((sx (or (obj-get b "x") 0d0))
+                     (sz (or (obj-get b "z") 0d0))
+                     (cur-f (if (realp (obj-get b "facing")) (coerce (obj-get b "facing") 'double-float) 0d0))
+                     (want-f (atan (- px sx) (- pz sz)))
+                     (delta (atan (sin (- want-f cur-f)) (cos (- want-f cur-f)))))
+                (when (> (abs delta) 0.85d0)
+                  want-f)))))))))
+
 (defun apply-room-reflex (kernel kind &key speaker name role wake)
   "Write small event-driven reflexes (glance, listening posture) to her own
 body_state while she is in the shared room. Never moves her spot, never
@@ -562,10 +592,16 @@ interrupts active working/unfinished posture. Never runs on a clock or on moveme
       (cond
         ((equal kind "said")
          (if wake
-             ;; Addressed or operator spoke: glance toward speaker and mark talking,
-             ;; keeping her spot, facing, and posture intact.
-             (set-body-pose kernel :place place :activity "talking"
-                            :gaze (if glance-on target cur-gaze))
+             ;; Addressed or operator spoke: glance toward speaker, mark talking,
+             ;; and if standing with the speaker behind/far off-axis (>48 deg),
+             ;; turn her torso naturally toward them via System-1.
+             (let ((auto-facing (%reflex-turn-facing-if-behind kernel b speaker name role)))
+               (if auto-facing
+                   (set-body-pose kernel :place place :activity "talking"
+                                  :facing auto-facing
+                                  :gaze (if glance-on target cur-gaze))
+                   (set-body-pose kernel :place place :activity "talking"
+                                  :gaze (if glance-on target cur-gaze))))
              ;; Listened quietly: soft glance (never turning body facing) and her chosen
              ;; listening posture when not already seated or actively working.
              ;; If she had settled into resting (idle -> resting expiry, Angel #290/#291),
@@ -796,19 +832,47 @@ turned-p)."
                  (values (format nil "Turned to face ~a (~a)." canon (%heading-label facing)) t))
                (values (format nil "Could not find ~s among present members or spots in ~a." target place) nil))))))))
 
+(defun %turn-body-by (kernel direction &optional degrees)
+  "Rotate her body relative to her current facing: LEFT (+rad, counter-clockwise
+from above), RIGHT (-rad, clockwise), or AROUND (180 deg)."
+  (let* ((b (body-now kernel))
+         (place (or (obj-get b "place") "home"))
+         (cur (if (realp (obj-get b "facing")) (coerce (obj-get b "facing") 'double-float) 0d0))
+         (dir (string-downcase (string-trim '(#\Space #\Tab) (or direction ""))))
+         (deg (cond
+                ((string= dir "around") 180.0d0)
+                ((realp degrees) (max 5.0d0 (min 180.0d0 (coerce degrees 'double-float))))
+                (t 45.0d0)))
+         (rad (* deg (/ pi 180.0d0)))
+         (delta (cond ((or (string= dir "left") (string= dir "ccw") (string= dir "counterclockwise")) rad)
+                      ((or (string= dir "right") (string= dir "cw") (string= dir "clockwise")) (- rad))
+                      ((string= dir "around") pi)
+                      (t nil))))
+    (if (null delta)
+        (values "Specify turn as left, right, or around (with optional degrees 5-180)." nil)
+        (let* ((next (atan (sin (+ cur delta)) (cos (+ cur delta)))))
+          (set-body-pose kernel :place place :facing next :gaze "aside")
+          (values (format nil "Turned ~a ~d degrees (now facing ~a)." dir (round deg) (%heading-label next)) t)))))
+
 (define-tool "face"
-  :description "Turn to face and look at a present member (peer or operator) or a named spot in your current room. Re-reads live positions at call time."
-  :summary "Turn to face a person or spot in your current room."
+  :description "Turn your body to face a present member or named spot in your current room (target), OR rotate relative to your current facing (turn: left, right, or around, with optional degrees 5-180, default 45). Re-reads live positions at call time."
+  :summary "Turn to face a person/spot or rotate left/right by degrees."
   :available :any
   :parameters (obj "type" "object"
-                   "properties" (obj "target" (obj "type" "string" "description" "Name of a present member or spot to face."))
-                   "required" (list "target"))
+                   "properties" (obj "target" (obj "type" "string" "description" "Optional: name of a present member or spot to face.")
+                                     "turn" (obj "type" "string" "enum" '("left" "right" "around")
+                                                 "description" "Optional: rotate relative to your current facing (left = counter-clockwise, right = clockwise, around = 180°).")
+                                     "degrees" (obj "type" "number" "description" "Optional degrees to rotate for left/right (5-180, default 45)."))
+                   "required" '())
   :run (lambda (kernel thought-id args)
          (declare (ignore thought-id))
-         (let ((target (string-trim '(#\Space #\Tab) (or (obj-get args "target") ""))))
-           (if (zerop (length target))
-               "Specify who or what to face."
-               (values (%face-target kernel target))))))
+         (let ((target (string-trim '(#\Space #\Tab) (or (obj-get args "target") "")))
+               (turn (string-trim '(#\Space #\Tab) (or (obj-get args "turn") "")))
+               (deg (obj-get args "degrees")))
+           (cond
+             ((plusp (length turn)) (values (%turn-body-by kernel turn deg)))
+             ((plusp (length target)) (values (%face-target kernel target)))
+             (t "Specify either target (person or spot) or turn (left, right, around).")))))
 
 (define-tool "interact"
   :description "Interact with a visible object in the room (for example lamp, door, whiteboard). Re-reads live room state at call time."
@@ -953,8 +1017,31 @@ turned-p)."
                             (format nil "Bulletin pin ~a (from ~a, pinned ~a): ~s~@[~%~a~]~@[~%The photo is in front of you for this thought (a glance, not archived).~]"
                                     (or (obj-get res "pin_id") pin-id) from when-at cap body (and img-id t)))))))))))
 
+(defun %format-in-view-line (in-view)
+  "Format the exact-3D frustum recognition list IN-VIEW into one compact factual
+line so the vision model has grounded identities and distances alongside pixels."
+  (when (and (listp in-view) in-view)
+    (let ((parts
+            (loop for item in in-view
+                  when (hash-table-p item)
+                    collect (let ((kind (obj-get item "kind"))
+                                  (zone (or (obj-get item "zone") "in view"))
+                                  (dist (obj-get item "distance_m")))
+                              (if (equal kind "person")
+                                  (format nil "~a~@[ (~,1fm)~]: ~a (~a, ~a, ~a)"
+                                          zone dist
+                                          (or (obj-get item "name") (obj-get item "member") "someone")
+                                          (or (obj-get item "role") "peer")
+                                          (or (obj-get item "posture") "standing")
+                                          (or (obj-get item "orientation") "nearby"))
+                                  (format nil "~a~@[ (~,1fm)~]: ~a"
+                                          zone dist
+                                          (or (obj-get item "label") (obj-get item "id") "object")))))))
+      (when parts
+        (format nil "In this view: ~{~a~^; ~}." parts)))))
+
 (define-tool "look"
-  :description "Look around the shared room through your own eyes: one picture from where you stand, of what is really there now (the board and its photos, the window with the weather and the time of day, the radio, whoever is here). Give at to turn your head toward something first: bulletin_board, window, radio, worktable, coffee_table, couch, bookshelf, doorway, or the name of someone present. It is a glance: the picture is in front of you for this thought and then fades, unless you keep it."
+  :description "Look around the shared room through your own eyes: one picture from where you stand, of what is really there now (the board and its photos, the Christmas tree, the window with the weather and the time of day, the radio, whoever is here). Give at to turn toward something first: bulletin_board, christmas_tree, window, radio, worktable, coffee_table, couch, bookshelf, doorway, or the name of someone present. To turn by a specific angle before looking, call face(turn='left'|'right', degrees=30) first. It is a glance: the picture is in front of you for this thought and then fades, unless you keep it."
   :summary "See the room through your own eyes, optionally toward something."
   :available :any
   :parameters (obj "type" "object"
@@ -972,12 +1059,13 @@ turned-p)."
                    ((not (and (hash-table-p res) (stringp (obj-get res "image_data"))))
                     "Nothing came into view.")
                    (t (let* ((toward (let ((l (obj-get res "looked_at"))) (and (stringp l) (plusp (length l)) l)))
+                             (in-view-line (%format-in-view-line (obj-get res "in_view")))
                              (id (ignore-errors
                                    (%room-glance-into-thought kernel thought-id (obj-get res "image_data") "your own eyes"
                                                               (format nil "A look around the shared room~@[ toward the ~a~]" toward)))))
                         (if id
-                            (format nil "You look~@[ toward the ~a~]. What you see is in front of you at your next step: the room as it is now, from where you stand (a glance, not archived).~@[~%(You asked to look at ~a, but it is not something in the room you can turn toward, so this is what is in front of you.)~]"
-                                    toward (and at (not toward) at))
+                            (format nil "You look~@[ toward the ~a~]. What you see is in front of you at your next step: the room as it is now, from where you stand (a glance, not archived).~@[~%~a~]~@[~%(You asked to look at ~a, but it is not something in the room you can turn toward, so this is what is in front of you.)~]"
+                                    toward in-view-line (and at (not toward) at))
                             "You looked, but the picture could not be kept in view.")))))))))
 
 (define-tool "pin_to_board"

@@ -197,7 +197,7 @@ function softenMToon(root) {
   });
 }
 
-function applyIdleArms(vrm, seated = false, walkBlend = 0, walkPhase = 0) {
+function applyIdleArms(vrm, seated = false, walkBlend = 0, walkPhase = 0, idlePhase = 0, stanceA = 0, stanceB = 0, stanceMix = 1) {
   const bone = (n) => vrm.humanoid && vrm.humanoid.getNormalizedBoneNode(n);
   const set = (n, x, y, z) => { const b = bone(n); if (b) b.rotation.set(x, y, z); };
   if (seated) {
@@ -222,21 +222,39 @@ function applyIdleArms(vrm, seated = false, walkBlend = 0, walkPhase = 0) {
     set('rightHand', 0, 0, 0.06);
   } else {
     const w = Math.max(0, Math.min(1, walkBlend));
+    const idleW = 1 - w;
+    // Three subtle, living standing stances blended smoothly over time
+    const STANCES = [
+      // 0: relaxed neutral
+      { hipZ: 0.0, spZ: 0.0, lArmX: -0.03, lArmZ: -1.30, lElb: -0.24, rArmX: -0.03, rArmZ: 1.30, rElb: 0.24, lLegZ: 0.02, rLegZ: -0.02 },
+      // 1: casual weight shift on left hip
+      { hipZ: 0.045, spZ: -0.035, lArmX: -0.10, lArmZ: -1.27, lElb: -0.44, rArmX: 0.02, rArmZ: 1.32, rElb: 0.18, lLegZ: -0.03, rLegZ: -0.06 },
+      // 2: calm attentive / relaxed hands slightly forward
+      { hipZ: -0.035, spZ: 0.028, lArmX: -0.16, lArmZ: -1.24, lElb: -0.58, rArmX: -0.14, rArmZ: 1.24, rElb: 0.54, lLegZ: 0.05, rLegZ: 0.01 },
+    ];
+    const a = STANCES[stanceA % STANCES.length];
+    const b = STANCES[stanceB % STANCES.length];
+    const m = Math.max(0, Math.min(1, stanceMix));
+    const lerp = (k) => a[k] + (b[k] - a[k]) * m;
+    const sway = Math.sin(idlePhase * 0.75) * 0.022 * idleW;
+    const armBreath = Math.sin(idlePhase * 1.1) * 0.025 * idleW;
+
     const sw = Math.sin(walkPhase) * w;
     const kneeL = Math.max(0, Math.sin(walkPhase + 0.8)) * 0.45 * w;
     const kneeR = Math.max(0, Math.sin(walkPhase + Math.PI + 0.8)) * 0.45 * w;
-    set('hips', 0, sw * 0.06, 0);
-    set('spine', 0, -sw * 0.04, 0);
-    set('chest', 0, 0, 0);
+
+    set('hips', 0, sw * 0.06, (lerp('hipZ') * idleW) + sway);
+    set('spine', 0, -sw * 0.04, (lerp('spZ') * idleW) - sway * 0.7);
+    set('chest', 0, 0, -sway * 0.3);
     set('upperChest', 0, 0, 0);
-    set('leftUpperArm', -sw * 0.26, 0, -1.22);
-    set('rightUpperArm', sw * 0.26, 0, 1.22);
-    set('leftLowerArm', 0, -0.22 - Math.max(0, -sw) * 0.22, 0);
-    set('rightLowerArm', 0, 0.22 + Math.max(0, sw) * 0.22, 0);
+    set('leftUpperArm', (lerp('lArmX') * idleW) - sw * 0.26, 0, lerp('lArmZ') - armBreath);
+    set('rightUpperArm', (lerp('rArmX') * idleW) + sw * 0.26, 0, lerp('rArmZ') + armBreath);
+    set('leftLowerArm', 0, (lerp('lElb') * idleW) - 0.22 * w - Math.max(0, -sw) * 0.22, 0);
+    set('rightLowerArm', 0, (lerp('rElb') * idleW) + 0.22 * w + Math.max(0, sw) * 0.22, 0);
     set('leftHand', 0, 0, -0.08);
     set('rightHand', 0, 0, 0.08);
-    set('leftUpperLeg', -sw * 0.34, 0, 0);
-    set('rightUpperLeg', sw * 0.34, 0, 0);
+    set('leftUpperLeg', -sw * 0.34, 0, lerp('lLegZ') * idleW);
+    set('rightUpperLeg', sw * 0.34, 0, lerp('rLegZ') * idleW);
     set('leftLowerLeg', kneeL, 0, 0);
     set('rightLowerLeg', kneeR, 0, 0);
     set('leftFoot', -kneeL * 0.35, 0, 0);
@@ -695,6 +713,11 @@ export class RoomStage {
       headTiltX: 0,
       walkBlend: 0,
       walkPhase: 0,
+      idlePhase: Math.random() * Math.PI * 2,
+      stanceA: 0,
+      stanceB: 0,
+      stanceMix: 1,
+      nextStanceAt: performance.now() + 8000 + Math.random() * 10000,
       breathPhase: Math.random() * Math.PI * 2,
       nextBlink: 2 + Math.random() * 3,
       blinkUntil: 0,
@@ -1282,12 +1305,23 @@ export class RoomStage {
       }
       entry.walkBlend += ((isWalking ? 1 : 0) - entry.walkBlend) * Math.min(1, dt * 8);
       if (entry.walkBlend > 0.01) entry.walkPhase += dt * 7.8;
+      entry.idlePhase += dt;
+      if (!entry.seated && entry.walkBlend < 0.1) {
+        if (entry.stanceMix < 1) {
+          entry.stanceMix = Math.min(1, entry.stanceMix + dt * 0.55);
+        } else if (now > entry.nextStanceAt) {
+          entry.stanceA = entry.stanceB;
+          entry.stanceB = (entry.stanceB + 1 + Math.floor(Math.random() * 2)) % 3;
+          entry.stanceMix = 0;
+          entry.nextStanceAt = now + 13000 + Math.random() * 11000;
+        }
+      }
 
       // Seated pelvis height offset (computed per-VRM so feet touch floor cleanly)
       const seatY = entry.seated ? entry.seatDrop : 0;
       root.position.y += (seatY - root.position.y) * Math.min(1, dt * 5);
 
-      applyIdleArms(entry.vrm, entry.seated, entry.walkBlend, entry.walkPhase);
+      applyIdleArms(entry.vrm, entry.seated, entry.walkBlend, entry.walkPhase, entry.idlePhase, entry.stanceA, entry.stanceB, entry.stanceMix);
       if (entry.mixer) entry.mixer.update(dt);
 
       // Breathing, soft head glance (never spins body facing), listening head tilt,

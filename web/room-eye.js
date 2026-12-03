@@ -162,7 +162,12 @@ async function renderer() {
         }
       }
       const n = await fetch(`${base}/renderer/next?s=${encodeURIComponent(session)}`, { headers, cache: 'no-store' });
-      if (n.status === 401) { session = ''; continue; }
+      if (n.status === 401) {
+        // Server restarted or session rotated: reload page so new 3D scene modules/props are picked up.
+        say('session invalidated (401) — reloading renderer');
+        location.reload();
+        return;
+      }
       const job = n.ok ? await n.json() : null;
       if (!job || !job.token) continue;
       say(`look by ${job.member}${job.at ? ' at ' + job.at : ''}`);
