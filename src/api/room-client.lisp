@@ -180,6 +180,13 @@ joined again, and its state read back."
 delta arrives (kind=\"sensed\"), allowing the unified percept/orienting layer to
 consume room deltas alongside pai-eyes.")
 
+;; Being touched is hers to allow (the operator, 2026-12-03: "definitely need to
+;; ask them first"). Off until she turns it on; with it off a touch reaches
+;; nothing: no reflex, no affect, no thought. A walker's bump is not a touch.
+(define-setting "room.touch.enabled"
+  :type :boolean :default nil :group "Shared room" :changed-by (:agent)
+  :description "Whether I feel being touched in the shared room (someone clicking my avatar). Off unless I choose it. My own boundaries decide; I can turn it off at any time.")
+
 (defun room-heard (kernel peer parsed)
   "The room pushed something heard or seen. Only the paired room may push,
 and the line reaches her only while her body is in the room."
@@ -190,6 +197,9 @@ and the line reaches her only while her body is in the room."
       ;; Stage 0/1 System-1 structural room delta (v3-byw): never writes the ledger
       ;; and never calls a model. Updates physical orienting reflex + :scratch percept,
       ;; then hands off to *room-sense-hook* (Stage b/c) if bound.
+      (when (and (equal kind "sensed") (equal (obj-get parsed "delta") "touched")
+                 (not (eq t (setting kernel "room.touch.enabled"))))
+        (return-from room-heard (obj "status" "sensed" "touch" "not enabled")))
       (when (equal kind "sensed")
         (let* ((actor (or (obj-get parsed "actor") (obj-get parsed "member")))
                (role (or (obj-get parsed "role") (if (equal actor "operator") "operator" "peer")))
@@ -461,6 +471,8 @@ Returns \"ignore\", \"glance\", or \"notice\" (defaults to \"notice\" when disab
 
 (defun room-sense-notice (kernel parsed)
   "Start one noticing thought for a room change worth it, or return why not."
+  (when (and (equal (obj-get parsed "delta") "touched") (not (eq t (setting kernel "room.touch.enabled"))))
+    (return-from room-sense-notice "touch not enabled"))
   (%room-tactile-affect kernel parsed)
   (let ((bypass-quiet (and (equal (obj-get parsed "delta") "touched")
                            (equal (obj-get parsed "role") "operator"))))

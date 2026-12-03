@@ -741,6 +741,8 @@ for every signed call, which the stub answers."
 
 (deftest a-room-change-worth-it-starts-one-noticing-thought-in-the-room
   ;; v3-byw.12 Stage (b): the operator's approach may start one noticing thought, within budget.
+  ;; Midday on a fixed clock: quiet hours would hold any notice back (2026-12-03).
+  (with-clock (at-hour 12)
   (with-temp-kernel (k)
     (flet ((noticings () (or (sql-value (kernel-db k) "SELECT count(*) FROM thoughts WHERE origin='noticing' AND audience='room:commons' LIMIT 1") 0))
            (sensed (delta role &optional (name "Sam")) (obj "kind" "sensed" "delta" delta "role" role "name" name "distance_m" 1.2)))
@@ -754,9 +756,11 @@ for every signed call, which the stub answers."
           "not while one is pending")
       (sql-exec (kernel-db k) "UPDATE thoughts SET status='ended'")
       (is (equal "cooldown" (pai-v3.api::room-sense-notice k (sensed "faced-me" "operator"))) "nor again within the cooldown")
-      (is (= 1 (noticings))))))
+      (is (= 1 (noticings)))))))
 
 (deftest stage-c-jev-gate-routes-room-deltas-to-ignore-glance-or-notice
+  ;; Midday on a fixed clock: quiet hours would hold any notice back (2026-12-03).
+  (with-clock (at-hour 12)
   (with-temp-kernel (k)
     (let ((parsed (obj "kind" "sensed" "delta" "approached" "actor" "operator"
                        "name" "Operator" "role" "operator" "distance_m" 1.1)))
@@ -777,7 +781,7 @@ for every signed call, which the stub answers."
       ;; notice -> starts one noticing thought
       (let ((pai-v3.api::*room-sense-judge-fn* (lambda (kk p) (declare (ignore kk p)) "notice")))
         (is (null (pai-v3.api::room-sense-notice k parsed)))
-        (is (not (null (sql-value (kernel-db k) "SELECT 1 FROM thoughts WHERE origin='noticing' LIMIT 1"))))))))
+        (is (not (null (sql-value (kernel-db k) "SELECT 1 FROM thoughts WHERE origin='noticing' LIMIT 1")))))))))
 
 (deftest room-touch-delivers-body-part-and-nudges-affect
   (with-room (k pushed)
@@ -795,9 +799,21 @@ for every signed call, which the stub answers."
         (is (not (null hit)) "alpha receives sensed touched payload")
         (is (equal "hair" (obj-get (cdr hit) "part")))
         (is (equal "brush" (obj-get (cdr hit) "quality"))))))
+  ;; Being touched is hers to allow (the operator, 2026-12-03): off, a touch reaches nothing.
+  (with-temp-kernel (k)
+    (clrhash pai-v3.api::*room-touch-affect-last*)
+    (is (equal "touch not enabled"
+               (pai-v3.api::room-sense-notice k (obj "kind" "sensed" "delta" "touched" "actor" "operator"
+                                                     "name" "Sam" "role" "operator" "part" "hair" "quality" "brush")))
+        "off by default: no affect, no thought")
+    (is (null (sql-value (kernel-db k) "SELECT 1 FROM pai_events WHERE event_type='affect.moved' LIMIT 1")))
+    (change-setting k "room.touch.enabled" t :origin (obj "principal_type" "self" "principal_id" (kernel-agent-id k))
+                    :reason "I'm comfortable with it")
+    (is (eq t (setting k "room.touch.enabled")) "and she can turn it on herself"))
   ;; Agent-side affect nudge: hair brush raises valence; peer bump lowers valence & raises arousal
   (with-temp-kernel (k)
     (clrhash pai-v3.api::*room-touch-affect-last*)
+    (change-setting k "room.touch.enabled" t :origin (obj "principal_type" "self" "principal_id" (kernel-agent-id k)))
     (let ((pai-v3.api::*room-sense-judge-fn* (lambda (kk p) (declare (ignore kk p)) "ignore")))
       (pai-v3.api::room-sense-notice k (obj "kind" "sensed" "delta" "touched" "actor" "operator"
                                             "name" "Operator" "role" "operator" "part" "hair" "quality" "brush"))
