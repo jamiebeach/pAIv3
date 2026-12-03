@@ -267,6 +267,102 @@ export function buildCommonsRoom(scene) {
   coffeeGrp.add(coffeeNote);
   group.add(coffeeGrp);
 
+  // Festive Christmas tree in the north-east corner at (1.78, 0, -1.62)
+  const treeGrp = new THREE.Group();
+  treeGrp.position.set(1.78, 0, -1.62);
+  const skirt = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.56, 0.62, 0.016, 24),
+    new THREE.MeshStandardMaterial({ color: 0x7b1e24, roughness: 0.9 })
+  );
+  skirt.position.y = 0.008;
+  skirt.receiveShadow = true;
+  treeGrp.add(skirt);
+
+  const trunk = new THREE.Mesh(
+    new THREE.CylinderGeometry(0.065, 0.085, 0.34, 12),
+    new THREE.MeshStandardMaterial({ color: 0x4b2f1d, roughness: 0.88 })
+  );
+  trunk.position.y = 0.17;
+  trunk.castShadow = true;
+  treeGrp.add(trunk);
+
+  const pineTiers = [
+    { r: 0.56, h: 0.62, y: 0.56, col: 0x1b4d2e },
+    { r: 0.48, h: 0.56, y: 0.90, col: 0x1e5633 },
+    { r: 0.39, h: 0.50, y: 1.22, col: 0x226039 },
+    { r: 0.29, h: 0.44, y: 1.50, col: 0x266a3f },
+    { r: 0.19, h: 0.38, y: 1.76, col: 0x2b7546 },
+  ];
+  for (const t of pineTiers) {
+    const cone = new THREE.Mesh(
+      new THREE.ConeGeometry(t.r, t.h, 14),
+      new THREE.MeshStandardMaterial({ color: t.col, roughness: 0.82 })
+    );
+    cone.position.y = t.y;
+    cone.castShadow = true;
+    cone.receiveShadow = true;
+    treeGrp.add(cone);
+  }
+
+  // Ornaments & warm fairy lights spiraling around the tiers
+  const ornPalette = [0xc62828, 0xe2b144, 0xdde5ef, 0x2f5ea8];
+  const ornMats = ornPalette.map((c) => new THREE.MeshStandardMaterial({ color: c, roughness: 0.22, metalness: 0.65 }));
+  const ornGeo = new THREE.SphereGeometry(0.036, 10, 10);
+  for (let i = 0; i < 24; i++) {
+    const frac = i / 23;
+    const y = 0.38 + frac * 1.44;
+    const rad = (0.50 * (1 - frac * 0.74)) + 0.02;
+    const ang = i * 2.15;
+    const orn = new THREE.Mesh(ornGeo, ornMats[i % ornMats.length]);
+    orn.position.set(Math.cos(ang) * rad, y, Math.sin(ang) * rad);
+    treeGrp.add(orn);
+  }
+
+  const bulbGeo = new THREE.SphereGeometry(0.018, 8, 8);
+  const bulbMat = new THREE.MeshStandardMaterial({ color: 0xfff3cc, emissive: 0xffcc66, emissiveIntensity: 1.9, roughness: 0.2 });
+  for (let i = 0; i < 28; i++) {
+    const frac = i / 27;
+    const y = 0.34 + frac * 1.52;
+    const rad = (0.53 * (1 - frac * 0.76)) + 0.015;
+    const ang = i * 1.45 + 0.6;
+    const bulb = new THREE.Mesh(bulbGeo, bulbMat);
+    bulb.position.set(Math.cos(ang) * rad, y, Math.sin(ang) * rad);
+    treeGrp.add(bulb);
+  }
+
+  // Golden glowing star topper
+  const star = new THREE.Mesh(
+    new THREE.OctahedronGeometry(0.085, 0),
+    new THREE.MeshStandardMaterial({ color: 0xffe484, emissive: 0xffb833, emissiveIntensity: 1.5, roughness: 0.25, metalness: 0.6 })
+  );
+  star.position.y = 2.02;
+  star.scale.set(1.0, 1.35, 0.45);
+  treeGrp.add(star);
+
+  const treeLight = new THREE.PointLight(0xffcb78, 0.9, 4.2, 1.6);
+  treeLight.position.set(0, 1.25, 0.15);
+  treeGrp.add(treeLight);
+
+  // Wrapped gifts under the tree
+  const addGift = (gx, gz, w, h, d, boxCol, ribCol, rot) => {
+    const g = new THREE.Group();
+    g.position.set(gx, h / 2 + 0.016, gz);
+    g.rotation.y = rot;
+    const box = new THREE.Mesh(new THREE.BoxGeometry(w, h, d), new THREE.MeshStandardMaterial({ color: boxCol, roughness: 0.65 }));
+    box.castShadow = true;
+    box.receiveShadow = true;
+    g.add(box);
+    const ribMat = new THREE.MeshStandardMaterial({ color: ribCol, roughness: 0.35, metalness: 0.35 });
+    g.add(new THREE.Mesh(new THREE.BoxGeometry(w + 0.008, h + 0.008, 0.025), ribMat));
+    g.add(new THREE.Mesh(new THREE.BoxGeometry(0.025, h + 0.008, d + 0.008), ribMat));
+    treeGrp.add(g);
+  };
+  addGift(-0.28, 0.24, 0.22, 0.16, 0.18, 0xb72d32, 0xe8c468, 0.35);
+  addGift(0.18, 0.30, 0.18, 0.12, 0.18, 0x264b7c, 0xdfe6f0, -0.4);
+  addGift(-0.04, 0.36, 0.15, 0.10, 0.14, 0x2c6e49, 0xd8a84e, 0.15);
+
+  group.add(treeGrp);
+
   scene.add(group);
-  return { group, lampLight, lampShade, radioDial, coffeeNote, pinsGroup, winGlow, windowCanvas, windowCtx, windowTex, walls };
+  return { group, lampLight, lampShade, radioDial, coffeeNote, pinsGroup, winGlow, windowCanvas, windowCtx, windowTex, walls, treeLight };
 }

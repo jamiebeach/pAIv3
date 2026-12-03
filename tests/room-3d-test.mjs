@@ -20,6 +20,9 @@ import {
   clampRoomWalkPoint,
   nearestCommonsSpot,
   stepFirstPersonMotion,
+  ROOM_LANDMARKS,
+  classifyFrameZone,
+  describeRelativeOrientation,
 } from '../web/room-3d-core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -273,4 +276,21 @@ test('operator locomotion: clampRoomWalkPoint, nearestCommonsSpot, stepFirstPers
   assert.equal(anchor.z, -0.65);
   assert.equal(anchor.facing, 1.2);
   assert.equal(anchor.seat, false);
+});
+
+
+test('exact-3D frustum helpers: ROOM_LANDMARKS (incl. christmas_tree), classifyFrameZone, describeRelativeOrientation', () => {
+  assert.ok(ROOM_LANDMARKS.some((l) => l.id === 'christmas_tree'));
+  assert.equal(classifyFrameZone(-0.8), 'far-left');
+  assert.equal(classifyFrameZone(-0.3), 'left');
+  assert.equal(classifyFrameZone(0.05), 'center');
+  assert.equal(classifyFrameZone(0.4), 'right');
+  assert.equal(classifyFrameZone(0.8), 'far-right');
+
+  // Observer at (0,0), target at (0, 2) facing -Z (PI) -> facing observer
+  assert.equal(describeRelativeOrientation({ x: 0, z: 0 }, { x: 0, z: 2 }, Math.PI), 'facing you');
+  // Facing +Z (0) -> facing away
+  assert.equal(describeRelativeOrientation({ x: 0, z: 0 }, { x: 0, z: 2 }, 0), 'facing away');
+  // Facing +X (PI/2) -> side view
+  assert.equal(describeRelativeOrientation({ x: 0, z: 0 }, { x: 0, z: 2 }, Math.PI / 2), 'side view');
 });

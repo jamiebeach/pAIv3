@@ -535,3 +535,45 @@ export function stepFirstPersonMotion(state, keys, dt, speed = 1.45) {
   const clamped = clampRoomWalkPoint(state.x + vx * step, state.z + vz * step);
   return { x: clamped.x, z: clamped.z, moved: true };
 }
+
+/**
+ * Named 3D landmarks in the commons room for exact-3D frustum recognition ("in_view").
+ */
+export const ROOM_LANDMARKS = Object.freeze([
+  { id: 'bulletin_board', label: 'bulletin board', x: -1.28, y: 1.55, z: -2.14 },
+  { id: 'window',         label: 'west window',    x: -2.35, y: 1.50, z: 0.60 },
+  { id: 'radio',          label: 'tabletop radio', x: 0.48,  y: 0.85, z: 0.22 },
+  { id: 'worktable',      label: 'worktable',      x: 0.0,   y: 0.75, z: 0.40 },
+  { id: 'coffee_table',   label: 'coffee table',   x: -0.95, y: 0.40, z: -0.85 },
+  { id: 'couch',          label: 'couch',          x: -1.72, y: 0.55, z: -0.85 },
+  { id: 'bookshelf',      label: 'bookshelf',      x: 0.20,  y: 1.10, z: -1.96 },
+  { id: 'doorway',        label: 'doorway',        x: 2.30,  y: 1.10, z: 1.20 },
+  { id: 'christmas_tree', label: 'Christmas tree', x: 1.78,  y: 1.15, z: -1.62 },
+]);
+
+/**
+ * Classify horizontal NDC x (-1..+1) into a natural screen-space zone.
+ */
+export function classifyFrameZone(ndcX) {
+  if (ndcX < -0.55) return 'far-left';
+  if (ndcX < -0.18) return 'left';
+  if (ndcX <= 0.18) return 'center';
+  if (ndcX <= 0.55) return 'right';
+  return 'far-right';
+}
+
+/**
+ * Describe how a target at targetPos facing targetFacing is oriented relative to observerPos.
+ */
+export function describeRelativeOrientation(observerPos, targetPos, targetFacing) {
+  const dx = (observerPos.x || 0) - (targetPos.x || 0);
+  const dz = (observerPos.z || 0) - (targetPos.z || 0);
+  const len = Math.hypot(dx, dz);
+  if (len < 1e-4) return 'nearby';
+  const fx = Math.sin(targetFacing || 0);
+  const fz = Math.cos(targetFacing || 0);
+  const dot = (fx * dx + fz * dz) / len;
+  if (dot >= 0.55) return 'facing you';
+  if (dot <= -0.55) return 'facing away';
+  return 'side view';
+}

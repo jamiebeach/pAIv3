@@ -30,6 +30,7 @@ const TARGETS = {
   couch: { x: -1.7, z: -0.85 },
   bookshelf: { x: 0.2, z: -1.95 },
   doorway: { x: 1.6, z: 1.2 }, door: { x: 1.6, z: 1.2 },
+  christmas_tree: { x: 1.78, z: -1.62 }, tree: { x: 1.78, z: -1.62 },
 };
 
 function makeStage(cred) {
@@ -80,9 +81,9 @@ function renderLook(stage, member, at) {
     // plus a natural head turn, never 180° through the back of her head.
     entry.headGlanceYaw = Math.max(-1.18, Math.min(1.18, rawYaw));
   }
-  const jpeg = stage.firstPersonView(member);
-  if (!jpeg) throw new Error('nothing rendered');
-  return { jpeg, lookedAt: target ? at : '' };
+  const res = stage.firstPersonLook ? stage.firstPersonLook(member) : { jpeg: stage.firstPersonView(member), inView: [] };
+  if (!res || !res.jpeg) throw new Error('nothing rendered');
+  return { jpeg: res.jpeg, lookedAt: target ? at : '', inView: res.inView || [] };
 }
 
 async function post(token, extra, body) {
@@ -123,9 +124,9 @@ async function oneLook() {
     say('her body is here');
     await sleep(1200);   // photos on the board and garments finish loading
     settle(stage, 2);
-    const { jpeg, lookedAt } = renderLook(stage, member, at);
-    say(`rendered ${jpeg.length} chars`);
-    await post(token, '', { image: jpeg, looked_at: lookedAt });
+    const { jpeg, lookedAt, inView } = renderLook(stage, member, at);
+    say(`rendered ${jpeg.length} chars (${inView.length} in_view)`);
+    await post(token, '', { image: jpeg, looked_at: lookedAt, in_view: inView });
   } catch (e) {
     await post(token, '', { error: String((e && e.message) || e) });
   }
@@ -171,9 +172,9 @@ async function renderer() {
         if (r.ok) { await applyData(stage, await r.json()); synced = performance.now(); }
         await waitForAvatars(stage, job.member, 8000);
         settle(stage, 10);
-        const { jpeg, lookedAt } = renderLook(stage, job.member, String(job.at || '').toLowerCase());
-        await post(job.token, `&s=${encodeURIComponent(session)}`, { image: jpeg, looked_at: lookedAt });
-        say(`rendered ${jpeg.length} chars`);
+        const { jpeg, lookedAt, inView } = renderLook(stage, job.member, String(job.at || '').toLowerCase());
+        await post(job.token, `&s=${encodeURIComponent(session)}`, { image: jpeg, looked_at: lookedAt, in_view: inView });
+        say(`rendered ${jpeg.length} chars (${inView.length} in_view)`);
       } catch (e) {
         await post(job.token, `&s=${encodeURIComponent(session)}`, { error: String((e && e.message) || e) });
       }

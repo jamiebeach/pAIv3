@@ -25,6 +25,9 @@ import {
   clampRoomWalkPoint,
   nearestCommonsSpot,
   stepFirstPersonMotion,
+  ROOM_LANDMARKS,
+  classifyFrameZone,
+  describeRelativeOrientation,
 } from './room-3d-core.js';
 import { buildCommonsRoom } from './room-3d-scene.js';
 
@@ -954,11 +957,61 @@ export class RoomStage {
   }
 
   /**
-   * On-demand first-person eye view from MEMBERID's head bone looking along
-   * facing + headGlanceYaw (Embodied Senses Slice 2; never background streaming).
-   * Temporarily hides only MEMBERID's own body/garments so hair/mask never clip.
+   * Project every other present avatar and major room landmark through the active
+   * first-person eye camera to produce exact-3D grounded recognition ("in_view").
    */
-  firstPersonView(memberId) {
+  _collectInView(memberId) {
+    const self = this.avatars.get(memberId);
+    if (!self || !self.vrm) return [];
+    const selfPos = self.vrm.scene.position;
+    this.camera.updateMatrixWorld(true);
+    const people = [];
+    for (const [id, other] of this.avatars) {
+      if (id === memberId || !other.vrm) continue;
+      const p = other.vrm.scene.position;
+      const chest = new THREE.Vector3(p.x, p.y + (other.seated ? 0.88 : 1.22), p.z);
+      const dist = Math.hypot(p.x - selfPos.x, p.z - selfPos.z);
+      chest.project(this.camera);
+      if (chest.z > -1 && chest.z < 1 && Math.abs(chest.x) <= 1.05 && Math.abs(chest.y) <= 1.08) {
+        people.push({
+          kind: 'person',
+          member: id,
+          name: other.name || id,
+          role: id === this.operatorId ? 'operator' : 'peer',
+          zone: classifyFrameZone(chest.x),
+          distance_m: Math.round(dist * 10) / 10,
+          posture: other.seated ? 'sitting' : 'standing',
+          orientation: describeRelativeOrientation(selfPos, p, other.vrm.scene.rotation.y),
+        });
+      }
+    }
+    people.sort((a, b) => a.distance_m - b.distance_m);
+
+    const objects = [];
+    for (const lm of ROOM_LANDMARKS) {
+      const v = new THREE.Vector3(lm.x, lm.y, lm.z);
+      const dist = Math.hypot(lm.x - selfPos.x, lm.z - selfPos.z);
+      v.project(this.camera);
+      if (v.z > -1 && v.z < 1 && Math.abs(v.x) <= 1.0 && Math.abs(v.y) <= 1.05) {
+        objects.push({
+          kind: 'object',
+          id: lm.id,
+          label: lm.label,
+          zone: classifyFrameZone(v.x),
+          distance_m: Math.round(dist * 10) / 10,
+        });
+      }
+    }
+    objects.sort((a, b) => a.distance_m - b.distance_m);
+    return [...people, ...objects.slice(0, 6)];
+  }
+
+  /**
+   * On-demand first-person eye look from MEMBERID's head bone looking along
+   * facing + headGlanceYaw (Embodied Senses Slice 2; never background streaming).
+   * Returns { jpeg, inView } where inView is the exact-3D frustum recognition list.
+   */
+  firstPersonLook(memberId) {
     const entry = this.avatars.get(memberId);
     if (!entry || !entry.vrm) return null;
     entry.vrm.scene.updateMatrixWorld(true);
@@ -990,9 +1043,10 @@ export class RoomStage {
       this.camera.updateProjectionMatrix();
       this.camera.position.set(spec.position.x, spec.position.y, spec.position.z);
       this.camera.lookAt(spec.target.x, spec.target.y, spec.target.z);
+      const inView = this._collectInView(memberId);
       this._updateWallVisibility(this.camera.position);
       this.renderer.render(this.scene, this.camera);
-      return this.renderer.domElement.toDataURL('image/jpeg', 0.88);
+      return { jpeg: this.renderer.domElement.toDataURL('image/jpeg', 0.88), inView };
     } finally {
       entry.vrm.scene.visible = saved.vrmVis;
       for (const [o, vis] of saved.garmentVis) o.visible = vis;
@@ -1005,6 +1059,11 @@ export class RoomStage {
       this.controls.update();
       this._updateWallVisibility(this.camera.position);
     }
+  }
+
+  firstPersonView(memberId) {
+    const res = this.firstPersonLook(memberId);
+    return res ? res.jpeg : null;
   }
 
   unmountAvatar(memberId) {
