@@ -152,16 +152,23 @@ kernel that stopped answering leaves no frozen body behind."
   "(lambda (kernel member payload)): push one thing heard or seen to MEMBER.")
 
 (define-setting "room.speech_jitter_seconds"
-  :type :integer :min 0 :max 30 :default 6 :group "Shared room"
-  :description "Speech reaches each agent after a random delay of up to this many seconds, so they do not all start answering the same line at once (the operator's page hears it at once). 0: no delay.")
+  :type :integer :min 0 :max 30 :default 0 :group "Shared room"
+  :description "Speech reaches each agent after a random delay of up to this many seconds (0: immediate, default now that room.floor_claim coordinates replies).")
+
+(defun %room-deliver-logged (deliver kernel member payload)
+  (handler-case
+      (progn (funcall deliver kernel member payload) t)
+    (error (e)
+      (format *error-output* "~&room: deliver ~a to ~a failed: ~a~%"
+              (or (obj-get payload "kind") "event") member e)
+      (finish-output *error-output*)
+      nil)))
 
 (defun %room-tell (kernel members payload)
   "Push PAYLOAD to each of MEMBERS; returns those it reached. Best effort,
-never queued: a member who cannot be reached simply misses it. Speech reaches
-each agent after her own random delay (room.speech_jitter_seconds), on its
-own thread, so the crew do not all start on a line at once and pile answers
-on answers (the operator, 2026-11-30: jitter, not wake limits); she is
-counted as reached when it is sent on its way."
+never queued: a member who cannot be reached simply misses it (logged to stderr).
+When room.speech_jitter_seconds is positive, speech reaches each agent after a
+random delay on its own thread; with 0 (default), delivery is immediate."
   (let ((jitter (or (ignore-errors (setting kernel "room.speech_jitter_seconds")) 0)))
     (loop for m in members
           when (if (and (plusp jitter) (equal (obj-get payload "kind") "said") (not (equal m +room-operator+)))
@@ -169,10 +176,10 @@ counted as reached when it is sent on its way."
                    ;; closing over it would see only the last member (2026-11-30:
                    ;; every line went to Angel three times, and to no one else).
                    (let ((member m) (delay (/ (random (* 1000 jitter)) 1000.0)) (deliver *room-deliver*))
-                     (bt:make-thread (lambda () (sleep delay) (ignore-errors (funcall deliver kernel member payload)))
+                     (bt:make-thread (lambda () (sleep delay) (%room-deliver-logged deliver kernel member payload))
                                      :name "room-speech")
                      t)
-                   (ignore-errors (funcall *room-deliver* kernel m payload) t))
+                   (%room-deliver-logged *room-deliver* kernel m payload))
             collect m)))
 
 (defun %room-arrival (kernel member kind)
