@@ -31,6 +31,7 @@ import {
   ROOM_OBSTACLES,
   resolveObstacleCollisions,
   computeSystem1WalkStep,
+  findRoomPath,
 } from './room-3d-core.js';
 
 const IDLE_CLIPS = [
@@ -676,10 +677,18 @@ export class RoomStage {
         entry.body = body;
         const holdLocal = (id === this.operatorId) && (this.firstPerson || performance.now() < this._localMoveUntil);
         if (!holdLocal) {
+          const movedTarget = Math.hypot(anchor.x - entry.targetPos.x, anchor.z - entry.targetPos.z) > 0.08;
           entry.targetPos.set(anchor.x, 0, anchor.z);
           entry.targetFacing = anchor.facing;
           entry.seated = body.posture === 'sitting' || (body.posture !== 'standing' && anchor.seat);
           entry.posture = typeof body.posture === 'string' ? body.posture : 'standing';
+          if (movedTarget && entry.vrm) {
+            entry.waypoints = findRoomPath(
+              { x: entry.vrm.scene.position.x, z: entry.vrm.scene.position.z },
+              { x: anchor.x, z: anchor.z },
+              { seated: entry.seated }
+            );
+          }
         }
         entry.faceName = typeof body.face === 'string' ? body.face : 'neutral';
         entry.faceStrength = Number.isFinite(body.strength) ? body.strength : 0;
@@ -720,6 +729,7 @@ export class RoomStage {
       beam,
       disposed: false,
       targetPos: new THREE.Vector3(startPt.x, 0, startPt.z),
+      waypoints: [],
       targetFacing: anchor.facing,
       posture: typeof body.posture === 'string' ? body.posture : 'standing',
       seatDrop: -0.38,
@@ -1385,7 +1395,10 @@ export class RoomStage {
     entry.targetFacing = facing;
     entry.seated = false;
     entry.posture = 'standing';
-    this._localMoveUntil = performance.now() + 2600;
+    entry.waypoints = findRoomPath({ x: cur.x, z: cur.z }, { x: pt.x, z: pt.z }, { seated: false });
+    let pathLen = 0, prev = cur;
+    for (const wp of entry.waypoints) { pathLen += Math.hypot(wp.x - prev.x, wp.z - prev.z); prev = wp; }
+    this._localMoveUntil = performance.now() + Math.max(2600, Math.round((pathLen / 1.1) * 1000) + 1200);
     if (this._walkMarker) {
       this._walkMarker.position.set(pt.x, 0.012, pt.z);
       this._walkMarker.visible = true;
@@ -1540,20 +1553,34 @@ export class RoomStage {
       const skipWalk = this.firstPerson && entry.memberId === this.operatorId;
       let isWalking = false;
       if (!skipWalk) {
+        // Advance along A* waypoints so walking across the worktable never gets stuck
+        while (entry.waypoints && entry.waypoints.length > 1) {
+          const wp = entry.waypoints[0];
+          if (Math.hypot(wp.x - root.position.x, wp.z - root.position.z) < 0.16) {
+            entry.waypoints.shift();
+          } else {
+            break;
+          }
+        }
+        const activeGoal = (entry.waypoints && entry.waypoints.length)
+          ? entry.waypoints[0]
+          : { x: entry.targetPos.x, z: entry.targetPos.z };
+        const isFinalWp = !entry.waypoints || entry.waypoints.length <= 1;
         const move = computeSystem1WalkStep(
           { x: root.position.x, z: root.position.z },
-          { x: entry.targetPos.x, z: entry.targetPos.z },
+          activeGoal,
           otherAvatars,
           dt,
-          { seated: entry.seated, speed: 1.32 }
+          { seated: entry.seated && isFinalWp, speed: 1.35 }
         );
         root.position.x = move.x;
         root.position.z = move.z;
-        isWalking = move.walking;
+        isWalking = move.walking || !isFinalWp;
         if (move.walking && Number.isFinite(move.walkYaw)) {
           const diff = Math.atan2(Math.sin(move.walkYaw - root.rotation.y), Math.cos(move.walkYaw - root.rotation.y));
           root.rotation.y += diff * Math.min(1, dt * 7);
         } else {
+          if (isFinalWp && entry.waypoints) entry.waypoints.length = 0;
           const diff = Math.atan2(Math.sin(entry.targetFacing - root.rotation.y), Math.cos(entry.targetFacing - root.rotation.y));
           root.rotation.y += diff * Math.min(1, dt * 4);
         }

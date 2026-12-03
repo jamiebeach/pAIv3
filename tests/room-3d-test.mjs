@@ -26,6 +26,7 @@ import {
   ROOM_OBSTACLES,
   resolveObstacleCollisions,
   computeSystem1WalkStep,
+  findRoomPath,
 } from '../web/room-3d-core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -315,4 +316,23 @@ test('System-1 collision avoidance: standing clears chairs/tree and walkers stee
   const step = computeSystem1WalkStep({ x: 0.0, z: -1.1 }, { x: 0.0, z: -0.6 }, [{ x: 0.0, z: -0.9 }], 0.1, { seated: false });
   assert.equal(step.walking, true);
   assert.ok(Math.abs(step.x) > 0.005, 'expected lateral steering around blocking peer');
+});
+
+
+test('findRoomPath routes cleanly around the worktable without getting stuck', () => {
+  const start = { x: 0.0, z: 1.65 };
+  const goal = { x: 0.0, z: -0.95 };
+  const path = findRoomPath(start, goal, { seated: false });
+  assert.ok(path.length >= 2, `expected multi-waypoint detour around worktable, got ${JSON.stringify(path)}`);
+  // Simulate walking the full path and verify arrival at goal
+  let pos = { ...start };
+  const wps = [...path];
+  for (let i = 0; i < 120; i++) {
+    while (wps.length > 1 && Math.hypot(wps[0].x - pos.x, wps[0].z - pos.z) < 0.16) wps.shift();
+    const res = computeSystem1WalkStep(pos, wps[0], [], 0.1, { seated: false, speed: 1.35 });
+    pos = { x: res.x, z: res.z };
+    if (wps.length === 1 && !res.walking) break;
+  }
+  assert.ok(Math.hypot(pos.x - goal.x, pos.z - goal.z) < 0.15,
+    `expected arrival near (${goal.x},${goal.z}), ended at (${pos.x.toFixed(2)},${pos.z.toFixed(2)})`);
 });
