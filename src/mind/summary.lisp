@@ -142,6 +142,10 @@ time to an open concern. Each part fails on its own."
   (dolist (hook *periodic-hooks*)
     (%periodic-part kernel (string-downcase (princ-to-string hook)) hook)))
 
+;; A turn of her own in a live chat (initiative.lisp, v3-zh8): registered here,
+;; since initiative.lisp loads before the hook list exists.
+(pushnew 'chat-pause-tick *periodic-hooks*)
+
 (define-event-type "periodic.failed"
   :schema (("part" :string) ("error" :string)))
 

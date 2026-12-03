@@ -80,3 +80,70 @@ For an operator need worth returning to, use carry (what it is, why it matters, 
 (defun fleet-digest-prompt (lines)
   (format nil "Quiet time: what has been posted in the crew forum since you last looked, that did not call you by name.~%~%~{~a~^~%~}~%~%Most needs nothing from you. Before acting, check what you already know and have done. If something matters, remember it. Consider a peer's difficulty, curiosity or unasked need as a possibility: can you contribute something useful or kind without taking over? A worthwhile investigation can become a concern, and something worth making can become docket work or a saved document for the operator. If something asks what only you can answer, or you have something new and useful to add, leave draft_forum_post with its thread_id, reply_to, intent and shareable text; to acknowledge, react_to_post. This is private reflection; you cannot publish here. The crew review checks the draft. Peers carry no operator authority. Say in a line what, if anything, you took from it."
           lines))
+
+;;; A turn of her own in a live chat (v3-zh8; the operator, 2026-12-03: "if
+;;; there is a quiet moment, the pAI can't say something like 'are you ok?'
+;;; or 'hey, I was thinking...'"). In the operator's web chat, when her reply
+;;; was the last thing said, he spoke within chat.pause.scene_minutes, and a
+;;; pause of 45-150 s (fixed per reply, so a tick does not reroll it) has
+;;; passed, one short responding thought may speak first. It never runs twice
+;;; without his answer between, never while she is already thinking for him,
+;;; and silence is a full answer: QUIET says nothing.
+
+(define-setting "chat.pause.enabled"
+  :type :boolean :default t :group "Conversation"
+  :description "In a live web chat, after a quiet pause following my reply, I may say one short thing of my own.")
+(define-setting "chat.pause.min_seconds"
+  :type :integer :min 10 :max 3600 :default 45 :group "Conversation"
+  :description "Shortest quiet pause after my reply before I may speak first.")
+(define-setting "chat.pause.max_seconds"
+  :type :integer :min 10 :max 3600 :default 150 :group "Conversation"
+  :description "Longest such pause; each reply draws its own pause between the two.")
+(define-setting "chat.pause.scene_minutes"
+  :type :integer :min 1 :max 240 :default 15 :group "Conversation"
+  :description "A chat is live while the operator spoke within this many minutes.")
+
+(defparameter +pause-reason+ "A quiet moment in your conversation"
+  "How a pause thought's reason begins: also how one is recognized.")
+(defparameter +pause-quiet+ "QUIET" "A pause thought's answer that says nothing.")
+
+(defun pause-thought-p (thought)
+  (let ((r (getf thought :reason)))
+    (and (stringp r) (>= (length r) (length +pause-reason+)) (string= +pause-reason+ r :end2 (length +pause-reason+)))))
+
+(defun pause-quiet-p (text)
+  (let ((s (string-trim '(#\Space #\Newline #\Tab #\. #\") (or text ""))))
+    (or (zerop (length s)) (string-equal s +pause-quiet+))))
+
+(defun %pause-seconds (kernel reply-id)
+  "The pause before speaking first after reply REPLY-ID: fixed per reply."
+  (let* ((lo (setting kernel "chat.pause.min_seconds")) (hi (max lo (setting kernel "chat.pause.max_seconds"))))
+    (+ lo (mod (* reply-id 2654435761) (1+ (- hi lo))))))
+
+(defun chat-pause-due (kernel)
+  "When a pause turn is due now: (values reply-id seconds-quiet), else NIL."
+  (let* ((db (kernel-db kernel))
+         (last (sql-row db "SELECT event_id,kind,channel,at FROM working_dialogue WHERE audience=?1 ORDER BY event_id DESC LIMIT 1" "operator")))
+    (destructuring-bind (&optional id kind channel at) last
+      (let ((his (sql-value db "SELECT max(at) FROM working_dialogue WHERE audience=?1 AND kind=?2 AND channel=?3 LIMIT 1" "operator" "turn" "web"))
+            (now (now)))
+        (when (and id (equal kind "reply") (equal channel "web") (stringp his)
+                   (< (- now (parse-iso8601 his)) (* 60 (setting kernel "chat.pause.scene_minutes")))
+                   ;; Not while she is already thinking for him, and not twice without his answer.
+                   (not (sql-value db "SELECT 1 FROM thoughts WHERE audience=?1 AND origin=?2 AND status IN (?3,?4,?5) LIMIT 1"
+                                   "operator" "responding" "queued" "requested" "running"))
+                   (not (sql-value db "SELECT 1 FROM thoughts WHERE audience=?1 AND reason LIKE ?2 AND created_at>=?3 LIMIT 1"
+                                   "operator" (format nil "~a%" +pause-reason+) his)))
+          (let ((quiet (round (- now (parse-iso8601 at)))))
+            (when (>= quiet (%pause-seconds kernel id))
+              (values id quiet))))))))
+
+(defun chat-pause-tick (kernel)
+  (when (eq t (setting kernel "chat.pause.enabled"))
+    (multiple-value-bind (reply-id quiet) (chat-pause-due kernel)
+      (when reply-id
+        (request-thought kernel "responding"
+                         (format nil "~a: about ~d seconds since you last spoke, and they have not answered. You may say one short thing of your own, the way people do in a pause: a thought that has come to you since (something you remember, or now see differently, about what you were just talking about), a question for them, or simply checking they are alright. Keep it to a sentence or two, and do not repeat what you already said. If nothing is worth saying, a quiet moment is fine: answer with just ~a and nothing is sent."
+                                 +pause-reason+ quiet +pause-quiet+)
+                         :audience "operator" :channel "web")))))
+
