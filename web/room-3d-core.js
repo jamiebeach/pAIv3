@@ -68,7 +68,7 @@ export function resolveSpotAnchor(spotName, occupantIds = [], memberId = '', bod
     return {
       x: (Number.isFinite(bodyCoords?.x) && !COMMONS_SPOTS[key] ? bodyCoords.x : base.x) + offX,
       z: (Number.isFinite(bodyCoords?.z) && !COMMONS_SPOTS[key] ? bodyCoords.z : base.z) + offZ,
-      facing: (base.singleOffset || seatedHere)
+      facing: seatedHere
         ? base.facing
         : (Number.isFinite(bodyCoords?.facing) ? bodyCoords.facing : base.facing),
       seat: Boolean(base.seat),
@@ -79,7 +79,10 @@ export function resolveSpotAnchor(spotName, occupantIds = [], memberId = '', bod
   const x = base.x + Math.sin(angle) * r;
   const z = base.z + Math.cos(angle) * r;
   const inward = Math.atan2(base.x - x, base.z - z);
-  return { x, z, facing: inward, seat: Boolean(base.seat) };
+  const facing = seatedHere
+    ? inward
+    : (Number.isFinite(bodyCoords?.facing) ? bodyCoords.facing : inward);
+  return { x, z, facing, seat: Boolean(base.seat) };
 }
 
 /**

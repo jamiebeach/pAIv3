@@ -649,12 +649,18 @@ for every signed call, which the stub answers."
                (is (not (null op)))
                (is (equal "operator" (obj-get op "role")))
                (is (equal "doorway" (obj-get (obj-get op "body") "spot"))))
-             ;; Pose updates clamp coords and validate posture
+             ;; Pose updates clamp coords and validate posture, and surface in room-state present list
              (let ((p (pai-v3.api::room-set-operator-pose k :x 9.9 :z -8.0 :facing 1.5 :posture "sitting" :spot "couch")))
                (is (= 2.15d0 (obj-get p "x")))
                (is (= -1.95d0 (obj-get p "z")))
                (is (equal "sitting" (obj-get p "posture")))
                (is (equal "couch" (obj-get p "spot"))))
+             (let* ((st (pai-v3.api::room-state k "p-alpha"))
+                    (op-p (find pai-v3.api::+room-operator+ (obj-get st "present")
+                                :key (lambda (e) (obj-get e "member")) :test #'equal)))
+               (is (= 2.15d0 (obj-get op-p "x")))
+               (is (= -1.95d0 (obj-get op-p "z")))
+               (is (equal "couch" (obj-get op-p "spot"))))
              ;; Strict asset allowlist
              (multiple-value-bind (octets mime) (pai-v3.api::%room-operator-asset "model.vrm")
                (is (= 8 (length octets)))

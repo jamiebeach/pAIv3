@@ -75,7 +75,10 @@ function renderLook(stage, member, at) {
     const p = entry.vrm.scene.position;
     const want = Math.atan2(target.x - p.x, target.z - p.z);
     const d = want - entry.vrm.scene.rotation.y;
-    entry.headGlanceYaw = Math.atan2(Math.sin(d), Math.cos(d));   // turn her head toward it
+    const rawYaw = Math.atan2(Math.sin(d), Math.cos(d));
+    // Clamp to realistic human neck range (~±68°): she sees where her body faces
+    // plus a natural head turn, never 180° through the back of her head.
+    entry.headGlanceYaw = Math.max(-1.18, Math.min(1.18, rawYaw));
   }
   const jpeg = stage.firstPersonView(member);
   if (!jpeg) throw new Error('nothing rendered');

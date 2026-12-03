@@ -115,8 +115,9 @@
 
 (defun room-leave (kernel member &key (why "left"))
   (when (room-present-p kernel member)
-    (when (equal member +room-operator+)
-      (bt:with-lock-held (*room-operator-body-lock*) (setf *room-operator-body* nil)))
+    (if (equal member +room-operator+)
+        (bt:with-lock-held (*room-operator-body-lock*) (setf *room-operator-body* nil))
+        (bt:with-lock-held (*room-member-bodies-lock*) (remhash member *room-member-bodies*)))
     (append! kernel "room.left" (obj "member" member "why" why))
     (%room-arrival kernel member "left"))
   (obj "status" "left"))
@@ -442,16 +443,30 @@ where, not what it says. Reading one is a deliberate act (read_note)."
        (obj "object" obj-low "action" act-low "status" "ok"
             "text" (format nil "Interacted with ~a (~a)." obj-low act-low))))))
 
+(defun %room-present-entry (r)
+  (let* ((member (first r))
+         (entry (obj "member" member "name" (second r) "since" (third r)))
+         (body (if (equal member +room-operator+)
+                   (%room-operator-body-obj)
+                   (bt:with-lock-held (*room-member-bodies-lock*)
+                     (gethash member *room-member-bodies*)))))
+    (when (hash-table-p body)
+      (dolist (k '("spot" "x" "z" "facing" "posture"))
+        (let ((v (obj-get body k)))
+          (when v (setf (gethash k entry) v)))))
+    entry))
+
 (defun room-state (kernel member)
-  "What MEMBER finds: the room's name, who is present, the notes lying about,
-ambient light/weather, and passive radio headline metadata. Never anything that was said."
+  "What MEMBER finds: the room's name, who is present (with live coordinates when
+known so face/look/FOV can orient accurately), the notes lying about, ambient
+light/weather, and passive radio headline metadata. Never anything that was said."
   (multiple-value-bind (light atmo) (%room-atmosphere kernel)
     (let ((radio (room-radio-summary kernel))
           (res (obj "room" (setting kernel "room.name")
                     "you_are_here" (if (room-present-p kernel member) t :false)
                     "light" light
                     "atmosphere" atmo
-                    "present" (mapcar (lambda (r) (obj "member" (first r) "name" (second r) "since" (third r))) (room-present kernel))
+                    "present" (mapcar #'%room-present-entry (room-present kernel))
                     "notes" (room-notes kernel)
                     "pins" (room-pins kernel))))
       (when (hash-table-p radio)
@@ -517,6 +532,10 @@ ambient light/weather, and passive radio headline metadata. Never anything that 
 ;;; The operator's own 3D avatar in the shared room (ephemeral RAM pose only,
 ;;; zero ledger writes). Served when ~/operator-avatar.vrm exists on the room
 ;;; instance and the operator is present in the room.
+
+(defvar *room-member-bodies-lock* (bt:make-lock "room-member-bodies"))
+(defvar *room-member-bodies* (make-hash-table :test #'equal)
+  "Ephemeral RAM cache of each present peer's last fetched public body object.")
 
 (defvar *room-operator-body-lock* (bt:make-lock "room-operator-body"))
 (defvar *room-operator-body* nil
@@ -593,11 +612,13 @@ the operator's live room pose when operator-avatar.vrm is installed."
                       (when (%room-operator-avatar-file)
                         (obj "member" +room-operator+ "name" name "role" "operator"
                              "body" (%room-operator-body-obj)))
-                      (let ((peer (fleet-peer kernel member)))
-                        (obj "member" member "name" name
-                             "body" (or (and peer (ignore-errors (%fleet-http kernel (third peer) "/room/body" nil
-                                                                              :peer-id member :method :get :read-timeout 10)))
-                                        :null))))
+                      (let* ((peer (fleet-peer kernel member))
+                             (body (and peer (ignore-errors (%fleet-http kernel (third peer) "/room/body" nil
+                                                                         :peer-id member :method :get :read-timeout 10)))))
+                        (when (hash-table-p body)
+                          (bt:with-lock-held (*room-member-bodies-lock*)
+                            (setf (gethash member *room-member-bodies*) body)))
+                        (obj "member" member "name" name "body" (or body :null))))
         when row collect row))
 
 ;;; The operator's own page: present like any member (the operator, 2026-11-27)
