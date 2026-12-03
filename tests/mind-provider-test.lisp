@@ -85,6 +85,29 @@
     (is (equal "(System note) Allowance nearly spent." (obj-get (third out) "content")) "a later one stays in place as a note")
     (is (equal "user" (obj-get (third out) "role")))))
 
+(deftest a-request-with-an-image-carries-the-thinking-budget
+  ;; the operator, 2026-12-03: thinking on a look is capped, not turned off.
+  (with-temp-kernel (k)
+    (let* ((sent '())
+           (p (make-provider-profile :name "local" :base-url "http://fake" :model "m1" :local t :secret nil
+                                     :image-reasoning-budget 400
+                                     :transport (lambda (url headers body &key stream-fn timeout allow-private)
+                                                  (declare (ignore url headers stream-fn timeout allow-private))
+                                                  (push (json-parse body) sent)
+                                                  (values 200 nil (ok-body "A cat."))))))
+      (complete k p (list (obj "role" "user" "content"
+                               (list (obj "type" "text" "text" "what is this?")
+                                     (obj "type" "image_url" "image_url" (obj "url" "data:image/png;base64,AAAA"))))))
+      (is (eql 400 (obj-get (first sent) "reasoning_budget_tokens")) "a request with an image is capped")
+      (is (search "time to answer" (obj-get (first sent) "reasoning_budget_message")) "and told why it stopped")
+      (complete k p (user "a thought, no picture"))
+      (is (null (obj-get (first sent) "reasoning_budget_tokens")) "a request without one is not")
+      (complete k (profile (lambda (url headers body &key stream-fn timeout allow-private)
+                             (declare (ignore url headers stream-fn timeout allow-private))
+                             (push (json-parse body) sent) (values 200 nil (ok-body "ok"))))
+                (list (obj "role" "user" "content" (list (obj "type" "image_url" "image_url" (obj "url" "data:image/png;base64,AAAA"))))))
+      (is (null (obj-get (first sent) "reasoning_budget_tokens")) "nor is a profile with no budget set"))))
+
 (deftest asking-again-happens-once-and-only-when-out-of-room
   (with-temp-kernel (k)
     (let* ((calls 0)

@@ -20,6 +20,7 @@
   (vision nil)                            ; the model can see images
   (all-tools nil)                         ; give every tool, not the core set and describe_tool
   (reasoning nil)                         ; passed through, e.g. {"max_tokens": 4000}: bounds thinking so a reply has room
+  (image-reasoning-budget nil)            ; a local llama.cpp server: thinking tokens allowed on a request that carries an image
   (providers nil)                         ; OpenRouter provider slugs to use, in order, and no others (operator, 2026-11-23)
   (microusd-per-1k-prompt 0) (microusd-per-1k-completion 0)  ; when no reported cost
   (transport #'http-transport))
@@ -224,6 +225,25 @@ Other servers (a local model) are sent no provider field at all."
       (setf (gethash "provider" body) policy)))
   body)
 
+(defun %messages-with-image-p (messages)
+  "Whether any of MESSAGES carries an image part."
+  (some (lambda (m)
+          (let ((c (obj-get m "content")))
+            (and (listp c)
+                 (some (lambda (part) (and (hash-table-p part) (equal (obj-get part "type") "image_url"))) c))))
+        messages))
+
+(defun %with-image-budget (profile messages body)
+  "BODY, with the profile's thinking budget when MESSAGES carry an image (the
+operator, 2026-12-03: a look at a camera frame thought for 10-30 s on the
+local model; capped, not turned off). llama.cpp ends the thinking at the
+budget with the note, so the answer still comes."
+  (let ((budget (provider-profile-image-reasoning-budget profile)))
+    (when (and (integerp budget) (>= budget 0) (%messages-with-image-p messages))
+      (setf (gethash "reasoning_budget_tokens" body) budget
+            (gethash "reasoning_budget_message" body) (format nil "~%Enough looking; time to answer.~%"))))
+  body)
+
 (defun %system-first (messages)
   "MESSAGES with every system message's content gathered into one leading
 system message, and any system message after the conversation began turned
@@ -257,7 +277,7 @@ once with more room (GROWN marks that second ask)."
   (let* ((start (get-internal-real-time))
          (chars (%messages-chars messages))
          (estimate (estimate-tokens (make-string chars :initial-element #\x)))
-         (body (json-encode (%with-data-policy profile (obj "model" (provider-profile-model profile)
+         (body (json-encode (%with-image-budget profile messages (%with-data-policy profile (obj "model" (provider-profile-model profile)
                                  "messages" (if (provider-profile-local profile) (%system-first messages) messages)
                                  "tools" tools
                                  "max_tokens" (provider-profile-max-tokens profile)
@@ -270,7 +290,7 @@ once with more room (GROWN marks that second ask)."
                                  ;; through OpenRouter requires zero data retention and denies data
                                  ;; collection. With no such provider for a model the call fails,
                                  ;; visibly; it never falls back to one that keeps prompts.
-                                 ))))
+                                 )))))
          (headers (cons (cons "Content-Type" "application/json")
                         (and (provider-profile-secret profile)
                              (list (cons "Authorization" (list :secret (provider-profile-secret profile) "Bearer ~a"))))))
