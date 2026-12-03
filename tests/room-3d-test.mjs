@@ -17,6 +17,9 @@ import {
   computeFirstPersonEyeCamera,
   computeRoomAtmosphere,
   computeBulletinPinLayout,
+  clampRoomWalkPoint,
+  nearestCommonsSpot,
+  stepFirstPersonMotion,
 } from '../web/room-3d-core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -237,4 +240,37 @@ test('computeBulletinPinLayout places 12 corkboard slots in a non-overlapping 4x
       assert.ok(dist > 0.25, `slots ${i} and ${j} do not overlap (${dist})`);
     }
   }
+});
+
+
+test('operator locomotion: clampRoomWalkPoint, nearestCommonsSpot, stepFirstPersonMotion, and free-coord anchor', () => {
+  // Wall bounds clamping
+  const wall = clampRoomWalkPoint(5.0, -4.0);
+  assert.equal(wall.x, 2.10);
+  assert.equal(wall.z, -1.85);
+
+  // Worktable obstacle push-out
+  const tbl = clampRoomWalkPoint(0.1, 0.4);
+  assert.ok(tbl.x <= -0.82 || tbl.x >= 0.82 || tbl.z <= -0.08 || tbl.z >= 0.88,
+    `expected point pushed outside worktable, got (${tbl.x}, ${tbl.z})`);
+
+  // Nearest spot lookup
+  assert.equal(nearestCommonsSpot(-1.55, -0.8), 'couch');
+  assert.equal(nearestCommonsSpot(-1.25, -1.5), 'bulletin_board');
+
+  // First-person WASD motion along yaw=0 (+Z)
+  const fwd = stepFirstPersonMotion({ x: 1.0, z: 0.0, yaw: 0 }, new Set(['w']), 1.0, 1.0);
+  assert.equal(fwd.moved, true);
+  assert.ok(fwd.z > 0.9 && Math.abs(fwd.x - 1.0) < 1e-6);
+
+  const strafe = stepFirstPersonMotion({ x: 1.0, z: 0.0, yaw: 0 }, new Set(['d']), 0.5, 1.0);
+  assert.equal(strafe.moved, true);
+  assert.ok(strafe.x < 0.6);
+
+  // Free-coordinate operator anchor honors exact (x, z, facing)
+  const anchor = resolveSpotAnchor('centre', ['operator'], 'operator', { x: 1.25, z: -0.65, facing: 1.2, posture: 'standing' });
+  assert.equal(anchor.x, 1.25);
+  assert.equal(anchor.z, -0.65);
+  assert.equal(anchor.facing, 1.2);
+  assert.equal(anchor.seat, false);
 });

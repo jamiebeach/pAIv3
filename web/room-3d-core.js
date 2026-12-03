@@ -21,6 +21,15 @@ export const COMMONS_SPOTS = Object.freeze({
  * when 1..N occupants share that named spot (sorted by memberId so every viewer agrees).
  */
 export function resolveSpotAnchor(spotName, occupantIds = [], memberId = '', bodyCoords = null) {
+  // Free-coordinate operator locomotion: honor explicit (x, z, facing) directly.
+  if (memberId === 'operator' && Number.isFinite(bodyCoords?.x) && Number.isFinite(bodyCoords?.z)) {
+    return {
+      x: bodyCoords.x,
+      z: bodyCoords.z,
+      facing: Number.isFinite(bodyCoords.facing) ? bodyCoords.facing : 0,
+      seat: bodyCoords.posture === 'sitting',
+    };
+  }
   const key = typeof spotName === 'string' ? spotName.toLowerCase() : '';
   const base = COMMONS_SPOTS[key] || {
     x: Number.isFinite(bodyCoords?.x) ? bodyCoords.x : 0,
@@ -466,4 +475,60 @@ export function paintBulletinPin(ctx, w, h, pin = {}, img = null) {
       ctx.fillText(`— ${by}`, Math.round(w * 0.09), Math.round(h * 0.88));
     }
   }
+}
+
+/**
+ * Clamp a floor walk destination inside the commons room interior and push
+ * gently out of solid furniture footprints (worktable at x in [-0.76,0.76], z in [-0.05,0.85]).
+ */
+export function clampRoomWalkPoint(x, z) {
+  let nx = Math.max(-2.10, Math.min(2.10, Number.isFinite(x) ? x : 0));
+  let nz = Math.max(-1.85, Math.min(1.85, Number.isFinite(z) ? z : 0));
+  // Worktable solid obstacle with small avatar radius padding
+  const tx0 = -0.82, tx1 = 0.82, tz0 = -0.08, tz1 = 0.88;
+  if (nx > tx0 && nx < tx1 && nz > tz0 && nz < tz1) {
+    const dLeft = Math.abs(nx - tx0);
+    const dRight = Math.abs(tx1 - nx);
+    const dBack = Math.abs(nz - tz0);
+    const dFront = Math.abs(tz1 - nz);
+    const m = Math.min(dLeft, dRight, dBack, dFront);
+    if (m === dLeft) nx = tx0;
+    else if (m === dRight) nx = tx1;
+    else if (m === dBack) nz = tz0;
+    else nz = tz1;
+  }
+  return { x: nx, z: nz };
+}
+
+/**
+ * Return the nearest named commons spot to floor point (x, z).
+ */
+export function nearestCommonsSpot(x, z) {
+  let best = 'centre';
+  let bestD = Infinity;
+  for (const [name, sp] of Object.entries(COMMONS_SPOTS)) {
+    const d = Math.hypot((x || 0) - sp.x, (z || 0) - sp.z);
+    if (d < bestD) { bestD = d; best = name; }
+  }
+  return best;
+}
+
+/**
+ * Step first-person WASD / Arrow-key locomotion along yaw (radians, 0 = +Z, PI/2 = +X).
+ */
+export function stepFirstPersonMotion(state, keys, dt, speed = 1.45) {
+  const fwd = (keys.has('w') || keys.has('arrowup') ? 1 : 0) - (keys.has('s') || keys.has('arrowdown') ? 1 : 0);
+  const strafe = (keys.has('d') ? 1 : 0) - (keys.has('a') ? 1 : 0);
+  if (!fwd && !strafe) return { x: state.x, z: state.z, moved: false };
+  const len = Math.hypot(fwd, strafe) || 1;
+  const f = fwd / len;
+  const s = strafe / len;
+  const yaw = Number.isFinite(state.yaw) ? state.yaw : 0;
+  // Forward unit vector in Three.js Y-up where yaw=0 faces +Z: (sin(yaw), cos(yaw))
+  // Right unit vector (facing +Z, right is -X): (-cos(yaw), sin(yaw))
+  const vx = Math.sin(yaw) * f - Math.cos(yaw) * s;
+  const vz = Math.cos(yaw) * f + Math.sin(yaw) * s;
+  const step = Math.max(0, dt) * speed;
+  const clamped = clampRoomWalkPoint(state.x + vx * step, state.z + vz * step);
+  return { x: clamped.x, z: clamped.z, moved: true };
 }

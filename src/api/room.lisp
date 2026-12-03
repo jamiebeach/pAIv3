@@ -115,6 +115,8 @@
 
 (defun room-leave (kernel member &key (why "left"))
   (when (room-present-p kernel member)
+    (when (equal member +room-operator+)
+      (bt:with-lock-held (*room-operator-body-lock*) (setf *room-operator-body* nil)))
     (append! kernel "room.left" (obj "member" member "why" why))
     (%room-arrival kernel member "left"))
   (obj "status" "left"))
@@ -512,15 +514,91 @@ ambient light/weather, and passive radio headline metadata. Never anything that 
       (unless (<= 200 status 299) (error "~a answered ~d" (second peer) status))
       (values out (or (and (hash-table-p response-headers) (gethash "content-type" response-headers)) "application/octet-stream")))))
 
+;;; The operator's own 3D avatar in the shared room (ephemeral RAM pose only,
+;;; zero ledger writes). Served when ~/operator-avatar.vrm exists on the room
+;;; instance and the operator is present in the room.
+
+(defvar *room-operator-body-lock* (bt:make-lock "room-operator-body"))
+(defvar *room-operator-body* nil
+  "Plist (:spot :x :z :facing :posture :gaze) for the operator's live room pose.")
+(defvar *room-operator-avatar-path* nil
+  "Optional override path for operator-avatar.vrm (test seam).")
+
+(defun %room-operator-avatar-file ()
+  (let ((p (or *room-operator-avatar-path*
+               (merge-pathnames "operator-avatar.vrm" (user-homedir-pathname)))))
+    (and p (probe-file p))))
+
+(defun %room-operator-body-default ()
+  (list :spot "doorway" :x 1.15d0 :z 0.95d0 :facing -2.45d0 :posture "standing" :gaze "aside"))
+
+(defun %room-operator-body-obj ()
+  (let ((b (bt:with-lock-held (*room-operator-body-lock*)
+             (or *room-operator-body* (%room-operator-body-default)))))
+    (obj "spot" (getf b :spot)
+         "x" (getf b :x)
+         "z" (getf b :z)
+         "facing" (getf b :facing)
+         "posture" (getf b :posture)
+         "gaze" (getf b :gaze))))
+
+(defun %clamp-coord (v lo hi fallback)
+  (if (numberp v)
+      (max lo (min hi (coerce v 'double-float)))
+      fallback))
+
+(defun room-set-operator-pose (kernel &key x z facing spot posture gaze)
+  "Update the operator's ephemeral 3D pose in the shared room (must be present)."
+  (unless (room-present-p kernel +room-operator+)
+    (%room-refuse "You are not in ~a; join first." (setting kernel "room.name")))
+  (let ((clean-posture (when (and (stringp posture) (member posture '("standing" "sitting") :test #'string-equal))
+                         (string-downcase posture)))
+        (clean-spot (when (and (stringp spot) (plusp (length (string-trim " " spot))))
+                      (let ((s (string-trim " " spot)))
+                        (subseq s 0 (min 32 (length s))))))
+        (clean-gaze (when (and (stringp gaze) (plusp (length (string-trim " " gaze))))
+                      (let ((g (string-trim " " gaze)))
+                        (subseq g 0 (min 32 (length g)))))))
+    (bt:with-lock-held (*room-operator-body-lock*)
+      (let ((cur (or *room-operator-body* (%room-operator-body-default))))
+        (setf *room-operator-body*
+              (list :spot (or clean-spot (getf cur :spot))
+                    :x (%clamp-coord x -2.15d0 2.15d0 (getf cur :x))
+                    :z (%clamp-coord z -1.95d0 1.95d0 (getf cur :z))
+                    :facing (if (numberp facing) (coerce facing 'double-float) (getf cur :facing))
+                    :posture (or clean-posture (getf cur :posture))
+                    :gaze (or clean-gaze (getf cur :gaze))))))
+    (%room-operator-body-obj)))
+
+(defun %room-operator-asset (file)
+  "Strict allowlist for the operator's own room avatar assets: model.vrm and empty wearing.json."
+  (cond
+    ((string= file "model.vrm")
+     (let ((p (%room-operator-avatar-file)))
+       (when p
+         (with-open-file (in p :element-type '(unsigned-byte 8))
+           (let ((buf (make-array (file-length in) :element-type '(unsigned-byte 8))))
+             (read-sequence buf in)
+             (values buf "model/gltf-binary"))))))
+    ((string= file "wearing.json")
+     (values (babel:string-to-octets "{\"pieces\":[],\"base\":[]}" :encoding :utf-8)
+             "application/json"))
+    (t nil)))
+
 (defun room-avatars (kernel)
-  "Each present agent's public body, asked of her own kernel now."
+  "Each present member's public body: agents asked of their own kernels, plus
+the operator's live room pose when operator-avatar.vrm is installed."
   (loop for (member name) in (room-present kernel)
-        unless (equal member +room-operator+)
-          collect (let ((peer (fleet-peer kernel member)))
-                    (obj "member" member "name" name
-                         "body" (or (and peer (ignore-errors (%fleet-http kernel (third peer) "/room/body" nil
-                                                                          :peer-id member :method :get :read-timeout 10)))
-                                    :null)))))
+        for row = (if (equal member +room-operator+)
+                      (when (%room-operator-avatar-file)
+                        (obj "member" +room-operator+ "name" name "role" "operator"
+                             "body" (%room-operator-body-obj)))
+                      (let ((peer (fleet-peer kernel member)))
+                        (obj "member" member "name" name
+                             "body" (or (and peer (ignore-errors (%fleet-http kernel (third peer) "/room/body" nil
+                                                                              :peer-id member :method :get :read-timeout 10)))
+                                        :null))))
+        when row collect row))
 
 ;;; The operator's own page: present like any member (the operator, 2026-11-27)
 
@@ -577,19 +655,36 @@ makes it a place to leave notes too."
            (let* ((rest (subseq path (length "/api/room/asset/")))
                   (slash (position #\/ rest))
                   (member (and slash (subseq rest 0 slash)))
-                  (file (and slash (subseq rest (1+ slash))))
-                  (peer (and member (room-present-p k member) (fleet-peer k member))))
-             (if (null peer)
-                 (reply 404 (obj "error" "no one by that id is in the room"))
-                 (multiple-value-bind (octets type)
-                     (%fleet-get-octets k peer (format nil "/room/asset?path=~a" (quri:url-encode file)))
-                   (setf (hunchentoot:content-type*) type
-                         (hunchentoot:header-out "Cache-Control") "private, max-age=300")
-                   octets))))
+                  (file (and slash (subseq rest (1+ slash)))))
+             (cond
+               ((and (equal member +room-operator+) (room-present-p k +room-operator+))
+                (multiple-value-bind (octets type) (%room-operator-asset file)
+                  (if octets
+                      (progn
+                        (setf (hunchentoot:content-type*) type
+                              (hunchentoot:header-out "Cache-Control") "private, max-age=300")
+                        octets)
+                      (reply 404 (obj "error" "no such operator asset")))))
+               (t
+                (let ((peer (and member (room-present-p k member) (fleet-peer k member))))
+                  (if (null peer)
+                      (reply 404 (obj "error" "no one by that id is in the room"))
+                      (multiple-value-bind (octets type)
+                          (%fleet-get-octets k peer (format nil "/room/asset?path=~a" (quri:url-encode file)))
+                        (setf (hunchentoot:content-type*) type
+                              (hunchentoot:header-out "Cache-Control") "private, max-age=300")
+                        octets)))))))
           ((not (eq method :post)) (reply 405 (obj "error" "use POST")))
           ((string= path "/api/room/join") (reply 200 (room-join k +room-operator+)))
           ((string= path "/api/room/leave") (reply 200 (room-leave k +room-operator+)))
           ((string= path "/api/room/here") (reply 200 (room-here k +room-operator+)))
+          ((string= path "/api/room/pose")
+           (reply 200 (room-set-operator-pose k
+                                              :x (obj-get args "x") :z (obj-get args "z")
+                                              :facing (obj-get args "facing")
+                                              :spot (obj-get args "spot")
+                                              :posture (obj-get args "posture")
+                                              :gaze (obj-get args "gaze"))))
           ((string= path "/api/room/say") (reply 200 (room-say k +room-operator+ (obj-get args "text"))))
           ((string= path "/api/room/read-note") (reply 200 (room-read-note k +room-operator+ (obj-get args "note_id"))))
           ((string= path "/api/room/note")

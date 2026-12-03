@@ -22,6 +22,9 @@ import {
   paintRoomWindow,
   computeBulletinPinLayout,
   paintBulletinPin,
+  clampRoomWalkPoint,
+  nearestCommonsSpot,
+  stepFirstPersonMotion,
 } from './room-3d-core.js';
 import { buildCommonsRoom } from './room-3d-scene.js';
 
@@ -191,7 +194,7 @@ function softenMToon(root) {
   });
 }
 
-function applyIdleArms(vrm, seated = false) {
+function applyIdleArms(vrm, seated = false, walkBlend = 0, walkPhase = 0) {
   const bone = (n) => vrm.humanoid && vrm.humanoid.getNormalizedBoneNode(n);
   const set = (n, x, y, z) => { const b = bone(n); if (b) b.rotation.set(x, y, z); };
   if (seated) {
@@ -215,22 +218,26 @@ function applyIdleArms(vrm, seated = false) {
     set('leftHand', 0, 0, -0.06);
     set('rightHand', 0, 0, 0.06);
   } else {
-    set('hips', 0, 0, 0);
-    set('spine', 0, 0, 0);
+    const w = Math.max(0, Math.min(1, walkBlend));
+    const sw = Math.sin(walkPhase) * w;
+    const kneeL = Math.max(0, Math.sin(walkPhase + 0.8)) * 0.45 * w;
+    const kneeR = Math.max(0, Math.sin(walkPhase + Math.PI + 0.8)) * 0.45 * w;
+    set('hips', 0, sw * 0.06, 0);
+    set('spine', 0, -sw * 0.04, 0);
     set('chest', 0, 0, 0);
     set('upperChest', 0, 0, 0);
-    set('leftUpperArm', 0, 0, -1.22);
-    set('rightUpperArm', 0, 0, 1.22);
-    set('leftLowerArm', 0, -0.22, 0);
-    set('rightLowerArm', 0, 0.22, 0);
+    set('leftUpperArm', -sw * 0.26, 0, -1.22);
+    set('rightUpperArm', sw * 0.26, 0, 1.22);
+    set('leftLowerArm', 0, -0.22 - Math.max(0, -sw) * 0.22, 0);
+    set('rightLowerArm', 0, 0.22 + Math.max(0, sw) * 0.22, 0);
     set('leftHand', 0, 0, -0.08);
     set('rightHand', 0, 0, 0.08);
-    set('leftUpperLeg', 0, 0, 0);
-    set('rightUpperLeg', 0, 0, 0);
-    set('leftLowerLeg', 0, 0, 0);
-    set('rightLowerLeg', 0, 0, 0);
-    set('leftFoot', 0, 0, 0);
-    set('rightFoot', 0, 0, 0);
+    set('leftUpperLeg', -sw * 0.34, 0, 0);
+    set('rightUpperLeg', sw * 0.34, 0, 0);
+    set('leftLowerLeg', kneeL, 0, 0);
+    set('rightLowerLeg', kneeR, 0, 0);
+    set('leftFoot', -kneeL * 0.35, 0, 0);
+    set('rightFoot', -kneeR * 0.35, 0, 0);
   }
 }
 
@@ -296,16 +303,38 @@ function buildClipFromJson(vrm, data) {
 }
 
 export class RoomStage {
-  constructor({ canvas, labelsEl = null, assetBase = '/api/room/asset', pinImageBase = '/api/room/pin-image', onPinClick = null }) {
+  constructor({
+    canvas,
+    labelsEl = null,
+    assetBase = '/api/room/asset',
+    pinImageBase = '/api/room/pin-image',
+    onPinClick = null,
+    onOperatorPose = null,
+    onViewModeChange = null,
+    operatorId = 'operator',
+  }) {
     this.canvas = canvas;
     this.labelsEl = labelsEl;
     this.assetBase = assetBase.replace(/\/+$/, '');
     this.pinImageBase = pinImageBase.replace(/\/+$/, '');
     this.onPinClick = typeof onPinClick === 'function' ? onPinClick : null;
+    this.onOperatorPose = typeof onOperatorPose === 'function' ? onOperatorPose : null;
+    this.onViewModeChange = typeof onViewModeChange === 'function' ? onViewModeChange : null;
+    this.operatorId = operatorId;
     this.avatars = new Map(); // memberId -> entry
     this.pinEntries = new Map(); // pinId -> { group, hitMesh, tex, key }
     this.raycaster = new THREE.Raycaster();
+    this._floorPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
     this._ptrDown = null;
+    this._fpDrag = null;
+    this.firstPerson = false;
+    this._fpYaw = -2.45;
+    this._fpPitch = 0;
+    this._fpKeys = new Set();
+    this._fpSavedCam = null;
+    this._localMoveUntil = 0;
+    this._lastPosePush = 0;
+    this._fpMovedSincePush = false;
     this.clock = new THREE.Clock();
     this.running = true;
 
@@ -350,6 +379,16 @@ export class RoomStage {
     this.scene.environmentIntensity = 0.6;
 
     this.roomProps = buildCommonsRoom(this.scene);
+    // Subtle floor ring indicator for click-to-walk targets
+    const ringGeo = new THREE.RingGeometry(0.14, 0.21, 28);
+    ringGeo.rotateX(-Math.PI / 2);
+    const ringMat = new THREE.MeshBasicMaterial({ color: 0x7aa2ff, transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });
+    this._walkMarker = new THREE.Mesh(ringGeo, ringMat);
+    this._walkMarker.position.y = 0.012;
+    this._walkMarker.visible = false;
+    this._walkMarkerUntil = 0;
+    this.scene.add(this._walkMarker);
+
     this.atmosphereRaw = null;
     this.atmosphere = null;
     this._lastWinPaint = -1;
@@ -365,18 +404,72 @@ export class RoomStage {
 
     this._onResize = () => this.resize();
     window.addEventListener('resize', this._onResize);
-    this._onPtrDown = (ev) => { this._ptrDown = { x: ev.clientX, y: ev.clientY }; };
+    this._onPtrDown = (ev) => {
+      this._ptrDown = { x: ev.clientX, y: ev.clientY };
+      if (this.firstPerson) {
+        this._fpDrag = { x: ev.clientX, y: ev.clientY };
+      }
+    };
+    this._onPtrMove = (ev) => {
+      if (!this.firstPerson || !this._fpDrag) return;
+      const dx = ev.clientX - this._fpDrag.x;
+      const dy = ev.clientY - this._fpDrag.y;
+      this._fpDrag = { x: ev.clientX, y: ev.clientY };
+      this._fpYaw -= dx * 0.0055;
+      this._fpPitch = Math.max(-1.1, Math.min(1.1, this._fpPitch - dy * 0.0045));
+      this._fpMovedSincePush = true;
+    };
     this._onPtrUp = (ev) => {
-      if (!this._ptrDown || !this.onPinClick) return;
+      this._fpDrag = null;
+      if (!this._ptrDown) return;
       const dx = ev.clientX - this._ptrDown.x;
       const dy = ev.clientY - this._ptrDown.y;
       this._ptrDown = null;
-      if (Math.hypot(dx, dy) > 6) return; // ignore camera orbit drags
+      if (Math.hypot(dx, dy) > 6) return; // ignore camera orbit / look drags
       const pinId = this.pickPinAtClientPoint(ev.clientX, ev.clientY);
-      if (pinId) this.onPinClick(pinId);
+      if (pinId && this.onPinClick) {
+        this.onPinClick(pinId);
+        return;
+      }
+      if (!this.firstPerson && this.avatars.has(this.operatorId)) {
+        const hit = this.pickFloorAtClientPoint(ev.clientX, ev.clientY);
+        if (hit) this.walkOperatorTo(hit.x, hit.z);
+      }
     };
+    this._isTypingTarget = (el) => {
+      if (!el || !el.tagName) return false;
+      const tag = el.tagName.toUpperCase();
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+    };
+    this._onKeyDown = (ev) => {
+      if (this._isTypingTarget(ev.target)) return;
+      const key = String(ev.key || '').toLowerCase();
+      if (key === 'escape' && this.firstPerson) {
+        this.setFirstPerson(false);
+        return;
+      }
+      if (key === 'v' && !ev.ctrlKey && !ev.metaKey && !ev.altKey && this.avatars.has(this.operatorId)) {
+        this.toggleFirstPerson();
+        return;
+      }
+      if (this.firstPerson && ['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright'].includes(key)) {
+        this._fpKeys.add(key);
+        ev.preventDefault();
+      }
+    };
+    this._onKeyUp = (ev) => {
+      const key = String(ev.key || '').toLowerCase();
+      if (this._fpKeys.delete(key) && this.firstPerson && this._fpKeys.size === 0 && this._fpMovedSincePush) {
+        this._emitOperatorPose(true);
+      }
+    };
+    this._onBlur = () => { this._fpKeys.clear(); this._fpDrag = null; };
     this.canvas.addEventListener('pointerdown', this._onPtrDown);
-    this.canvas.addEventListener('pointerup', this._onPtrUp);
+    window.addEventListener('pointermove', this._onPtrMove);
+    window.addEventListener('pointerup', this._onPtrUp);
+    window.addEventListener('keydown', this._onKeyDown);
+    window.addEventListener('keyup', this._onKeyUp);
+    window.addEventListener('blur', this._onBlur);
     this.resize();
     this._loop();
   }
@@ -547,12 +640,15 @@ export class RoomStage {
       } else {
         entry.name = row.name || entry.name;
         entry.body = body;
-        entry.targetPos.set(anchor.x, 0, anchor.z);
-        entry.targetFacing = anchor.facing;
-        entry.seated = body.posture === 'sitting' || (body.posture !== 'standing' && anchor.seat);
+        const holdLocal = (id === this.operatorId) && (this.firstPerson || performance.now() < this._localMoveUntil);
+        if (!holdLocal) {
+          entry.targetPos.set(anchor.x, 0, anchor.z);
+          entry.targetFacing = anchor.facing;
+          entry.seated = body.posture === 'sitting' || (body.posture !== 'standing' && anchor.seat);
+          entry.posture = typeof body.posture === 'string' ? body.posture : 'standing';
+        }
         entry.faceName = typeof body.face === 'string' ? body.face : 'neutral';
         entry.faceStrength = Number.isFinite(body.strength) ? body.strength : 0;
-        entry.posture = typeof body.posture === 'string' ? body.posture : 'standing';
         entry.gazeTarget = typeof body.gaze === 'string' ? body.gaze : null;
         if (entry.badgeEl) entry.badgeEl.textContent = entry.name;
       }
@@ -594,6 +690,8 @@ export class RoomStage {
       gazeTarget: typeof body.gaze === 'string' ? body.gaze : null,
       headGlanceYaw: 0,
       headTiltX: 0,
+      walkBlend: 0,
+      walkPhase: 0,
       breathPhase: Math.random() * Math.PI * 2,
       nextBlink: 2 + Math.random() * 3,
       blinkUntil: 0,
@@ -948,9 +1046,160 @@ export class RoomStage {
     }));
   }
 
+  pickFloorAtClientPoint(clientX, clientY) {
+    const rect = this.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    const ndc = new THREE.Vector2(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hit = new THREE.Vector3();
+    if (!this.raycaster.ray.intersectPlane(this._floorPlane, hit)) return null;
+    if (Math.abs(hit.x) > 2.35 || Math.abs(hit.z) > 2.15) return null;
+    return clampRoomWalkPoint(hit.x, hit.z);
+  }
+
+  _emitOperatorPose(force = false) {
+    if (!this.onOperatorPose) return;
+    const entry = this.avatars.get(this.operatorId);
+    if (!entry) return;
+    const now = performance.now();
+    if (!force && now - this._lastPosePush < 450) return;
+    this._lastPosePush = now;
+    this._fpMovedSincePush = false;
+    const pos = entry.vrm ? entry.vrm.scene.position : entry.targetPos;
+    const x = Number((entry.targetPos ? entry.targetPos.x : pos.x).toFixed(3));
+    const z = Number((entry.targetPos ? entry.targetPos.z : pos.z).toFixed(3));
+    const facing = Number((this.firstPerson ? this._fpYaw : entry.targetFacing).toFixed(3));
+    const posture = entry.seated ? 'sitting' : 'standing';
+    const spot = nearestCommonsSpot(x, z);
+    this.onOperatorPose({ x, z, facing, posture, spot });
+  }
+
+  walkOperatorTo(x, z) {
+    const entry = this.avatars.get(this.operatorId);
+    if (!entry) return false;
+    const pt = clampRoomWalkPoint(x, z);
+    const cur = entry.vrm ? entry.vrm.scene.position : entry.targetPos;
+    const dx = pt.x - cur.x;
+    const dz = pt.z - cur.z;
+    const facing = Math.hypot(dx, dz) > 0.05 ? Math.atan2(dx, dz) : entry.targetFacing;
+    entry.targetPos.set(pt.x, 0, pt.z);
+    entry.targetFacing = facing;
+    entry.seated = false;
+    entry.posture = 'standing';
+    this._localMoveUntil = performance.now() + 2600;
+    if (this._walkMarker) {
+      this._walkMarker.position.set(pt.x, 0.012, pt.z);
+      this._walkMarker.visible = true;
+      this._walkMarkerUntil = performance.now() + 900;
+    }
+    this._emitOperatorPose(true);
+    return true;
+  }
+
+  toggleOperatorSit() {
+    const entry = this.avatars.get(this.operatorId);
+    if (!entry) return false;
+    const nextSeated = !entry.seated;
+    entry.seated = nextSeated;
+    entry.posture = nextSeated ? 'sitting' : 'standing';
+    const cur = entry.vrm ? entry.vrm.scene.position : entry.targetPos;
+    if (nextSeated && nearestCommonsSpot(cur.x, cur.z) === 'couch') {
+      entry.targetPos.set(-1.60, 0, Math.max(-1.35, Math.min(-0.35, cur.z)));
+      entry.targetFacing = Math.PI / 2;
+      if (this.firstPerson) this._fpYaw = Math.PI / 2;
+    }
+    this._localMoveUntil = performance.now() + 1800;
+    this._emitOperatorPose(true);
+    return nextSeated;
+  }
+
+  setFirstPerson(enabled) {
+    const want = Boolean(enabled);
+    const entry = this.avatars.get(this.operatorId);
+    if (want && !entry) return false;
+    if (want === this.firstPerson) return this.firstPerson;
+
+    if (want) {
+      this._fpSavedCam = {
+        pos: this.camera.position.clone(),
+        target: this.controls.target.clone(),
+        fov: this.camera.fov,
+      };
+      const curPos = entry.vrm ? entry.vrm.scene.position : entry.targetPos;
+      this._fpYaw = entry.vrm ? entry.vrm.scene.rotation.y : entry.targetFacing;
+      this._fpPitch = 0;
+      entry.targetPos.set(curPos.x, 0, curPos.z);
+      this.firstPerson = true;
+      this.controls.enabled = false;
+      this.camera.fov = 66;
+      this.camera.updateProjectionMatrix();
+      if (entry.vrm && entry.vrm.scene) entry.vrm.scene.visible = false;
+      if (entry.badgeEl) entry.badgeEl.style.display = 'none';
+      if (this._walkMarker) this._walkMarker.visible = false;
+    } else {
+      this.firstPerson = false;
+      this._fpKeys.clear();
+      this._fpDrag = null;
+      if (entry && entry.vrm && entry.vrm.scene) entry.vrm.scene.visible = true;
+      if (this._fpSavedCam) {
+        this.camera.position.copy(this._fpSavedCam.pos);
+        this.controls.target.copy(this._fpSavedCam.target);
+        this.camera.fov = this._fpSavedCam.fov;
+        this.camera.updateProjectionMatrix();
+        this._fpSavedCam = null;
+      }
+      this.controls.enabled = true;
+      this.controls.update();
+      if (this._fpMovedSincePush) this._emitOperatorPose(true);
+    }
+    if (this.onViewModeChange) this.onViewModeChange(this.firstPerson);
+    return this.firstPerson;
+  }
+
+  toggleFirstPerson() {
+    return this.setFirstPerson(!this.firstPerson);
+  }
+
   _step(dt, t) {
     const now = performance.now();
     const rect = this.canvas.getBoundingClientRect();
+
+    // First-person WASD + turn-key locomotion for the operator avatar
+    if (this.firstPerson) {
+      const op = this.avatars.get(this.operatorId);
+      if (!op) {
+        this.setFirstPerson(false);
+      } else {
+        const turnDir = (this._fpKeys.has('q') || this._fpKeys.has('arrowleft') ? 1 : 0)
+                      - (this._fpKeys.has('e') || this._fpKeys.has('arrowright') ? 1 : 0);
+        if (turnDir) {
+          this._fpYaw += turnDir * dt * 1.9;
+          this._fpMovedSincePush = true;
+        }
+        const curX = op.vrm ? op.vrm.scene.position.x : op.targetPos.x;
+        const curZ = op.vrm ? op.vrm.scene.position.z : op.targetPos.z;
+        const moved = stepFirstPersonMotion({ x: curX, z: curZ, yaw: this._fpYaw }, this._fpKeys, dt);
+        if (moved.moved) {
+          op.seated = false;
+          op.posture = 'standing';
+          op.targetPos.set(moved.x, 0, moved.z);
+          if (op.vrm) {
+            op.vrm.scene.position.x = moved.x;
+            op.vrm.scene.position.z = moved.z;
+          }
+          this._fpMovedSincePush = true;
+        }
+        op.targetFacing = this._fpYaw;
+        if (op.vrm) {
+          op.vrm.scene.rotation.y = this._fpYaw;
+          op.vrm.scene.visible = false;
+        }
+        if (this._fpMovedSincePush) this._emitOperatorPose(false);
+      }
+    }
 
     for (const entry of this.avatars.values()) {
       if (!entry.vrm) continue;
@@ -960,23 +1209,26 @@ export class RoomStage {
       const dx = entry.targetPos.x - root.position.x;
       const dz = entry.targetPos.z - root.position.z;
       const dist = Math.hypot(dx, dz);
+      const isWalking = dist > 0.025 && !(this.firstPerson && entry.memberId === this.operatorId);
       if (dist > 0.02) {
-        const step = Math.min(dist, dt * 1.15);
+        const step = Math.min(dist, dt * 1.35);
         root.position.x += (dx / dist) * step;
         root.position.z += (dz / dist) * step;
         const walkYaw = Math.atan2(dx, dz);
         const diff = Math.atan2(Math.sin(walkYaw - root.rotation.y), Math.cos(walkYaw - root.rotation.y));
-        root.rotation.y += diff * Math.min(1, dt * 6);
+        root.rotation.y += diff * Math.min(1, dt * 7);
       } else {
         const diff = Math.atan2(Math.sin(entry.targetFacing - root.rotation.y), Math.cos(entry.targetFacing - root.rotation.y));
         root.rotation.y += diff * Math.min(1, dt * 4);
       }
+      entry.walkBlend += ((isWalking ? 1 : 0) - entry.walkBlend) * Math.min(1, dt * 8);
+      if (entry.walkBlend > 0.01) entry.walkPhase += dt * 7.8;
 
       // Seated pelvis height offset (computed per-VRM so feet touch floor cleanly)
       const seatY = entry.seated ? entry.seatDrop : 0;
       root.position.y += (seatY - root.position.y) * Math.min(1, dt * 5);
 
-      applyIdleArms(entry.vrm, entry.seated);
+      applyIdleArms(entry.vrm, entry.seated, entry.walkBlend, entry.walkPhase);
       if (entry.mixer) entry.mixer.update(dt);
 
       // Breathing, soft head glance (never spins body facing), listening head tilt,
@@ -989,7 +1241,9 @@ export class RoomStage {
       if (entry.gazeTarget) {
         const low = entry.gazeTarget.toLowerCase();
         if (low === 'visitor') {
-          desiredGlance = computeHeadGlanceYaw(root.position, root.rotation.y, this.camera.position);
+          const opEntry = this.avatars.get(this.operatorId);
+          const vPos = opEntry && opEntry.vrm ? opEntry.vrm.scene.position : this.camera.position;
+          desiredGlance = computeHeadGlanceYaw(root.position, root.rotation.y, vPos);
         } else if (low !== 'aside' && low !== 'task' && low !== 'waypoint') {
           const targetEntry = [...this.avatars.values()].find(
             (o) => o.memberId !== entry.memberId &&
@@ -1033,21 +1287,37 @@ export class RoomStage {
 
       entry.vrm.update(dt);
 
-      // Project floating name badge above avatar's head
+      // Project floating name badge above avatar's head (hidden for self in 1st-person)
       if (entry.badgeEl && rect.width > 0 && rect.height > 0) {
-        const head = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('head');
-        if (head) head.getWorldPosition(_tmpV);
-        else _tmpV.set(root.position.x, root.position.y + 1.65, root.position.z);
-        _tmpV.y += 0.26;
-        _tmpV.project(this.camera);
-        if (_tmpV.z < 1) {
-          const sx = (_tmpV.x * 0.5 + 0.5) * rect.width;
-          const sy = (-_tmpV.y * 0.5 + 0.5) * rect.height;
-          entry.badgeEl.style.display = 'block';
-          entry.badgeEl.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%, -100%)`;
-        } else {
+        if (this.firstPerson && entry.memberId === this.operatorId) {
           entry.badgeEl.style.display = 'none';
+        } else {
+          const head = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('head');
+          if (head) head.getWorldPosition(_tmpV);
+          else _tmpV.set(root.position.x, root.position.y + 1.65, root.position.z);
+          _tmpV.y += 0.26;
+          _tmpV.project(this.camera);
+          if (_tmpV.z < 1) {
+            const sx = (_tmpV.x * 0.5 + 0.5) * rect.width;
+            const sy = (-_tmpV.y * 0.5 + 0.5) * rect.height;
+            entry.badgeEl.style.display = 'block';
+            entry.badgeEl.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%, -100%)`;
+          } else {
+            entry.badgeEl.style.display = 'none';
+          }
         }
+      }
+    }
+
+    // Fade click-to-walk floor target ring
+    if (this._walkMarker && this._walkMarker.visible) {
+      const rem = (this._walkMarkerUntil - now) / 900;
+      if (rem <= 0) {
+        this._walkMarker.visible = false;
+      } else {
+        this._walkMarker.material.opacity = Math.min(0.8, rem * 0.85);
+        const s = 0.85 + (1 - rem) * 0.45;
+        this._walkMarker.scale.set(s, s, s);
       }
     }
 
@@ -1058,7 +1328,22 @@ export class RoomStage {
       this._lastClockCheck = t;
       this.setAtmosphere(this.atmosphereRaw);
     }
-    this.controls.update();
+
+    if (this.firstPerson) {
+      const op = this.avatars.get(this.operatorId);
+      if (op) {
+        const pos = op.vrm ? op.vrm.scene.position : op.targetPos;
+        const eyeY = op.seated ? 1.12 : 1.56;
+        const cosP = Math.cos(this._fpPitch);
+        const lookX = pos.x + Math.sin(this._fpYaw) * cosP * 2.0;
+        const lookY = eyeY + Math.sin(this._fpPitch) * 2.0;
+        const lookZ = pos.z + Math.cos(this._fpYaw) * cosP * 2.0;
+        this.camera.position.set(pos.x, eyeY, pos.z);
+        this.camera.lookAt(lookX, lookY, lookZ);
+      }
+    } else {
+      this.controls.update();
+    }
     this._updateWallVisibility(this.camera.position);
     this.renderer.render(this.scene, this.camera);
   }
@@ -1074,7 +1359,11 @@ export class RoomStage {
     this.running = false;
     window.removeEventListener('resize', this._onResize);
     if (this._onPtrDown) this.canvas.removeEventListener('pointerdown', this._onPtrDown);
-    if (this._onPtrUp) this.canvas.removeEventListener('pointerup', this._onPtrUp);
+    if (this._onPtrMove) window.removeEventListener('pointermove', this._onPtrMove);
+    if (this._onPtrUp) window.removeEventListener('pointerup', this._onPtrUp);
+    if (this._onKeyDown) window.removeEventListener('keydown', this._onKeyDown);
+    if (this._onKeyUp) window.removeEventListener('keyup', this._onKeyUp);
+    if (this._onBlur) window.removeEventListener('blur', this._onBlur);
     for (const id of [...this.avatars.keys()]) this.unmountAvatar(id);
     for (const rec of this.pinEntries.values()) { if (rec.tex) rec.tex.dispose(); }
     this.pinEntries.clear();
@@ -1090,6 +1379,9 @@ export {
   computeRoomMirrorCamera,
   computeHeadGlanceYaw,
   isWallObstructingCamera,
+  clampRoomWalkPoint,
+  nearestCommonsSpot,
+  stepFirstPersonMotion,
   computeFirstPersonEyeCamera,
   computeRoomAtmosphere,
   paintRoomWindow,

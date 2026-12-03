@@ -629,4 +629,44 @@ for every signed call, which the stub answers."
             (is (null (search "GPS=SECRET" (map 'string #'code-char stored))) "PNG tEXt chunk stripped server-side"))
           (pai-v3.api::room-remove-pin k pai-v3.api::+room-operator+ pid))))))
 
+(deftest operator-avatar-serves-allowlisted-assets-and-tracks-ephemeral-pose
+  (with-room (k pushed)
+    (declare (ignorable pushed))
+    (let* ((tmp (merge-pathnames "test-operator-avatar.vrm" (uiop:temporary-directory)))
+           (pai-v3.api::*room-operator-avatar-path* tmp)
+           (pai-v3.api::*room-operator-body* nil))
+      (unwind-protect
+           (progn
+             (with-open-file (o tmp :direction :output :if-exists :supersede :element-type '(unsigned-byte 8))
+               (write-sequence #(103 108 84 70 2 0 0 0) o))
+             ;; Not present yet -> pose refused and not in room-avatars
+             (signals pai-v3.api::room-error (pai-v3.api::room-set-operator-pose k :x 0.5 :z 0.5))
+             (is (null (pai-v3.api::room-avatars k)))
+             ;; Join -> appears in room-avatars with default doorway pose
+             (pai-v3.api::room-join k pai-v3.api::+room-operator+)
+             (let* ((avs (pai-v3.api::room-avatars k))
+                    (op (find pai-v3.api::+room-operator+ avs :key (lambda (a) (obj-get a "member")) :test #'equal)))
+               (is (not (null op)))
+               (is (equal "operator" (obj-get op "role")))
+               (is (equal "doorway" (obj-get (obj-get op "body") "spot"))))
+             ;; Pose updates clamp coords and validate posture
+             (let ((p (pai-v3.api::room-set-operator-pose k :x 9.9 :z -8.0 :facing 1.5 :posture "sitting" :spot "couch")))
+               (is (= 2.15d0 (obj-get p "x")))
+               (is (= -1.95d0 (obj-get p "z")))
+               (is (equal "sitting" (obj-get p "posture")))
+               (is (equal "couch" (obj-get p "spot"))))
+             ;; Strict asset allowlist
+             (multiple-value-bind (octets mime) (pai-v3.api::%room-operator-asset "model.vrm")
+               (is (= 8 (length octets)))
+               (is (equal "model/gltf-binary" mime)))
+             (multiple-value-bind (octets mime) (pai-v3.api::%room-operator-asset "wearing.json")
+               (is (plusp (length octets)))
+               (is (equal "application/json" mime)))
+             (is (null (pai-v3.api::%room-operator-asset "../secret")))
+             ;; Leave resets ephemeral pose and removes from room-avatars
+             (pai-v3.api::room-leave k pai-v3.api::+room-operator+)
+             (is (null pai-v3.api::*room-operator-body*))
+             (is (null (pai-v3.api::room-avatars k))))
+        (ignore-errors (delete-file tmp))))))
+
 (run-suite "api-room")
