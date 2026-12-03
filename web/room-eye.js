@@ -88,6 +88,21 @@ async function post(token, extra, body) {
   }).catch(() => {});
 }
 
+// Wait until every currently-synced avatar in STAGE has its VRM loaded (or
+// until TIMEOUTMS elapses), so a newly-arrived peer is never captured as an
+// empty spot when someone looks at them.
+async function waitForAvatars(stage, member, timeoutMs) {
+  const until = performance.now() + timeoutMs;
+  const allReady = () => {
+    if (!(stage.avatars.get(member) || {}).vrm) return false;
+    for (const entry of stage.avatars.values()) {
+      if (!entry.vrm) return false;
+    }
+    return true;
+  };
+  while (performance.now() < until && !allReady()) await sleep(100);
+}
+
 // ---- One look, then the browser closes.
 async function oneLook() {
   const token = params.get('t') || '';
@@ -101,8 +116,7 @@ async function oneLook() {
     say(`data: ${(data.avatars || []).length} avatars, ${((data.state || {}).pins || []).length} pins`);
     const stage = makeStage(token);
     await applyData(stage, data);
-    const until = performance.now() + 20000;
-    while (performance.now() < until && !(stage.avatars.get(member) || {}).vrm) await sleep(250);
+    await waitForAvatars(stage, member, 20000);
     say('her body is here');
     await sleep(1200);   // photos on the board and garments finish loading
     settle(stage, 2);
@@ -128,7 +142,10 @@ async function renderer() {
         const j = await h.json();
         session = j.session;
         expires = performance.now() + (j.expires_in - 60) * 1000;
-        stage = null;   // asset URLs carry the session: build afresh
+        if (stage) {
+          stage.dispose();
+          stage = null;   // asset URLs carry the session: build afresh without leaking GPU/listeners
+        }
         say('session');
       }
       if (!stage || performance.now() - synced > 8000) {
@@ -149,8 +166,7 @@ async function renderer() {
         // The room as it is this moment, then bodies settled where they are.
         const r = await fetch(`${base}/data?s=${encodeURIComponent(session)}`, { cache: 'no-store' });
         if (r.ok) { await applyData(stage, await r.json()); synced = performance.now(); }
-        const until = performance.now() + 8000;
-        while (performance.now() < until && !(stage.avatars.get(job.member) || {}).vrm) await sleep(100);
+        await waitForAvatars(stage, job.member, 8000);
         settle(stage, 10);
         const { jpeg, lookedAt } = renderLook(stage, job.member, String(job.at || '').toLowerCase());
         await post(job.token, `&s=${encodeURIComponent(session)}`, { image: jpeg, looked_at: lookedAt });
