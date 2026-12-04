@@ -869,4 +869,49 @@ for every signed call, which the stub answers."
         (is (equal "felt" (obj-get (pai-v3.api::room-heard k room touch) "touch")) "a listed one is felt")
         (is (= 3 (length (records))) "each one has its record")))))
 
+(deftest symmetric-bumps-passthrough-and-touch-outcome
+  ;; 1. Symmetric peer-to-peer bump: BOTH mover and receiving resident get bumped
+  (with-room (k pushed)
+    (clrhash pai-v3.api::*room-sense-last*)
+    (clrhash pai-v3.api::*room-member-bodies*)
+    (pai-v3.api::room-join k "alpha")
+    (pai-v3.api::room-join k "beta")
+    (pai-v3.api::room-join k pai-v3.api::+room-operator+)
+    (setf (gethash "alpha" pai-v3.api::*room-member-bodies*)
+          (obj "spot" "centre" "x" 0.0d0 "z" -0.55d0 "facing" 0.0d0 "posture" "standing"))
+    (setf pushed nil)
+    (pai-v3.api::%room-check-movement-deltas
+     k "beta" "Beta" "peer"
+     (obj "spot" "doorway" "x" 1.2d0 "z" -0.55d0 "facing" -1.57d0 "posture" "standing")
+     (obj "spot" "centre" "x" 0.30d0 "z" -0.55d0 "facing" -1.57d0 "posture" "standing"))
+    (let ((alpha-hit (find-if (lambda (p) (and (equal (car p) "alpha")
+                                               (equal (obj-get (cdr p) "delta") "bumped")))
+                              pushed))
+          (beta-hit (find-if (lambda (p) (and (equal (car p) "beta")
+                                              (equal (obj-get (cdr p) "delta") "bumped")))
+                             pushed)))
+      (is (not (null alpha-hit)) "receiving resident feels the bump")
+      (is (not (null beta-hit)) "mover ALSO feels the bump (symmetric contact)")
+      (is (equal "alpha" (obj-get (cdr beta-hit) "actor"))))
+    ;; 2. Operator walking straight THROUGH alpha triggers bump on alpha + returns contacts for operator UI
+    (clrhash pai-v3.api::*room-sense-last*)
+    (setf pushed nil)
+    (pai-v3.api::room-set-operator-pose k :x 0.0d0 :z -1.55d0 :facing 0.0d0 :posture "standing")
+    (let* ((res (pai-v3.api::room-set-operator-pose k :x 0.0d0 :z 0.45d0 :facing 0.0d0 :posture "standing"))
+           (contacts (obj-get res "contacts"))
+           (alpha-hit (find-if (lambda (p) (and (equal (car p) "alpha")
+                                                (equal (obj-get (cdr p) "delta") "bumped")))
+                               pushed)))
+      (is (not (null alpha-hit)) "pass-through walk registers bump on alpha")
+      (is (and (listp contacts) (= 1 (length contacts))) "pose response returns contact for operator fade dot")
+      (is (equal "alpha" (obj-get (first contacts) "with"))))
+    ;; 3. v3-1gk: room-operator-touch forwards target agent's touch outcome
+    (clrhash pai-v3.api::*room-sense-last*)
+    (let ((pai-v3.api::*room-deliver*
+            (lambda (kk member payload)
+              (declare (ignore kk member payload))
+              (obj "status" "sensed" "touch" "not let through: touch is off"))))
+      (let ((res (pai-v3.api::room-operator-touch k :target "alpha" :part "hair" :quality "brush")))
+        (is (equal "not let through: touch is off" (obj-get res "touch")))))))
+
 (run-suite "api-room")

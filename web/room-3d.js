@@ -427,13 +427,8 @@ export class RoomStage {
     this._walkMarkerUntil = 0;
     this.scene.add(this._walkMarker);
 
-    // Subtle warm glow pulse where the operator touches a resident avatar
-    const touchGeo = new THREE.SphereGeometry(0.055, 14, 14);
-    const touchMat = new THREE.MeshBasicMaterial({ color: 0xffd6a5, transparent: true, opacity: 0, depthWrite: false });
-    this._touchMarker = new THREE.Mesh(touchGeo, touchMat);
-    this._touchMarker.visible = false;
-    this._touchMarkerUntil = 0;
-    this.scene.add(this._touchMarker);
+    // Unmistakable fading contact dots (depthTest: false so they always shine on top of meshes/clothes)
+    this._contactDots = [];
 
     this.atmosphereRaw = null;
     this.atmosphere = null;
@@ -479,11 +474,6 @@ export class RoomStage {
       }
       const touchHit = this.pickAvatarTouchAtClientPoint(ev.clientX, ev.clientY);
       if (touchHit && this.onAvatarTouch) {
-        if (this._touchMarker) {
-          this._touchMarker.position.set(touchHit.point.x, touchHit.point.y, touchHit.point.z);
-          this._touchMarker.visible = true;
-          this._touchMarkerUntil = performance.now() + 700;
-        }
         this.onAvatarTouch(touchHit);
         return;
       }
@@ -592,6 +582,49 @@ export class RoomStage {
     this.raycaster.setFromCamera(ndc, this.camera);
     const hits = this.raycaster.intersectObjects(meshes, false);
     return hits.length ? hits[0].object.userData.pinId || null : null;
+  }
+
+  /**
+   * Show an unmistakable glowing dot + expanding ring on a touched or bumped
+   * body region (rendered on top of meshes/clothes with depthTest: false).
+   */
+  showContactDot(point, { kind = 'touch', ttlMs = 1400 } = {}) {
+    if (!point || !Number.isFinite(point.x) || !Number.isFinite(point.z)) return;
+    const color = kind === 'bump' ? 0xff7b6b : (kind === 'muted' ? 0x94a3b8 : 0xffcf7d);
+    const group = new THREE.Group();
+    group.position.set(point.x, Number.isFinite(point.y) ? point.y : 1.15, point.z);
+    const dotGeo = new THREE.SphereGeometry(0.045, 14, 14);
+    const dotMat = new THREE.MeshBasicMaterial({
+      color, transparent: true, opacity: 0.92, depthTest: false, depthWrite: false,
+    });
+    const dot = new THREE.Mesh(dotGeo, dotMat);
+    dot.renderOrder = 999;
+    const ringGeo = new THREE.RingGeometry(0.055, 0.085, 24);
+    const ringMat = new THREE.MeshBasicMaterial({
+      color, transparent: true, opacity: 0.78, depthTest: false, depthWrite: false, side: THREE.DoubleSide,
+    });
+    const ring = new THREE.Mesh(ringGeo, ringMat);
+    ring.renderOrder = 998;
+    group.add(dot, ring);
+    this.scene.add(group);
+    this._contactDots.push({ group, dot, ring, dotGeo, dotMat, ringGeo, ringMat, born: performance.now(), ttlMs });
+  }
+
+  /**
+   * Show a contact dot on a named member's avatar (e.g. from a server bump report).
+   */
+  showMemberContact(memberId, part = 'shoulder', kind = 'bump') {
+    const entry = this.avatars.get(memberId);
+    if (!entry) return;
+    const p = entry.vrm ? entry.vrm.scene.position : entry.targetPos;
+    const seated = Boolean(entry.seated);
+    const yOff = part === 'hair' ? (seated ? 1.25 : 1.58)
+      : part === 'head' ? (seated ? 1.15 : 1.48)
+      : part === 'foot' ? 0.12
+      : part === 'leg' ? 0.45
+      : part === 'glutes' || part === 'hip' ? (seated ? 0.55 : 0.85)
+      : (seated ? 0.92 : 1.22);
+    this.showContactDot({ x: p.x, y: (p.y || 0) + yOff, z: p.z }, { kind });
   }
 
   pickAvatarTouchAtClientPoint(clientX, clientY) {
@@ -1785,15 +1818,28 @@ export class RoomStage {
       }
     }
 
-    // Fade touch feedback glow pulse
-    if (this._touchMarker && this._touchMarker.visible) {
-      const rem = (this._touchMarkerUntil - now) / 700;
-      if (rem <= 0) {
-        this._touchMarker.visible = false;
-      } else {
-        this._touchMarker.material.opacity = Math.min(0.75, rem * 0.8);
-        const s = 0.7 + (1 - rem) * 1.4;
-        this._touchMarker.scale.set(s, s, s);
+    // Fade contact dots (touches and bumps) smoothly over their lifetime
+    if (this._contactDots && this._contactDots.length) {
+      for (let i = this._contactDots.length - 1; i >= 0; i--) {
+        const d = this._contactDots[i];
+        const age = (now - d.born) / d.ttlMs;
+        if (age >= 1) {
+          this.scene.remove(d.group);
+          d.dotGeo.dispose();
+          d.dotMat.dispose();
+          d.ringGeo.dispose();
+          d.ringMat.dispose();
+          this._contactDots.splice(i, 1);
+        } else {
+          const ease = 1 - age;
+          d.dotMat.opacity = 0.92 * ease;
+          d.ringMat.opacity = 0.78 * ease * ease;
+          const ds = 0.85 + age * 0.55;
+          const rs = 0.75 + age * 2.1;
+          d.dot.scale.setScalar(ds);
+          d.ring.scale.setScalar(rs);
+          d.ring.lookAt(this.camera.position);
+        }
       }
     }
 

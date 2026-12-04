@@ -459,14 +459,31 @@ import { pushFifoToast } from './room-3d-core.js';
       labelsEl: $('room-labels'),
       onPinClick: (pinId) => openPinModal(pinId),
       onAvatarTouch: (hit) => {
-        call('touch', { target: hit.memberId, part: hit.part, quality: hit.quality }).catch(() => {});
-        const verb = hit.quality === 'brush' ? 'Brushed' : (hit.quality === 'tap' ? 'Tapped' : 'Gently touched');
-        if (typeof enqueueToast === 'function') {
-          enqueueToast({ speaker: 'Room', kind: 'event', text: `${verb} ${hit.name}'s ${hit.part}.` });
-        }
+        call('touch', { target: hit.memberId, part: hit.part, quality: hit.quality }).then((res) => {
+          const outcome = (res && typeof res.touch === 'string') ? res.touch : 'felt';
+          const felt = outcome === 'felt';
+          if (stage) stage.showContactDot(hit.point, { kind: felt ? 'touch' : 'muted' });
+          if (typeof enqueueToast === 'function') {
+            if (felt) {
+              const verb = hit.quality === 'brush' ? 'Brushed' : (hit.quality === 'tap' ? 'Tapped' : 'Gently touched');
+              enqueueToast({ speaker: 'Room', kind: 'event', text: `${verb} ${hit.name}'s ${hit.part} (felt).` });
+            } else {
+              enqueueToast({ speaker: 'Room', kind: 'event', text: `Touch on ${hit.name}'s ${hit.part} didn't land.` });
+            }
+          }
+        }).catch(() => {});
       },
       onOperatorPose: (pose) => {
-        call('pose', pose).catch(() => {});
+        call('pose', pose).then((res) => {
+          if (res && Array.isArray(res.contacts) && res.contacts.length) {
+            for (const c of res.contacts) {
+              if (stage && c.with) stage.showMemberContact(c.with, c.part || 'shoulder', 'bump');
+              if (typeof enqueueToast === 'function') {
+                enqueueToast({ speaker: 'Room', kind: 'event', text: `Bumped into ${c.name || c.with} (${c.part || 'shoulder'}).` });
+              }
+            }
+          }
+        }).catch(() => {});
         updateNavControls();
       },
       onViewModeChange: (isFp) => updateNavControls(isFp),

@@ -168,12 +168,12 @@ kernel that stopped answering leaves no frozen body behind."
 
 (defun %room-deliver-logged (deliver kernel member payload)
   (handler-case
-      (progn (funcall deliver kernel member payload) t)
+      (values t (funcall deliver kernel member payload))
     (error (e)
       (format *error-output* "~&room: deliver ~a to ~a failed: ~a~%"
               (or (obj-get payload "kind") "event") member e)
       (finish-output *error-output*)
-      nil)))
+      (values nil nil))))
 
 (defun %room-tell (kernel members payload)
   "Push PAYLOAD to each of MEMBERS; returns those it reached. Best effort,
@@ -643,59 +643,97 @@ ephemeral RAM only, never queued or written to the ledger)."
         1.0d0
         (/ (+ (* (sin af) dx) (* (cos af) dz)) len))))
 
+(defun %point-segment-distance (px pz ax az bx bz)
+  "Closest 2D Euclidean distance from point (PX,PZ) to segment (AX,AZ)->(BX,BZ)."
+  (let* ((vx (- bx ax))
+         (vz (- bz az))
+         (len2 (+ (* vx vx) (* vz vz))))
+    (if (< len2 1d-8)
+        (sqrt (+ (expt (- px ax) 2) (expt (- pz az) 2)))
+        (let* ((u (max 0.0d0 (min 1.0d0 (/ (+ (* (- px ax) vx) (* (- pz az) vz)) len2))))
+               (cx (+ ax (* u vx)))
+               (cz (+ az (* u vz))))
+          (sqrt (+ (expt (- px cx) 2) (expt (- pz cz) 2)))))))
+
+(defun %room-bump-part (self-x self-z self-facing other-x other-z)
+  (let ((c (if (realp self-facing)
+               (%room-facing-cosine self-x self-z self-facing other-x other-z)
+               0.0d0)))
+    (cond ((< c -0.35d0) "back")
+          ((> c 0.35d0) "front")
+          (t "shoulder"))))
+
 (defun %room-check-movement-deltas (kernel actor-id actor-name actor-role prev-body next-body)
-  "Compare PREV-BODY vs NEXT-BODY of ACTOR-ID against every other present fleet
-member with known coordinates and emit Stage 0 deltas (approached, sat-beside,
-faced-me). Ephemeral RAM only; zero ledger writes."
-  (when (hash-table-p next-body)
-    (let ((nx (obj-get next-body "x"))
-          (nz (obj-get next-body "z"))
-          (nf (obj-get next-body "facing"))
-          (np (or (obj-get next-body "posture") "standing"))
-          (ns (obj-get next-body "spot"))
-          (px (and (hash-table-p prev-body) (obj-get prev-body "x")))
-          (pz (and (hash-table-p prev-body) (obj-get prev-body "z")))
-          (pf (and (hash-table-p prev-body) (obj-get prev-body "facing")))
-          (pp (and (hash-table-p prev-body) (or (obj-get prev-body "posture") "standing"))))
-      (when (and (realp nx) (realp nz))
-        (dolist (row (room-present kernel))
-          (let ((obs (first row)))
-            (unless (or (equal obs actor-id) (equal obs +room-operator+))
-              (let* ((ob (bt:with-lock-held (*room-member-bodies-lock*)
-                           (gethash obs *room-member-bodies*)))
-                     (ox (and (hash-table-p ob) (obj-get ob "x")))
-                     (oz (and (hash-table-p ob) (obj-get ob "z"))))
-                (when (and (realp ox) (realp oz))
-                  (let* ((nd (sqrt (+ (expt (- nx ox) 2) (expt (- nz oz) 2))))
-                         (pd (if (and (realp px) (realp pz))
-                                 (sqrt (+ (expt (- px ox) 2) (expt (- pz oz) 2)))
-                                 99.0d0)))
-                    (cond
-                      ((and (equal np "sitting") (not (equal pp "sitting")) (<= nd 1.65d0))
-                       (%room-sense-emit kernel obs "sat-beside"
-                                         :actor actor-id :name actor-name :role actor-role
-                                         :distance nd :spot ns :x nx :z nz))
-                      ((and (not (equal np "sitting")) (<= nd 0.55d0) (> pd 0.60d0))
-                       (let* ((of (obj-get ob "facing"))
-                              (c (if (realp of) (%room-facing-cosine ox oz of nx nz) 0.0d0))
-                              (bpart (cond ((< c -0.35d0) "back")
-                                           ((> c 0.35d0) "front")
-                                           (t "shoulder"))))
-                         (%room-sense-emit kernel obs "bumped"
+  "Compare PREV-BODY vs NEXT-BODY of ACTOR-ID against every other present member
+with known coordinates and emit Stage 0 deltas (sat-beside, symmetric bumped
+including pass-throughs, approached, faced-me). Returns a list of contact
+objects for any bumps detected. Ephemeral RAM only; zero ledger writes."
+  (let ((contacts '()))
+    (when (hash-table-p next-body)
+      (let ((nx (obj-get next-body "x"))
+            (nz (obj-get next-body "z"))
+            (nf (obj-get next-body "facing"))
+            (np (or (obj-get next-body "posture") "standing"))
+            (ns (obj-get next-body "spot"))
+            (px (and (hash-table-p prev-body) (obj-get prev-body "x")))
+            (pz (and (hash-table-p prev-body) (obj-get prev-body "z")))
+            (pf (and (hash-table-p prev-body) (obj-get prev-body "facing")))
+            (pp (and (hash-table-p prev-body) (or (obj-get prev-body "posture") "standing"))))
+        (when (and (realp nx) (realp nz))
+          (dolist (row (room-present kernel))
+            (let ((obs (first row)))
+              (unless (equal obs actor-id)
+                (let* ((obs-is-op (equal obs +room-operator+))
+                       (ob (if obs-is-op
+                               (%room-operator-body-obj)
+                               (bt:with-lock-held (*room-member-bodies-lock*)
+                                 (gethash obs *room-member-bodies*))))
+                       (ox (and (hash-table-p ob) (obj-get ob "x")))
+                       (oz (and (hash-table-p ob) (obj-get ob "z"))))
+                  (when (and (realp ox) (realp oz))
+                    (let* ((nd (sqrt (+ (expt (- nx ox) 2) (expt (- nz oz) 2))))
+                           (pd (if (and (realp px) (realp pz))
+                                   (sqrt (+ (expt (- px ox) 2) (expt (- pz oz) 2)))
+                                   99.0d0))
+                           (seg-d (if (and (realp px) (realp pz))
+                                      (%point-segment-distance ox oz px pz nx nz)
+                                      nd))
+                           (min-d (min nd seg-d)))
+                      (cond
+                        ((and (not obs-is-op) (equal np "sitting") (not (equal pp "sitting")) (<= nd 1.65d0))
+                         (%room-sense-emit kernel obs "sat-beside"
                                            :actor actor-id :name actor-name :role actor-role
-                                           :distance nd :spot ns :x nx :z nz
-                                           :part bpart :quality "bump")))
-                      ((and (<= nd 1.45d0) (> pd 1.55d0))
-                       (%room-sense-emit kernel obs "approached"
-                                         :actor actor-id :name actor-name :role actor-role
-                                         :distance nd :spot ns :x nx :z nz))
-                      ((and (<= nd 2.4d0) (realp nf)
-                            (>= (%room-facing-cosine nx nz nf ox oz) 0.78d0)
-                            (or (not (realp pf))
-                                (< (%room-facing-cosine (or px nx) (or pz nz) pf ox oz) 0.65d0)))
-                       (%room-sense-emit kernel obs "faced-me"
-                                         :actor actor-id :name actor-name :role actor-role
-                                         :distance nd :spot ns :x nx :z nz)))))))))))))
+                                           :distance nd :spot ns :x nx :z nz))
+                        ((and (not (equal np "sitting")) (> pd 0.60d0) (<= min-d 0.55d0))
+                         (let* ((obs-part (%room-bump-part ox oz (obj-get ob "facing") nx nz))
+                                (actor-part (%room-bump-part nx nz nf ox oz))
+                                (obs-name (%room-member-name kernel obs))
+                                (obs-role (if obs-is-op "operator" "peer")))
+                           (unless obs-is-op
+                             (%room-sense-emit kernel obs "bumped"
+                                               :actor actor-id :name actor-name :role actor-role
+                                               :distance min-d :spot ns :x nx :z nz
+                                               :part obs-part :quality "bump"))
+                           (unless (equal actor-id +room-operator+)
+                             (%room-sense-emit kernel actor-id "bumped"
+                                               :actor obs :name obs-name :role obs-role
+                                               :distance min-d :spot (obj-get ob "spot") :x ox :z oz
+                                               :part actor-part :quality "bump"))
+                           (push (obj "with" obs "name" obs-name "part" obs-part
+                                      "my_part" actor-part "x" ox "z" oz)
+                                 contacts)))
+                        ((and (not obs-is-op) (<= nd 1.45d0) (> pd 1.55d0))
+                         (%room-sense-emit kernel obs "approached"
+                                           :actor actor-id :name actor-name :role actor-role
+                                           :distance nd :spot ns :x nx :z nz))
+                        ((and (not obs-is-op) (<= nd 2.4d0) (realp nf)
+                              (>= (%room-facing-cosine nx nz nf ox oz) 0.78d0)
+                              (or (not (realp pf))
+                                  (< (%room-facing-cosine (or px nx) (or pz nz) pf ox oz) 0.65d0)))
+                         (%room-sense-emit kernel obs "faced-me"
+                                           :actor actor-id :name actor-name :role actor-role
+                                           :distance nd :spot ns :x nx :z nz))))))))))))
+    (nreverse contacts)))
 
 (defun %room-operator-avatar-file ()
   (let ((p (or *room-operator-avatar-path*
@@ -742,9 +780,11 @@ faced-me). Ephemeral RAM only; zero ledger writes."
                       :facing (if (numberp facing) (coerce facing 'double-float) (getf cur :facing))
                       :posture (or clean-posture (getf cur :posture))
                       :gaze (or clean-gaze (getf cur :gaze))))))
-      (let ((next-obj (%room-operator-body-obj)))
-        (%room-check-movement-deltas kernel +room-operator+ (%room-member-name kernel +room-operator+)
-                                     "operator" prev-obj next-obj)
+      (let* ((next-obj (%room-operator-body-obj))
+             (contacts (%room-check-movement-deltas kernel +room-operator+ (%room-member-name kernel +room-operator+)
+                                                    "operator" prev-obj next-obj)))
+        (when contacts
+          (setf (gethash "contacts" next-obj) contacts))
         next-obj))))
 
 (defparameter +room-touch-parts+
@@ -773,15 +813,21 @@ member) over /room/heard kind=\"sensed\" delta=\"touched\" (zero ledger writes i
          (op-body (%room-operator-body-obj))
          (ox (obj-get op-body "x"))
          (oz (obj-get op-body "z")))
-    (%room-sense-emit kernel target "touched"
-                      :actor +room-operator+
-                      :name (%room-member-name kernel +room-operator+)
-                      :role "operator"
-                      :spot (obj-get op-body "spot")
-                      :x ox :z oz
-                      :part clean-part :quality clean-qual
-                      :cooldown 3)
-    (obj "status" "touched" "target" target "part" clean-part "quality" clean-qual)))
+    (multiple-value-bind (sent reply)
+        (%room-sense-emit kernel target "touched"
+                          :actor +room-operator+
+                          :name (%room-member-name kernel +room-operator+)
+                          :role "operator"
+                          :spot (obj-get op-body "spot")
+                          :x ox :z oz
+                          :part clean-part :quality clean-qual
+                          :cooldown 3)
+      (let ((outcome (cond ((not sent) "not let through: cooldown")
+                           ((and (hash-table-p reply) (stringp (obj-get reply "touch")))
+                            (obj-get reply "touch"))
+                           (t "felt"))))
+        (obj "status" "touched" "target" target "part" clean-part "quality" clean-qual
+             "touch" outcome)))))
 
 (defun %room-operator-asset (file)
   "Strict allowlist for the operator's own room avatar assets: model.vrm and empty wearing.json."
