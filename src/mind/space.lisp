@@ -464,6 +464,12 @@ resets her own body back to home cleanly (failure invariant)."
                    (format o "place: ~a | as_of: ~a~@[ | light: ~a~]~@[ | outside: ~a~] | door: ~a | operator_present: ~a~%"
                            room-name stamp light outside door (if operator-present "true" "false"))
                    (write-line (self-line b) o)
+                   (let ((contacts (%recent-room-sensations kernel)))
+                     (when contacts
+                       (format o "recent_contact: ~{~a~^; ~}~%" contacts)))
+                   (when (or (room-audience-p audience) (not (equal audience "operator")))
+                     (format o "audience_boundary: You are in a shared room~:[ (operator is not here)~; (operator is present alongside peers)~]. Operator-private details stay private to the operator.~%"
+                             operator-present))
                    (if others
                        (progn
                          (write-line "present:" o)
@@ -510,18 +516,17 @@ resets her own body back to home cleanly (failure invariant)."
                          (ignore-errors (funcall *room-gate-status-fn* kernel))
                        (when capped-p
                          (format o "floor_gate: peer-reply cap active (~d/~d in ~dm; listening quietly to peers until window clears — operator still wakes you)~%"
-                                 (or used 0) (or limit 0) (max 1 (floor (or window-sec 600) 60))))))
-                   (let ((contacts (%recent-room-sensations kernel)))
-                     (when contacts
-                       (format o "recent_contact: ~{~a~^; ~}~%" contacts)))
-                   (when (or (room-audience-p audience) (not (equal audience "operator")))
-                     (format o "audience_boundary: You are in a shared room~:[ (operator is not here)~; (operator is present alongside peers)~]. Operator-private details stay private to the operator."
-                             operator-present)))))))))))
+                                 (or used 0) (or limit 0) (max 1 (floor (or window-sec 600) 60)))))))))))))))
 
 (define-slot-source :where-i-am (kernel request max)
+  ;; Return one row per non-empty line so %fill never drops the entire block
+  ;; (including self, recent_contact, and audience_boundary) when a busy
+  ;; bulletin board or radio headline exceeds the slot token budget.
   (let ((text (render-where-i-am kernel :audience (getf request :audience))))
     (when (and (stringp text) (plusp (length text)))
-      (list (list text (estimate-tokens text))))))
+      (loop for line in (uiop:split-string text :separator '(#\Newline))
+            when (plusp (length line))
+              collect (list line (max 1 (estimate-tokens line)))))))
 
 ;;; Receiving /room/heard from the kernel client (Dagney's D4 client calls this)
 

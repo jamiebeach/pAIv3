@@ -573,6 +573,17 @@
       (let ((block (render-where-i-am k :audience +shared-room-audience+)))
         (is (search "recent_contact:" block) "recent_contact line rendered in :where-i-am")
         (is (search "Operator gently touched your shoulder" block))
-        (is (search "Operator bumped your front" block))))))
+        (is (search "Operator bumped your front" block)))
+      ;; Line-split :where-i-am slot never drops recent_contact even when pins exceed slot budget
+      (let* ((huge-pins (loop for i from 1 to 12
+                              collect (obj "pin_id" (format nil "pin-~d" i) "kind" "photo" "name" "Operator"
+                                           "caption" (make-string 160 :initial-element #\x) "at" (iso8601 (now)))))
+             (*room-state-fn* (lambda (kk) (declare (ignore kk))
+                                (obj "you_are_here" t "room" "commons" "present" (list)
+                                     "notes" (list) "pins" huge-pins)))
+             (ctx (assemble-context k "room-turn" (list :audience +shared-room-audience+ :task "hi")))
+             (all (format nil "~{~a~%~}" (mapcar (lambda (m) (obj-get m "content" "")) ctx))))
+        (is (search "recent_contact:" all) "recent_contact survives tight :where-i-am token budget")
+        (is (search "audience_boundary:" all) "audience_boundary survives tight :where-i-am token budget")))))
 
 (run-suite "mind-space")
