@@ -362,4 +362,17 @@ test('seated couch neighbors do not walk in place, and classifyAvatarTouchPart m
   assert.deepEqual(classifyAvatarTouchPart({ x: 0.05, y: 0.08, z: 0.05 }, pos, 0), { part: 'foot', quality: 'tap' });
   const html = fs.readFileSync(path.join(rootDir, 'web', 'room.html'), 'utf8');
   assert.ok(html.includes("call('touch'"), 'room.html posts avatar touch events to /api/room/touch');
+
+  // All 4 worktable chairs (including West/East chairs near table edge) settle with zero 60Hz oscillation
+  const chairIds = ['alpha', 'beta', 'gamma', 'delta'];
+  for (const id of chairIds) {
+    const seat = resolveSpotAnchor('worktable', chairIds, id, { posture: 'sitting' });
+    let pos = { x: seat.x, z: seat.z };
+    for (let f = 0; f < 30; f++) {
+      const st = computeSystem1WalkStep(pos, seat, [], 0.016, { seated: true });
+      assert.equal(st.walking, false, `${id} on worktable chair must not jitter/walk in place`);
+      assert.ok(Math.hypot(st.x - seat.x, st.z - seat.z) < 0.001, `${id} stays anchored in chair`);
+      pos = { x: st.x, z: st.z };
+    }
+  }
 });

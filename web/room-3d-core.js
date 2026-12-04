@@ -3,9 +3,17 @@
 
 export const COMMONS_SPOTS = Object.freeze({
   centre:    { x: 0.0,  z: -0.55, facing: 0.0,            radius: 0.75, seat: false },
-  // Table sits at (0, 0.4) width 1.35 x depth 0.78: single occupant sits on the south
-  // chair at (0, 1.18); multiple occupants ring cleanly at radius 0.78 facing inward.
-  worktable: { x: 0.0,  z: 0.4,   facing: Math.PI,        radius: 0.78, seat: true, singleOffset: { x: 0.0, z: 0.78 } },
+  // Table sits at (0, 0.4) width 1.35 x depth 0.78 with 4 exact chairs matching room-3d-scene.js.
+  worktable: {
+    x: 0.0, z: 0.4, facing: Math.PI, radius: 0.78, seat: true,
+    singleOffset: { x: 0.0, z: 0.78 },
+    seats: [
+      { x: 0.0,   z: 1.18,  facing: Math.PI },
+      { x: 0.0,   z: -0.38, facing: 0 },
+      { x: -0.88, z: 0.40,  facing: Math.PI / 2 },
+      { x: 0.88,  z: 0.40,  facing: -Math.PI / 2 },
+    ],
+  },
   window:    { x: -1.4, z: 0.8,   facing: 1.1,            radius: 0.65, seat: false },
   bookshelf: { x: 0.2,  z: -1.45, facing: 0.0,            radius: 0.72, seat: false },
   // Couch sits against west wall (backrest at x=-2.05, cushion x in [-2.1,-1.35], z in [-1.6,-0.1]):
@@ -44,6 +52,20 @@ export function resolveSpotAnchor(spotName, occupantIds = [], memberId = '', bod
   const idx = Math.max(0, sorted.indexOf(memberId));
   const standingExplicit = bodyCoords && bodyCoords.posture === 'standing';
   const seatedHere = Boolean(base.seat) && !standingExplicit;
+
+  // Discrete authored chairs (e.g. the 4 chairs around the worktable): assign each
+  // occupant to an actual chair facing inward so nobody clips the table or faces away.
+  if (Array.isArray(base.seats) && base.seats.length > 0) {
+    const s = base.seats[idx % base.seats.length];
+    return {
+      x: s.x,
+      z: s.z,
+      facing: seatedHere
+        ? s.facing
+        : (Number.isFinite(bodyCoords?.facing) ? bodyCoords.facing : s.facing),
+      seat: Boolean(base.seat),
+    };
+  }
 
   // Linear bench seats (e.g. couch against a wall): line occupants side-by-side facing outward.
   if (base.bench) {
@@ -643,29 +665,32 @@ export function computeSystem1WalkStep(cur, target, otherAvatars = [], dt = 0.01
   const dz = goal.z - cur.z;
   const dist = Math.hypot(dx, dz);
   if (dist <= 0.035) {
-    const settled = resolveObstacleCollisions(cur.x, cur.z, { seated });
+    const settled = seated ? goal : resolveObstacleCollisions(cur.x, cur.z, { seated: false });
     return { x: settled.x, z: settled.z, walking: false, walkYaw: null, dist: 0 };
   }
 
   let dirX = dx / dist;
   let dirZ = dz / dist;
 
-  // Tangent steering around blocking obstacles ahead along travel vector
-  const lookAhead = Math.min(dist, 0.55);
-  const probeX = cur.x + dirX * lookAhead;
-  const probeZ = cur.z + dirZ * lookAhead;
-  const pushed = resolveObstacleCollisions(probeX, probeZ, { seated });
-  const pushX = pushed.x - probeX;
-  const pushZ = pushed.z - probeZ;
-  if (Math.hypot(pushX, pushZ) > 0.01) {
-    // Combine push-out with tangential slide around the obstacle
-    const perpLX = -dirZ, perpLZ = dirX;
-    const perpRX = dirZ, perpRZ = -dirX;
-    const dotL = perpLX * pushX + perpLZ * pushZ;
-    const tx = dotL >= 0 ? perpLX : perpRX;
-    const tz = dotL >= 0 ? perpLZ : perpRZ;
-    dirX += pushX * 2.2 + tx * 0.9;
-    dirZ += pushZ * 2.2 + tz * 0.9;
+  // Tangent steering around blocking obstacles ahead (standing/walking only;
+  // seated avatars settle directly onto authored chair/couch seats without fighting table pads).
+  if (!seated) {
+    const lookAhead = Math.min(dist, 0.55);
+    const probeX = cur.x + dirX * lookAhead;
+    const probeZ = cur.z + dirZ * lookAhead;
+    const pushed = resolveObstacleCollisions(probeX, probeZ, { seated: false });
+    const pushX = pushed.x - probeX;
+    const pushZ = pushed.z - probeZ;
+    if (Math.hypot(pushX, pushZ) > 0.01) {
+      // Combine push-out with tangential slide around the obstacle
+      const perpLX = -dirZ, perpLZ = dirX;
+      const perpRX = dirZ, perpRZ = -dirX;
+      const dotL = perpLX * pushX + perpLZ * pushZ;
+      const tx = dotL >= 0 ? perpLX : perpRX;
+      const tz = dotL >= 0 ? perpLZ : perpRZ;
+      dirX += pushX * 2.2 + tx * 0.9;
+      dirZ += pushZ * 2.2 + tz * 0.9;
+    }
   }
 
   // Soft personal-space repulsion from other avatars (standing/walking only;
@@ -691,7 +716,8 @@ export function computeSystem1WalkStep(cur, target, otherAvatars = [], dt = 0.01
   dirX /= dLen;
   dirZ /= dLen;
   const step = Math.min(dist, Math.max(0, dt) * speed);
-  const next = resolveObstacleCollisions(cur.x + dirX * step, cur.z + dirZ * step, { seated });
+  const rawNext = { x: cur.x + dirX * step, z: cur.z + dirZ * step };
+  const next = seated ? rawNext : resolveObstacleCollisions(rawNext.x, rawNext.z, { seated: false });
   const actualMoved = Math.hypot(next.x - cur.x, next.z - cur.z);
   const remDist = Math.hypot(goal.x - next.x, goal.z - next.z);
   const stalled = actualMoved < Math.max(0.0005, Math.max(0, dt) * 0.06);
@@ -699,7 +725,7 @@ export function computeSystem1WalkStep(cur, target, otherAvatars = [], dt = 0.01
     x: next.x,
     z: next.z,
     walking: !stalled,
-    walkYaw: actualMoved > 1e-4 ? Math.atan2(next.x - cur.x, next.z - cur.z) : null,
+    walkYaw: actualMoved > 0.004 ? Math.atan2(next.x - cur.x, next.z - cur.z) : null,
     dist: remDist,
   };
 }
