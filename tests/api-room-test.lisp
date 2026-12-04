@@ -846,4 +846,27 @@ for every signed call, which the stub answers."
         (is (search "bumped" ev2))
         (is (search "-0.06" ev2))))))
 
+
+(deftest every-touch-leaves-a-dated-record-felt-or-not
+  ;; Angel, Specter (v3-1gk, 2026-12-03): a refused touch must not be indistinguishable from none.
+  (with-member (k calls)
+    (let ((room (pai-v3.api::fleet-peer k "room-1"))
+          (touch (obj "kind" "sensed" "delta" "touched" "actor" "operator" "name" "Sam" "role" "operator"
+                      "part" "hip" "quality" "gentle")))
+      (flet ((records () (mapcar (lambda (id) (obj-get (event-payload (event-by-id k id)) "outcome"))
+                                 (latest-event-ids k "room.touched" 10))))
+        (is (equal "not let through: touch is off" (obj-get (pai-v3.api::room-heard k room touch) "touch")))
+        (is (equal '("not let through: touch is off") (records)) "refused, and recorded as refused")
+        (let ((self (obj "principal_type" "self" "principal_id" (kernel-agent-id k))))
+          (change-setting k "room.touch.enabled" t :origin self)
+          (change-setting k "room.touch.parts" '("hair") :origin self)
+          (change-setting k "room.touch.kinds" '("gentle") :origin self))
+        (is (equal "not let through: not on your list" (obj-get (pai-v3.api::room-heard k room touch) "touch"))
+            "an unlisted place is not let through either")
+        (is (null (sql-value (kernel-db k) "SELECT 1 FROM pai_events WHERE event_type='affect.moved' LIMIT 1"))
+            "and moves nothing")
+        (setf (gethash "part" touch) "hair")
+        (is (equal "felt" (obj-get (pai-v3.api::room-heard k room touch) "touch")) "a listed one is felt")
+        (is (= 3 (length (records))) "each one has its record")))))
+
 (run-suite "api-room")

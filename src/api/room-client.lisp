@@ -207,6 +207,28 @@ consume room deltas alongside pai-eyes.")
          (listed "room.touch.kinds" (obj-get parsed "quality"))
          (listed "room.touch.from" (if (equal (obj-get parsed "role") "operator") "operator" (obj-get parsed "actor"))))))
 
+;; Every touch that reaches her room client leaves one small dated record in
+;; her own ledger, felt or not let through (Angel, Specter: v3-1gk, 2026-12-03:
+;; "a refused touch is indistinguishable from one never made ... a dated,
+;; marked 'this happened at HH:MM'"). Separate from the affect cooldown; a
+;; refused touch writes only this: no reflex, no affect, no thought.
+(define-event-type "room.touched"
+  :schema (("outcome" :string) ("by" :string) ("part" :string :optional) ("quality" :string :optional)))
+
+(defun %touch-outcome (kernel parsed)
+  (cond ((not (eq t (setting kernel "room.touch.enabled"))) "not let through: touch is off")
+        ((room-touch-allowed-p kernel parsed) "felt")
+        (t "not let through: not on your list")))
+
+(defun %record-touch (kernel parsed)
+  "Record a touch and return its outcome."
+  (let ((outcome (%touch-outcome kernel parsed)))
+    (append! kernel "room.touched"
+             (obj "outcome" outcome "by" (or (obj-get parsed "name") (obj-get parsed "actor") "someone")
+                  "part" (let ((v (obj-get parsed "part"))) (and (stringp v) (subseq v 0 (min 20 (length v)))))
+                  "quality" (let ((v (obj-get parsed "quality"))) (and (stringp v) (subseq v 0 (min 20 (length v)))))))
+    outcome))
+
 (defun room-heard (kernel peer parsed)
   "The room pushed something heard or seen. Only the paired room may push,
 and the line reaches her only while her body is in the room."
@@ -217,9 +239,10 @@ and the line reaches her only while her body is in the room."
       ;; Stage 0/1 System-1 structural room delta (v3-byw): never writes the ledger
       ;; and never calls a model. Updates physical orienting reflex + :scratch percept,
       ;; then hands off to *room-sense-hook* (Stage b/c) if bound.
-      (when (and (equal kind "sensed") (equal (obj-get parsed "delta") "touched")
-                 (not (room-touch-allowed-p kernel parsed)))
-        (return-from room-heard (obj "status" "sensed" "touch" "not enabled")))
+      (when (and (equal kind "sensed") (equal (obj-get parsed "delta") "touched"))
+        (let ((outcome (%record-touch kernel parsed)))
+          (unless (equal outcome "felt")
+            (return-from room-heard (obj "status" "sensed" "touch" outcome)))))
       (when (equal kind "sensed")
         (let* ((actor (or (obj-get parsed "actor") (obj-get parsed "member")))
                (role (or (obj-get parsed "role") (if (equal actor "operator") "operator" "peer")))
@@ -233,7 +256,7 @@ and the line reaches her only while her body is in the room."
                                            :delta delta :x x :z z))
           (when *room-sense-hook*
             (ignore-errors (funcall *room-sense-hook* kernel parsed)))
-          (return-from room-heard (obj "status" "sensed"))))
+          (return-from room-heard (if (equal delta "touched") (obj "status" "sensed" "touch" "felt") (obj "status" "sensed")))))
       (let* ((speaker (or (obj-get parsed "speaker") (obj-get parsed "member")))
              (role (if (equal speaker "operator") "operator" "peer"))
              (name (obj-get parsed "name"))
