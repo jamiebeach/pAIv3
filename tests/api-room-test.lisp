@@ -931,7 +931,40 @@ for every signed call, which the stub answers."
                                            (equal (obj-get (cdr p) "delta") "bumped")))
                           pushed)))
         (is (not (null hit)) "live-3D operator bump delivers bumped payload to alpha")
-        (is (equal "back" (obj-get (cdr hit) "part")))))))
+        (is (equal "back" (obj-get (cdr hit) "part"))))))
+  ;; 6. Direct physical contact (touched / bumped) uses its own 30s cooldown,
+  ;; bypasses mid-conversation, and is not blocked by passive wakes_per_hour
+  (with-clock (at-hour 12)
+    (with-temp-kernel (k)
+      (clrhash pai-v3.api::*room-touch-affect-last*)
+      (let ((self (obj "principal_type" "self" "principal_id" (kernel-agent-id k)))
+            (pai-v3.api::*room-sense-judge-fn* (lambda (kk p) (declare (ignore kk p)) "notice")))
+        (change-setting k "room.touch.enabled" t :origin self)
+        (change-setting k "room.touch.parts" '("shoulder") :origin self)
+        (change-setting k "room.touch.kinds" '("gentle") :origin self)
+        (change-setting k "perception.wakes_per_hour" 1
+                        :origin (obj "principal_type" "operator" "principal_id" "operator"))
+        ;; Start 1 noticing thought from a bump, mark it ended -> hits wakes_per_hour=1 for passive movement
+        (is (null (pai-v3.api::room-sense-notice
+                   k (obj "kind" "sensed" "delta" "bumped" "actor" "operator"
+                          "name" "Operator" "role" "operator" "part" "shoulder" "quality" "bump")))
+            "first bump starts a noticing thought")
+        (sql-exec (kernel-db k) "UPDATE thoughts SET status='ended'")
+        ;; Immediate second bump hits 30s contact cooldown
+        (is (equal "cooldown"
+                   (pai-v3.api::room-sense-notice
+                    k (obj "kind" "sensed" "delta" "bumped" "actor" "operator"
+                           "name" "Operator" "role" "operator" "part" "shoulder" "quality" "bump"))))
+        ;; Age previous thought by 40s (> 30s contact cooldown, < 240s passive cooldown): passive approach still blocked, touch wakes!
+        (sql-exec (kernel-db k) "UPDATE thoughts SET created_at=?1" (iso8601 (- (now) 40)))
+        (is (equal "cooldown"
+                   (pai-v3.api::room-sense-notice
+                    k (obj "kind" "sensed" "delta" "approached" "actor" "operator"
+                           "name" "Operator" "role" "operator" "distance_m" 1.1))))
+        (is (null (pai-v3.api::room-sense-notice
+                   k (obj "kind" "sensed" "delta" "touched" "actor" "operator"
+                          "name" "Operator" "role" "operator" "part" "shoulder" "quality" "gentle")))
+            "direct touch wakes after 30s contact cooldown even when passive hourly budget is 1")))))
 
 
 (deftest a-bump-leaves-a-dated-record-for-mover-and-receiver
