@@ -679,60 +679,57 @@ objects for any bumps detected. Ephemeral RAM only; zero ledger writes."
             (pz (and (hash-table-p prev-body) (obj-get prev-body "z")))
             (pf (and (hash-table-p prev-body) (obj-get prev-body "facing")))
             (pp (and (hash-table-p prev-body) (or (obj-get prev-body "posture") "standing"))))
-        (when (and (realp nx) (realp nz))
-          (dolist (row (room-present kernel))
-            (let ((obs (first row)))
-              (unless (equal obs actor-id)
-                (let* ((obs-is-op (equal obs +room-operator+))
-                       (ob (if obs-is-op
-                               (%room-operator-body-obj)
-                               (bt:with-lock-held (*room-member-bodies-lock*)
-                                 (gethash obs *room-member-bodies*))))
-                       (ox (and (hash-table-p ob) (obj-get ob "x")))
-                       (oz (and (hash-table-p ob) (obj-get ob "z"))))
-                  (when (and (realp ox) (realp oz))
-                    (let* ((nd (sqrt (+ (expt (- nx ox) 2) (expt (- nz oz) 2))))
-                           (pd (if (and (realp px) (realp pz))
-                                   (sqrt (+ (expt (- px ox) 2) (expt (- pz oz) 2)))
-                                   99.0d0))
-                           (seg-d (if (and (realp px) (realp pz))
-                                      (%point-segment-distance ox oz px pz nx nz)
-                                      nd))
-                           (min-d (min nd seg-d)))
-                      (cond
-                        ((and (not obs-is-op) (equal np "sitting") (not (equal pp "sitting")) (<= nd 1.65d0))
-                         (%room-sense-emit kernel obs "sat-beside"
-                                           :actor actor-id :name actor-name :role actor-role
-                                           :distance nd :spot ns :x nx :z nz))
-                        ((and (not (equal np "sitting")) (> pd 0.60d0) (<= min-d 0.55d0))
-                         (let* ((obs-part (%room-bump-part ox oz (obj-get ob "facing") nx nz))
-                                (actor-part (%room-bump-part nx nz nf ox oz))
-                                (obs-name (%room-member-name kernel obs))
-                                (obs-role (if obs-is-op "operator" "peer")))
-                           (unless obs-is-op
-                             (%room-sense-emit kernel obs "bumped"
-                                               :actor actor-id :name actor-name :role actor-role
-                                               :distance min-d :spot ns :x nx :z nz
-                                               :part obs-part :quality "bump"))
-                           (unless (equal actor-id +room-operator+)
-                             (%room-sense-emit kernel actor-id "bumped"
-                                               :actor obs :name obs-name :role obs-role
-                                               :distance min-d :spot (obj-get ob "spot") :x ox :z oz
-                                               :part actor-part :quality "bump"))
-                           (push (obj "with" obs "name" obs-name "part" obs-part
-                                      "my_part" actor-part "x" ox "z" oz)
-                                 contacts)))
-                        ((and (not obs-is-op) (<= nd 1.45d0) (> pd 1.55d0))
-                         (%room-sense-emit kernel obs "approached"
-                                           :actor actor-id :name actor-name :role actor-role
-                                           :distance nd :spot ns :x nx :z nz))
-                        ((and (not obs-is-op) (<= nd 2.4d0) (realp nf)
-                              (>= (%room-facing-cosine nx nz nf ox oz) 0.78d0)
-                              (or (not (realp pf))
-                                  (< (%room-facing-cosine (or px nx) (or pz nz) pf ox oz) 0.65d0)))
-                         (%room-sense-emit kernel obs "faced-me"
-                                           :actor actor-id :name actor-name :role actor-role
-                                           :distance nd :spot ns :x nx :z nz))))))))))))
+        (when (and (realp nx) (realp nz) (realp px) (realp pz))
+          (let ((moved-d (sqrt (+ (expt (- nx px) 2) (expt (- nz pz) 2)))))
+            (dolist (row (room-present kernel))
+              (let ((obs (first row)))
+                (unless (equal obs actor-id)
+                  (let* ((obs-is-op (equal obs +room-operator+))
+                         (ob (if obs-is-op
+                                 (%room-operator-body-obj)
+                                 (bt:with-lock-held (*room-member-bodies-lock*)
+                                   (gethash obs *room-member-bodies*))))
+                         (ox (and (hash-table-p ob) (obj-get ob "x")))
+                         (oz (and (hash-table-p ob) (obj-get ob "z"))))
+                    (when (and (realp ox) (realp oz))
+                      (let* ((nd (sqrt (+ (expt (- nx ox) 2) (expt (- nz oz) 2))))
+                             (pd (sqrt (+ (expt (- px ox) 2) (expt (- pz oz) 2))))
+                             (seg-d (%point-segment-distance ox oz px pz nx nz))
+                             (min-d (min nd seg-d)))
+                        (cond
+                          ((and (not obs-is-op) (equal np "sitting") (not (equal pp "sitting")) (<= nd 1.65d0))
+                           (%room-sense-emit kernel obs "sat-beside"
+                                             :actor actor-id :name actor-name :role actor-role
+                                             :distance nd :spot ns :x nx :z nz))
+                          ((and (> moved-d 0.05d0) (not (equal np "sitting")) (> pd 0.60d0) (<= min-d 0.55d0))
+                           (let* ((obs-part (%room-bump-part ox oz (obj-get ob "facing") nx nz))
+                                  (actor-part (%room-bump-part nx nz nf ox oz))
+                                  (obs-name (%room-member-name kernel obs))
+                                  (obs-role (if obs-is-op "operator" "peer")))
+                             (unless obs-is-op
+                               (%room-sense-emit kernel obs "bumped"
+                                                 :actor actor-id :name actor-name :role actor-role
+                                                 :distance min-d :spot ns :x nx :z nz
+                                                 :part obs-part :quality "bump"))
+                             (unless (equal actor-id +room-operator+)
+                               (%room-sense-emit kernel actor-id "bumped"
+                                                 :actor obs :name obs-name :role obs-role
+                                                 :distance min-d :spot (obj-get ob "spot") :x ox :z oz
+                                                 :part actor-part :quality "bump"))
+                             (push (obj "with" obs "name" obs-name "part" obs-part
+                                        "my_part" actor-part "x" ox "z" oz)
+                                   contacts)))
+                          ((and (not obs-is-op) (> moved-d 0.05d0) (<= nd 1.45d0) (> pd 1.55d0))
+                           (%room-sense-emit kernel obs "approached"
+                                             :actor actor-id :name actor-name :role actor-role
+                                             :distance nd :spot ns :x nx :z nz))
+                          ((and (not obs-is-op) (<= nd 2.4d0) (realp nf)
+                                (>= (%room-facing-cosine nx nz nf ox oz) 0.78d0)
+                                (or (not (realp pf))
+                                    (< (%room-facing-cosine px pz pf ox oz) 0.65d0)))
+                           (%room-sense-emit kernel obs "faced-me"
+                                             :actor actor-id :name actor-name :role actor-role
+                                             :distance nd :spot ns :x nx :z nz)))))))))))))
     (nreverse contacts)))
 
 (defun %room-operator-avatar-file ()

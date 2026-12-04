@@ -905,7 +905,15 @@ for every signed call, which the stub answers."
       (is (not (null alpha-hit)) "pass-through walk registers bump on alpha")
       (is (and (listp contacts) (= 1 (length contacts))) "pose response returns contact for operator fade dot")
       (is (equal "alpha" (obj-get (first contacts) "with"))))
-    ;; 3. v3-1gk: room-operator-touch forwards target agent's touch outcome
+    ;; 3. Cold-cache (prev-body = nil) or stationary peer never emits a phantom bump
+    (clrhash pai-v3.api::*room-sense-last*)
+    (setf pushed nil)
+    (pai-v3.api::%room-check-movement-deltas
+     k "beta" "Beta" "peer"
+     nil
+     (obj "spot" "centre" "x" 0.0d0 "z" -0.55d0 "facing" 0.0d0 "posture" "standing"))
+    (is (null pushed) "cold-cache first read emits zero phantom bumps")
+    ;; 4. v3-1gk: room-operator-touch forwards target agent's touch outcome
     (clrhash pai-v3.api::*room-sense-last*)
     (let ((pai-v3.api::*room-deliver*
             (lambda (kk member payload)

@@ -387,19 +387,22 @@ context even during active conversation or notice cooldown. Zero ledger writes."
                     (setf (gethash aid *room-sensations*) fresh)
                     fresh))))
     (loop for e in items
-          for age = (max 0 (- now-s (getf e :at)))
+          for at-s = (getf e :at)
+          for age = (max 0 (- now-s at-s))
+          for stamp = (let ((iso (iso8601 at-s)))
+                        (or (ignore-errors (local-stamp kernel iso)) iso))
           for who = (getf e :who)
           for part = (getf e :part)
           for qual = (getf e :quality)
           collect (cond
                     ((equal (getf e :delta) "bumped")
-                     (format nil "~a bumped your ~a (~ds ago)" who part age))
+                     (format nil "~a bumped your ~a at ~a (~ds ago)" who part stamp age))
                     ((and (equal qual "brush") (equal part "hair"))
-                     (format nil "~a brushed your hair (~ds ago)" who age))
+                     (format nil "~a brushed your hair at ~a (~ds ago)" who stamp age))
                     ((equal qual "tap")
-                     (format nil "~a tapped your ~a (~ds ago)" who part age))
+                     (format nil "~a tapped your ~a at ~a (~ds ago)" who part stamp age))
                     (t
-                     (format nil "~a gently touched your ~a (~ds ago)" who part age))))))
+                     (format nil "~a gently touched your ~a at ~a (~ds ago)" who part stamp age))))))
 
 (defun render-where-i-am (kernel &key audience)
   "Compact #02 structured 'Where I am' block with as_of stamp.
