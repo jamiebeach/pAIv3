@@ -380,4 +380,18 @@ test('seated couch neighbors do not walk in place, and classifyAvatarTouchPart m
     const pt = resolveSpotAnchor('centre', ['alpha', 'beta', 'gamma'], id, { posture: 'standing' });
     assert.ok(pt.z < -0.20, `centre occupant ${id} must stay north of worktable (got z=${pt.z})`);
   }
+  // Walking to bulletin_board / every spot with a nearby peer settles with zero 60Hz oscillation
+  for (const sp of ['bulletin_board', 'coffee_table', 'bookshelf', 'centre', 'doorway', 'window', 'christmas_tree']) {
+    const g = resolveSpotAnchor(sp, ['specter'], 'specter', { posture: 'standing' });
+    const wps = findRoomPath({ x: 0, z: -0.95 }, g, { seated: false });
+    let pos = { x: 0, z: -0.95 };
+    let lateMove = 0;
+    for (let i = 0; i < 420; i++) {
+      while (wps.length > 1 && Math.hypot(wps[0].x - pos.x, wps[0].z - pos.z) < 0.16) wps.shift();
+      const r = computeSystem1WalkStep(pos, wps[0] || g, [{ x: -0.2, z: -1.45 }], 0.016, { seated: false, speed: 1.35 });
+      if (i > 360) lateMove = Math.max(lateMove, Math.hypot(r.x - pos.x, r.z - pos.z));
+      pos = { x: r.x, z: r.z };
+    }
+    assert.ok(lateMove < 0.002, `expected zero late oscillation at ${sp}, got ${lateMove}`);
+  }
 });

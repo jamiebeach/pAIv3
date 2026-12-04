@@ -826,6 +826,7 @@ export class RoomStage {
         const holdLocal = (id === this.operatorId) && (this.firstPerson || performance.now() < this._localMoveUntil);
         if (!holdLocal) {
           const movedTarget = Math.hypot(anchor.x - entry.targetPos.x, anchor.z - entry.targetPos.z) > 0.08;
+          if (movedTarget) entry._walkSettled = false;
           entry.targetPos.set(anchor.x, 0, anchor.z);
           entry.targetFacing = anchor.facing;
           entry.seated = (id === this.operatorId)
@@ -1545,6 +1546,7 @@ export class RoomStage {
     const facing = Math.hypot(dx, dz) > 0.05 ? Math.atan2(dx, dz) : entry.targetFacing;
     entry.targetPos.set(pt.x, 0, pt.z);
     entry.targetFacing = facing;
+    entry._walkSettled = false;
     entry.seated = false;
     entry.posture = 'standing';
     entry.waypoints = findRoomPath({ x: cur.x, z: cur.z }, { x: pt.x, z: pt.z }, { seated: false });
@@ -1702,7 +1704,7 @@ export class RoomStage {
         if (other === entry || !other.vrm) continue;
         otherAvatars.push({ x: other.vrm.scene.position.x, z: other.vrm.scene.position.z });
       }
-      const skipWalk = this.firstPerson && entry.memberId === this.operatorId;
+      const skipWalk = (this.firstPerson && entry.memberId === this.operatorId) || Boolean(entry._walkSettled);
       let isWalking = false;
       if (!skipWalk) {
         // Advance along A* waypoints so walking across the worktable never gets stuck
@@ -1731,15 +1733,26 @@ export class RoomStage {
         root.position.z = move.z;
         const movedDist = Math.hypot(move.x - prevX, move.z - prevZ);
         isWalking = move.walking || (!isFinalWp && movedDist > 1e-4);
-        if (isWalking && movedDist < Math.max(0.0008, dt * 0.12)) {
-          entry._walkStallSec = (entry._walkStallSec || 0) + dt;
-          if (entry._walkStallSec > 0.45) {
-            isWalking = false;
-            if (entry.waypoints) entry.waypoints.length = 0;
-            entry._walkStallSec = 0;
+        // Net-progress breaker: catches BOTH stalls and high-frequency back-and-forth
+        // oscillations (zero net progress over 0.55s -> settle cleanly until target changes).
+        if (isWalking) {
+          if (!entry._walkProgPos) {
+            entry._walkProgPos = { x: root.position.x, z: root.position.z };
+            entry._walkProgAt = now;
+          } else if (now - entry._walkProgAt > 550) {
+            const net = Math.hypot(root.position.x - entry._walkProgPos.x, root.position.z - entry._walkProgPos.z);
+            if (net < 0.06) {
+              isWalking = false;
+              entry._walkSettled = true;
+              if (entry.waypoints) entry.waypoints.length = 0;
+              entry._walkProgPos = null;
+            } else {
+              entry._walkProgPos = { x: root.position.x, z: root.position.z };
+              entry._walkProgAt = now;
+            }
           }
         } else {
-          entry._walkStallSec = 0;
+          entry._walkProgPos = null;
         }
         if (isWalking && move.walking && Number.isFinite(move.walkYaw)) {
           const diff = Math.atan2(Math.sin(move.walkYaw - root.rotation.y), Math.cos(move.walkYaw - root.rotation.y));
@@ -1749,6 +1762,9 @@ export class RoomStage {
           const diff = Math.atan2(Math.sin(entry.targetFacing - root.rotation.y), Math.cos(entry.targetFacing - root.rotation.y));
           root.rotation.y += diff * Math.min(1, dt * 4);
         }
+      } else if (entry._walkSettled) {
+        const diff = Math.atan2(Math.sin(entry.targetFacing - root.rotation.y), Math.cos(entry.targetFacing - root.rotation.y));
+        root.rotation.y += diff * Math.min(1, dt * 4);
       }
       entry.walkBlend += ((isWalking ? 1 : 0) - entry.walkBlend) * Math.min(1, dt * 8);
       if (entry.walkBlend > 0.01) entry.walkPhase += dt * 7.8;

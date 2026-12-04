@@ -20,7 +20,7 @@ export const COMMONS_SPOTS = Object.freeze({
   // seated occupants sit along the linear bench at x=-1.60 facing +X (Math.PI/2) out into the room.
   couch:          { x: -1.60,z: -0.85, facing: Math.PI / 2,    radius: 0.78, seat: true, bench: { axis: 'z', spacing: 0.50, maxSpan: 1.0 } },
   coffee_table:   { x: -0.95,z: -0.85, facing: -Math.PI / 2,   radius: 0.65, seat: false },
-  bulletin_board: { x: -1.28,z: -1.55, facing: Math.PI,        radius: 0.65, seat: false },
+  bulletin_board: { x: -1.05,z: -1.62, facing: Math.PI,        radius: 0.50, seat: false },
   christmas_tree: { x: 1.35, z: -1.25, facing: -2.4,           radius: 0.65, seat: false },
   doorway:        { x: 1.6,  z: 1.2,   facing: -2.2,           radius: 0.65, seat: false },
 });
@@ -673,29 +673,9 @@ export function computeSystem1WalkStep(cur, target, otherAvatars = [], dt = 0.01
   let dirX = dx / dist;
   let dirZ = dz / dist;
 
-  // Tangent steering around blocking obstacles ahead (standing/walking only;
-  // seated avatars settle directly onto authored chair/couch seats without fighting table pads).
-  if (!seated) {
-    const lookAhead = Math.min(dist, 0.55);
-    const probeX = cur.x + dirX * lookAhead;
-    const probeZ = cur.z + dirZ * lookAhead;
-    const pushed = resolveObstacleCollisions(probeX, probeZ, { seated: false });
-    const pushX = pushed.x - probeX;
-    const pushZ = pushed.z - probeZ;
-    if (Math.hypot(pushX, pushZ) > 0.01) {
-      // Combine push-out with tangential slide around the obstacle
-      const perpLX = -dirZ, perpLZ = dirX;
-      const perpRX = dirZ, perpRZ = -dirX;
-      const dotL = perpLX * pushX + perpLZ * pushZ;
-      const tx = dotL >= 0 ? perpLX : perpRX;
-      const tz = dotL >= 0 ? perpLZ : perpRZ;
-      dirX += pushX * 2.2 + tx * 0.9;
-      dirZ += pushZ * 2.2 + tz * 0.9;
-    }
-  }
-
   // Soft personal-space repulsion from other avatars (standing/walking only;
-  // seated bench spacing is 0.50m, and repulsion tapers near goal so avatars never walk in place).
+  // capped <= 0.85 so repulsion steers laterally without ever reversing 180° into
+  // a 60Hz period-2 oscillation, while A* findRoomPath handles furniture detours).
   if (!seated) {
     const minSep = 0.62;
     const goalEase = Math.min(1, dist / 0.45);
@@ -705,10 +685,10 @@ export function computeSystem1WalkStep(cur, target, otherAvatars = [], dt = 0.01
       const oz = cur.z - other.z;
       const od = Math.hypot(ox, oz);
       if (od > 1e-4 && od < minSep) {
-        const strength = ((minSep - od) / minSep) * 1.4 * goalEase;
-        // Radial push + slight right-hand passing bias so two walkers don't deadlock head-on
-        dirX += (ox / od) * strength + (oz / od) * strength * 0.35;
-        dirZ += (oz / od) * strength - (ox / od) * strength * 0.35;
+        const strength = Math.min(0.85, ((minSep - od) / minSep) * 0.95 * goalEase);
+        // Lateral passing bias + gentle radial push
+        dirX += (ox / od) * strength * 0.55 + (oz / od) * strength * 0.65;
+        dirZ += (oz / od) * strength * 0.55 - (ox / od) * strength * 0.65;
       }
     }
   }
