@@ -180,6 +180,10 @@ joined again, and its state read back."
 delta arrives (kind=\"sensed\"), allowing the unified percept/orienting layer to
 consume room deltas alongside pai-eyes.")
 
+(defvar *room-percept-emitted* nil
+  "Dynamically bound to T inside room-heard after apply-room-reflex has emitted
+the raw room percept so perceptor-ingest does not double-emit.")
+
 ;; Being touched is hers to allow (the operator, 2026-12-03: "definitely need to
 ;; ask them first"). Off until she turns it on; with it off a touch reaches
 ;; nothing: no reflex, no affect, no thought. A walker's bump is not a touch.
@@ -267,7 +271,8 @@ and the line reaches her only while her body is in the room."
                                            :part (obj-get parsed "part")
                                            :quality (obj-get parsed "quality")))
           (when *room-sense-hook*
-            (ignore-errors (funcall *room-sense-hook* kernel parsed)))
+            (let ((*room-percept-emitted* t))
+              (ignore-errors (funcall *room-sense-hook* kernel parsed))))
           (return-from room-heard (if (equal delta "touched") (obj "status" "sensed" "touch" "felt") (obj "status" "sensed")))))
       (let* ((speaker (or (obj-get parsed "speaker") (obj-get parsed "member")))
              (role (if (equal speaker "operator") "operator" "peer"))
@@ -536,20 +541,118 @@ Returns \"ignore\", \"glance\", or \"notice\" (defaults to \"notice\" when disab
                "notice"))
        (error () "notice")))))
 
+(defun %tactile-pattern (kernel window event)
+  "Symbolic tactile gesture & expectation reducer (first tenant of define-perceptor).
+Collapses raw touches/bumps in the rolling 60s window into composite patterns
+(surprise-bump, repeated-bump, double-tap, sustained-brush, single-touch) and
+checks whether the resident saw the actor coming."
+  (declare (ignore kernel))
+  (let* ((code (getf event :code))
+         (subj (getf event :subject))
+         (ctx (getf event :context))
+         (part (or (getf ctx :part) "shoulder"))
+         (qual (or (getf ctx :quality) "gentle"))
+         (same-count (count-if (lambda (r) (equal (getf r :code) code)) window))
+         (recent-burst (count-if (lambda (r) (and (equal (getf r :code) code)
+                                                  (<= (or (getf r :age) 999) 12)))
+                                 window))
+         (actor-contacts (count-if (lambda (r) (and (member (getf r :code) '("touched" "bumped") :test #'equal)
+                                                    (equal (getf r :subject) subj)))
+                                   window))
+         (saw-approach (some (lambda (r) (and (member (getf r :code) '("approached" "faced-me" "sat-beside") :test #'equal)
+                                              (equal (getf r :subject) subj)
+                                              (<= (or (getf r :age) 999) 30)))
+                             window))
+         (expected-p (or saw-approach (not (equal part "back"))))
+         (surprise-p (and (equal code "bumped") (equal part "back") (not saw-approach)))
+         (pattern (cond
+                    (surprise-p "surprise-bump")
+                    ((and (equal code "bumped") (>= same-count 2)) "repeated-bump")
+                    ((equal code "bumped") "single-bump")
+                    ((and (equal code "touched") (equal qual "tap") (= recent-burst 2)) "double-tap")
+                    ((and (equal code "touched") (>= recent-burst 2)) "sustained-brush")
+                    ((and (equal code "touched") (>= same-count 2)) "repeated-touch")
+                    (t "single-touch"))))
+    (list :pattern pattern
+          :same-count (max 1 same-count)
+          :recent-burst recent-burst
+          :novel-subject-p (<= actor-contacts 1)
+          :expected-p expected-p
+          :surprise-p surprise-p)))
+
+(defun %tactile-decide (kernel perceptor window event features since-last)
+  "Symbolic LLM-call discriminator for tactile contact: returns :SOMATIC-ONLY
+for habituated bursts/repeats or cooldown, and :ESCALATE only for novel,
+surprising, or post-quiet-spell contact."
+  (declare (ignore window event))
+  (let* ((cd (setting kernel "perception.room_contact_cooldown_seconds"))
+         (hab (pai-v3.mind::perceptor-habituate-after perceptor))
+         (pat (or (getf features :pattern) "single-touch"))
+         (cnt (or (getf features :same-count) 1)))
+    (cond
+      ;; Unexpected bump from behind escalates unless we just escalated < 5s ago
+      ((and (getf features :surprise-p)
+            (or (null since-last) (>= since-last (min 5 cd))))
+       (values :escalate (format nil "surprise:~a" pat)))
+      ;; Within contact cooldown -> somatic only
+      ((and since-last (< since-last cd))
+       (values :somatic-only "cooldown"))
+      ;; Habituated pattern (2nd+ brush/bump/touch from same person in window) -> somatic only
+      ((and (>= cnt hab) (not (getf features :novel-subject-p)))
+       (values :somatic-only (format nil "habituated:~a" pat)))
+      ;; First contact from a new actor in window, or first after a quiet spell -> escalate
+      (t
+       (values :escalate (if (getf features :novel-subject-p)
+                             (format nil "novel:~a" pat)
+                             pat))))))
+
+(pai-v3.mind:define-perceptor "tactile"
+  :receptor "room"
+  :window-seconds 60
+  :cooldown-seconds 15
+  :habituate-after 2
+  :pattern-fn #'%tactile-pattern
+  :decide-fn #'%tactile-decide)
+
 (defun room-sense-notice (kernel parsed)
   "Start one noticing thought for a room change worth it, or return why not."
   (when (and (equal (obj-get parsed "delta") "touched") (not (room-touch-allowed-p kernel parsed)))
     (return-from room-sense-notice "touch not enabled"))
   (%room-tactile-affect kernel parsed)
-  (let ((contact-p (member (obj-get parsed "delta") '("touched" "bumped") :test #'equal)))
+  (let* ((delta (obj-get parsed "delta"))
+         (contact-p (member delta '("touched" "bumped") :test #'equal)))
     (cond
       ((not (%room-notice-worthy-p parsed)) "not a change for a thought")
       ((%room-notice-blocked kernel :bypass-quiet contact-p :contact contact-p))
+      (contact-p
+       ;; Reusable symbolic perceptor discriminates :somatic-only vs :escalate
+       ;; BEFORE any LLM call (habituation, pattern collapse, expectation).
+       (let ((subj (if (equal (obj-get parsed "role") "operator")
+                       "visitor"
+                       (or (obj-get parsed "actor") (obj-get parsed "name") "-"))))
+         (multiple-value-bind (dec reason)
+             (pai-v3.mind:perceptor-ingest
+              kernel "tactile"
+              :kind "sensed" :code delta :subject subj :salience 0.75d0
+              :context (list :part (or (obj-get parsed "part") "shoulder")
+                             :quality (or (obj-get parsed "quality") "gentle"))
+              :emit (not *room-percept-emitted*))
+           (if (eq dec :somatic-only)
+               (progn
+                 (ignore-errors
+                   (pai-v3.mind::%record-quiet-decision kernel nil pai-v3.mind:+shared-room-audience+
+                                                        "perceptor-somatic-only"
+                                                        (format nil "tactile perceptor somatic-only (~a): ~a" reason (%room-change-words parsed))
+                                                        parsed))
+                 (format nil "somatic-only: ~a" reason))
+               (progn
+                 (request-thought kernel "noticing"
+                                  (format nil "~a ~a~%~%This is a perception, not a message: no one has said anything to you. You have already turned toward it. If it seems to want something (a greeting, a question, noticing them), you may say one short thing with say_in_room, or look with look. Most moments need nothing; if so, call stay_quiet with a short reason."
+                                          +room-notice-prefix+ (%room-change-words parsed))
+                                  :audience pai-v3.mind:+shared-room-audience+ :channel "room")
+                 nil)))))
       (t
-       ;; Direct physical contact (touched/bumped) is already gated by the contact
-       ;; cooldown and her own allow-list, so skip the extra jev round-trip and
-       ;; start the noticing thought directly for lower latency.
-       (let ((decision (if contact-p "notice" (%room-sense-judge kernel parsed))))
+       (let ((decision (%room-sense-judge kernel parsed)))
          (cond
            ((equal decision "ignore")
             (ignore-errors

@@ -150,3 +150,149 @@ object) :at (universal time) :age (seconds)."
             into found
           when (>= (length found) (max 1 (min limit 64))) do (loop-finish)
           finally (return found))))
+
+;;; Reusable Neuro-Symbolic Perceptor Contract (bead v3-byw; the operator & Dagney, 2026-12-04).
+;;;
+;;; Domain-agnostic symbolic layer over percepts_recent: any subsystem (tactile,
+;;; vision, audio/VAD, interoception) registers a perceptor with a rolling
+;;; window, cooldown, habituation threshold, and optional pattern/decision
+;;; reducers. On each incoming event, PERCEPTOR-INGEST runs in 0 ms / $0 with
+;;; zero ledger writes, collapses raw hits into symbolic patterns, discriminates
+;;; :SOMATIC-ONLY vs :ESCALATE (preventing LLM spam on habituated bursts), and
+;;; records every decision on the "perceptor" receptor so somatic/escalate
+;;; ratios are directly measurable.
+
+(define-receptor "perceptor"
+  :sense "interoception"
+  :kinds (("decision" "somatic-only" "escalate"))
+  :retention-seconds 21600
+  :habituation-seconds 0)
+
+(defstruct perceptor name receptor window-seconds cooldown-seconds habituate-after pattern-fn decide-fn)
+
+(defvar *perceptors* (make-hash-table :test 'equal))
+(defvar *perceptor-last-escalate-lock* (bt:make-lock "perceptor-last-escalate"))
+(defvar *perceptor-last-escalate* (make-hash-table :test 'equal)
+  "Key (list agent-id perceptor-name) -> universal-time (from NOW) of last :escalate.")
+
+(defun register-perceptor (name receptor &key (window-seconds 60) (cooldown-seconds 15)
+                                           (habituate-after 2) pattern-fn decide-fn)
+  (unless (percept-token-p name) (error "Perceptor name ~s is not a token" name))
+  (unless (percept-token-p receptor) (error "Perceptor receptor ~s is not a token" receptor))
+  (setf (gethash name *perceptors*)
+        (make-perceptor :name name :receptor receptor
+                        :window-seconds (max 1 window-seconds)
+                        :cooldown-seconds (max 0 cooldown-seconds)
+                        :habituate-after (max 1 habituate-after)
+                        :pattern-fn pattern-fn
+                        :decide-fn decide-fn))
+  name)
+
+(defmacro define-perceptor (name &key receptor (window-seconds 60) (cooldown-seconds 15)
+                                   (habituate-after 2) pattern-fn decide-fn)
+  "Declare reusable symbolic perceptor NAME over RECEPTOR. PATTERN-FN is
+(lambda (kernel window event)) -> plist; DECIDE-FN is
+(lambda (kernel perceptor window event features since-last)) -> (values decision reason)
+where decision is :SOMATIC-ONLY or :ESCALATE."
+  `(register-perceptor ,name ,receptor
+                       :window-seconds ,window-seconds
+                       :cooldown-seconds ,cooldown-seconds
+                       :habituate-after ,habituate-after
+                       :pattern-fn ,pattern-fn
+                       :decide-fn ,decide-fn))
+
+(defun %normalize-percept-subject (subject)
+  "Coerce SUBJECT into a valid percept token or \"-\"."
+  (if (and (stringp subject) (plusp (length subject)))
+      (let* ((low (string-downcase (string-trim " " subject)))
+             (clean (map 'string (lambda (c)
+                                   (if (or (char<= #\a c #\z) (char<= #\0 c #\9) (find c "._:-"))
+                                       c #\_))
+                         (subseq low 0 (min 48 (length low))))))
+        (if (and (plusp (length clean)) (alphanumericp (char clean 0))) clean "-"))
+      "-"))
+
+(defun %default-perceptor-pattern (window event)
+  (let* ((code (getf event :code))
+         (subj (getf event :subject))
+         (same-code (count-if (lambda (p) (equal (getf p :code) code)) window))
+         (same-subj (count-if (lambda (p) (and (equal (getf p :code) code)
+                                               (equal (getf p :subject) subj)))
+                              window)))
+    (list :pattern (or code "event")
+          :same-count same-code
+          :novel-subject-p (<= same-subj 1)
+          :surprise-p nil
+          :expected-p t)))
+
+(defun %default-perceptor-decide (perceptor features since-last)
+  (let ((cd (perceptor-cooldown-seconds perceptor))
+        (hab (perceptor-habituate-after perceptor))
+        (pat (or (getf features :pattern) "event"))
+        (cnt (or (getf features :same-count) 1)))
+    (cond
+      ((and (getf features :surprise-p)
+            (or (null since-last) (>= since-last (max 5 (floor cd 2)))))
+       (values :escalate (format nil "surprise:~a" pat)))
+      ((and since-last (< since-last cd))
+       (values :somatic-only "cooldown"))
+      ((and (>= cnt hab) (not (getf features :novel-subject-p)))
+       (values :somatic-only (format nil "habituated:~a" pat)))
+      (t
+       (values :escalate pat)))))
+
+(defun perceptor-ingest (kernel name &key kind code (subject "-") (salience 0.5d0) numbers context (emit t))
+  "Ingest one sensory event through registered perceptor NAME. Emits to
+percepts_recent (when EMIT is true), evaluates rolling-window pattern and
+habituation/expectation discrimination, records the decision on the \"perceptor\"
+receptor, and returns (values decision reason features) where decision is
+:SOMATIC-ONLY or :ESCALATE."
+  (let ((p (gethash name *perceptors*)))
+    (unless p
+      (return-from perceptor-ingest (values :escalate "unregistered" nil)))
+    (let* ((clean-subj (%normalize-percept-subject subject))
+           (now-s (now)))
+      (when emit
+        (ignore-errors
+          (emit-percept kernel (perceptor-receptor p) kind code
+                        :subject clean-subj :salience salience :numbers numbers)))
+      (let* ((all (recent-percepts kernel :receptor (perceptor-receptor p) :limit 32))
+             (win (remove-if (lambda (row) (> (or (getf row :age) 0) (perceptor-window-seconds p))) all))
+             (event (list :kind kind :code code :subject clean-subj
+                          :salience salience :numbers numbers :context context :at now-s))
+             (features (if (perceptor-pattern-fn p)
+                           (funcall (perceptor-pattern-fn p) kernel win event)
+                           (%default-perceptor-pattern win event)))
+             (key (list (kernel-agent-id kernel) name))
+             (last-esc (bt:with-lock-held (*perceptor-last-escalate-lock*)
+                         (gethash key *perceptor-last-escalate*)))
+             (since-last (and last-esc (max 0 (- now-s last-esc)))))
+        (multiple-value-bind (decision reason)
+            (if (perceptor-decide-fn p)
+                (funcall (perceptor-decide-fn p) kernel p win event features since-last)
+                (%default-perceptor-decide p features since-last))
+          (let ((final-dec (if (eq decision :escalate) :escalate :somatic-only))
+                (final-reason (or reason (if (eq decision :escalate) "escalate" "somatic-only"))))
+            (when (eq final-dec :escalate)
+              (bt:with-lock-held (*perceptor-last-escalate-lock*)
+                (setf (gethash key *perceptor-last-escalate*) now-s)))
+            (ignore-errors
+              (emit-percept kernel "perceptor" "decision"
+                            (if (eq final-dec :escalate) "escalate" "somatic-only")
+                            :subject name
+                            :salience 0.5d0
+                            :numbers (obj "count" (or (getf features :same-count) 1))))
+            (values final-dec final-reason features)))))))
+
+(defun perceptor-decision-counts (kernel &key name (since-seconds 86400))
+  "Count :somatic-only vs :escalate decisions recorded in percepts_recent over
+the last SINCE-SECONDS (default 24h), optionally narrowed to perceptor NAME."
+  (let* ((cutoff (iso8601 (- (now) (max 1 since-seconds))))
+         (rows (sql-rows (kernel-db kernel)
+                         "SELECT code, count(*) FROM percepts_recent WHERE receptor='perceptor' AND kind='decision' AND at>=?1 AND (?2 IS NULL OR subject=?2) GROUP BY code"
+                         cutoff name))
+         (som 0) (esc 0))
+    (dolist (r rows)
+      (cond ((equal (first r) "somatic-only") (setf som (or (second r) 0)))
+            ((equal (first r) "escalate") (setf esc (or (second r) 0)))))
+    (obj "somatic_only" som "escalate" esc "total" (+ som esc))))

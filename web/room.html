@@ -462,7 +462,12 @@ import { pushFifoToast } from './room-3d-core.js';
         call('touch', { target: hit.memberId, part: hit.part, quality: hit.quality }).then((res) => {
           const outcome = (res && typeof res.touch === 'string') ? res.touch : 'felt';
           const felt = outcome === 'felt';
-          if (stage) stage.showContactDot(hit.point, { kind: felt ? 'touch' : 'muted' });
+          if (stage) {
+            stage.showContactDot(hit.point, { kind: felt ? 'touch' : 'muted' });
+            if (felt) {
+              stage.pulseExpression(hit.memberId, hit.part === 'hair' ? 'relaxed' : 'happy', 0.78, 2200);
+            }
+          }
           if (typeof enqueueToast === 'function') {
             if (felt) {
               const verb = hit.quality === 'brush' ? 'Brushed' : (hit.quality === 'tap' ? 'Tapped' : 'Gently touched');

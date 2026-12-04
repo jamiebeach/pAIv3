@@ -937,6 +937,7 @@ for every signed call, which the stub answers."
   (with-clock (at-hour 12)
     (with-temp-kernel (k)
       (clrhash pai-v3.api::*room-touch-affect-last*)
+      (clrhash pai-v3.mind::*perceptor-last-escalate*)
       (let* ((self (obj "principal_type" "self" "principal_id" (kernel-agent-id k)))
              (jev-called nil)
              (pai-v3.api::*room-sense-judge-fn* (lambda (kk p) (declare (ignore kk p)) (setf jev-called t) "ignore")))
@@ -957,8 +958,9 @@ for every signed call, which the stub answers."
                    (pai-v3.api::room-sense-notice
                     k (obj "kind" "sensed" "delta" "bumped" "actor" "operator"
                            "name" "Operator" "role" "operator" "part" "shoulder" "quality" "bump"))))
-        ;; Age previous thought by 20s (> 15s contact cooldown, < 240s passive cooldown): passive approach still blocked, touch wakes!
+        ;; Age previous thought & perceptor escalate stamp by 20s (> 15s contact cooldown, < 240s passive cooldown)
         (sql-exec (kernel-db k) "UPDATE thoughts SET created_at=?1" (iso8601 (- (now) 20)))
+        (clrhash pai-v3.mind::*perceptor-last-escalate*)
         (is (equal "cooldown"
                    (pai-v3.api::room-sense-notice
                     k (obj "kind" "sensed" "delta" "approached" "actor" "operator"
@@ -968,6 +970,42 @@ for every signed call, which the stub answers."
                           "name" "Operator" "role" "operator" "part" "shoulder" "quality" "gentle")))
             "direct touch wakes after 15s contact cooldown without jev even when passive hourly budget is 1")
         (is (null jev-called) "touch also bypasses jev round-trip")))))
+
+(deftest tactile-perceptor-discriminates-somatic-only-vs-escalate
+  ;; Reusable symbolic perceptor contract (v3-byw): 1st brush escalates, 2nd/3rd
+  ;; habituate to :somatic-only (zero LLM calls), unexpected back bump escalates,
+  ;; and perceptor-decision-counts reports the exact somatic_only / escalate ratio.
+  (with-clock (at-hour 12)
+    (with-temp-kernel (k)
+      (clrhash pai-v3.api::*room-touch-affect-last*)
+      (clrhash pai-v3.mind::*perceptor-last-escalate*)
+      (let ((self (obj "principal_type" "self" "principal_id" (kernel-agent-id k)))
+            (brush (obj "kind" "sensed" "delta" "touched" "actor" "operator"
+                        "name" "Operator" "role" "operator" "part" "hair" "quality" "brush"))
+            (back-bump (obj "kind" "sensed" "delta" "bumped" "actor" "p-beta"
+                            "name" "Beta" "role" "peer" "part" "back" "quality" "bump")))
+        (change-setting k "room.touch.enabled" t :origin self)
+        (change-setting k "room.touch.parts" '("hair") :origin self)
+        (change-setting k "room.touch.kinds" '("brush") :origin self)
+        ;; 1st hair brush -> escalates (1 noticing thought)
+        (is (null (pai-v3.api::room-sense-notice k brush)) "first brush escalates")
+        (sql-exec (kernel-db k) "UPDATE thoughts SET status='ended', created_at=?1" (iso8601 (- (now) 25)))
+        (clrhash pai-v3.mind::*perceptor-last-escalate*)
+        ;; 2nd hair brush in 60s window -> habituated sustained-brush -> somatic-only (no new thought!)
+        (let ((r2 (pai-v3.api::room-sense-notice k brush)))
+          (is (and (stringp r2) (search "somatic-only" r2)) "second brush habituates to somatic-only"))
+        ;; 3rd hair brush -> still somatic-only
+        (let ((r3 (pai-v3.api::room-sense-notice k brush)))
+          (is (and (stringp r3) (search "somatic-only" r3)) "third brush stays somatic-only"))
+        (is (= 1 (sql-value (kernel-db k) "SELECT count(*) FROM thoughts WHERE origin='noticing'"))
+            "habituated brushes start zero extra thoughts")
+        ;; Unexpected bump from behind by a new actor -> surprise-bump -> escalates!
+        (is (null (pai-v3.api::room-sense-notice k back-bump)) "unexpected back bump escalates")
+        (is (= 2 (sql-value (kernel-db k) "SELECT count(*) FROM thoughts WHERE origin='noticing'")))
+        ;; Decision counts recorded on the 'perceptor' receptor
+        (let ((counts (pai-v3.mind:perceptor-decision-counts k :name "tactile")))
+          (is (= 2 (obj-get counts "escalate")) "2 escalations recorded")
+          (is (= 2 (obj-get counts "somatic_only")) "2 somatic-only decisions recorded"))))))
 
 
 (deftest a-bump-leaves-a-dated-record-for-mover-and-receiver

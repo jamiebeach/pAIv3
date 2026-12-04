@@ -589,6 +589,40 @@ export class RoomStage {
   }
 
   /**
+   * Brief System-1 facial expression pulse (e.g. 'surprised' on bump,
+   * 'relaxed'/'happy' on a felt gentle touch). Pure somatic reflex, 0ms.
+   */
+  pulseExpression(memberId, mood = 'relaxed', strength = 0.78, durationMs = 1800) {
+    const entry = this.avatars.get(memberId);
+    if (!entry) return;
+    entry.exprPulse = {
+      mood,
+      strength: Math.max(0, Math.min(1, strength)),
+      born: performance.now(),
+      until: performance.now() + Math.max(250, durationMs),
+    };
+  }
+
+  /**
+   * Subtle 0.24m System-1 personal-space step-aside when a standing resident
+   * is bumped, clamped cleanly against room obstacles.
+   */
+  stepAsideFrom(memberId, awayFromPos, dist = 0.24) {
+    const entry = this.avatars.get(memberId);
+    if (!entry || !entry.vrm || entry.seated || !awayFromPos) return;
+    const p = entry.vrm.scene.position;
+    let dx = p.x - (awayFromPos.x || 0);
+    let dz = p.z - (awayFromPos.z || 0);
+    const len = Math.hypot(dx, dz);
+    if (len < 1e-3) { dx = 1; dz = 0; }
+    else { dx /= len; dz /= len; }
+    const pt = resolveObstacleCollisions(p.x + dx * dist, p.z + dz * dist, { seated: false });
+    entry.targetPos.set(pt.x, 0, pt.z);
+    entry.waypoints = [pt];
+    entry._walkStallSec = 0;
+  }
+
+  /**
    * Show an unmistakable glowing dot + expanding ring on a touched or bumped
    * body region (rendered on top of meshes/clothes with depthTest: false).
    */
@@ -1789,9 +1823,12 @@ export class RoomStage {
         entry.mouth += (targetMouth - entry.mouth) * Math.min(1, dt * 16);
         em.setValue('aa', entry.mouth);
 
+        const ep = entry.exprPulse && now < entry.exprPulse.until ? entry.exprPulse : null;
+        const epFade = ep ? Math.max(0, (ep.until - now) / Math.max(1, ep.until - ep.born)) : 0;
         for (const mood of ['happy', 'relaxed', 'sad', 'surprised', 'angry']) {
-          const val = entry.faceName === mood ? entry.faceStrength : 0;
-          em.setValue(mood, val);
+          const baseVal = entry.faceName === mood ? entry.faceStrength : 0;
+          const pulseVal = (ep && ep.mood === mood) ? ep.strength * epFade : 0;
+          em.setValue(mood, Math.max(baseVal, pulseVal));
         }
       }
 
@@ -1856,6 +1893,8 @@ export class RoomStage {
             const cos = (Math.sin(f) * dx + Math.cos(f) * dz) / len;
             const part = cos < -0.35 ? 'back' : (cos > 0.35 ? 'front' : 'shoulder');
             this.showMemberContact(other.memberId, part, 'bump');
+            this.pulseExpression(other.memberId, 'surprised', 0.85, 1100);
+            this.stepAsideFrom(other.memberId, opPos, 0.24);
             if (this.onAvatarBump) {
               this.onAvatarBump({ memberId: other.memberId, name: other.name || other.memberId, part });
             }

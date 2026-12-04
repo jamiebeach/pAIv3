@@ -39,8 +39,9 @@
    #:recent-formation-shifts #:render-recent-formation-shifts
    ;; aims over becoming_lanes (lanes.lisp)
    #:active-aims #:render-aims-slot
-   ;; percepts (percepts.lisp)
+   ;; percepts & neuro-symbolic perceptors (percepts.lisp)
    #:define-receptor #:emit-percept #:recent-percepts #:habituated-salience #:percept-token-p
+   #:define-perceptor #:register-perceptor #:perceptor-ingest #:perceptor-decision-counts
    ;; body state (body.lisp)
    #:*places* #:make-body-anchor #:body-at #:body-anchor-of #:body-now #:note-body #:set-body-pose #:body-words
    #:filter-private-wearing #:public-body-state
