@@ -1021,4 +1021,28 @@ for every signed call, which the stub answers."
         (is (equal '("bumped: they bumped into you" "bumped: you moved into them") (records))
             "each side has its own dated record, without a thought needed")))))
 
+
+(deftest what-the-room-drew-is-kept-apart-from-her-own-state
+  ;; v3-byw.14 (Aria, Angel, 2026-12-04): the room's claim, recorded while it differs, never folded in.
+  (with-member (k calls)
+    (let ((room (pai-v3.api::fleet-peer k "room-1")))
+      (pai-v3.mind::set-body-pose k :place "commons" :spot "window" :posture "standing")
+      (flet ((drawn (spot posture)
+               (obj-get (pai-v3.api::room-heard k room (obj "kind" "rendered" "spot" spot "posture" posture)) "render"))
+             (records (type) (length (latest-event-ids k type 10)))
+             (line () (pai-v3.mind::%room-render-line k)))
+        (is (equal "same" (drawn "window" "standing")) "agreeing writes nothing")
+        (is (= 0 (records "body.render_mismatch")))
+        (is (equal "mismatch" (drawn "centre" "sitting")) "a difference is recorded")
+        (is (equal "same" (drawn "centre" "sitting")) "the same difference is not recorded twice")
+        (is (= 1 (records "body.render_mismatch")))
+        (is (search "room (sitting where there is no seat)"
+                    (obj-get (event-payload (event-by-id k (first (latest-event-ids k "body.render_mismatch" 1)))) "looks_wrong"))
+            "an impossible pose names the side that looks wrong")
+        (is (search "the room's claim; your state: standing at window" (line)) "her line marks it as the room's claim")
+        (is (equal "standing" (obj-get (pai-v3.mind::public-body-state k) "posture")) "her own state is untouched")
+        (is (equal "agreed" (drawn "window" "standing")) "agreeing again closes it")
+        (is (= 1 (records "body.render_agreed")))
+        (is (null (line)) "and the line clears")))))
+
 (run-suite "api-room")

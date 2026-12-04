@@ -403,6 +403,74 @@ matching Kimi's contact-episode aggregation pattern."
                 (setf (gethash aid *room-sensations*)
                       (subseq next 0 (min (length next) *room-sensation-max*))))))))))
 
+;;; What the room drew (v3-byw.14; the operator, Aria and Angel, 2026-12-04).
+;;; The room reports how it actually drew her body. When that differs from her
+;;; own state, one dated record names it as the room's claim and which side
+;;; looks wrong (or "undetermined"), and a line shows in Where I am until they
+;;; agree again, when a second record closes it. Nothing is written or shown
+;;; while they agree. Kept in RAM: after a restart the next report decides again.
+
+(define-event-type "body.render_mismatch"
+  :schema (("room_claim" :string) ("own_state" :string) ("looks_wrong" :string)))
+
+(define-event-type "body.render_agreed"
+  :schema (("room_claim" :string)))
+
+(defvar *room-render* (make-hash-table :test #'equal)
+  "Agent id -> the open mismatch: (:claim :own :looks-wrong :since), or absent.")
+(defvar *room-render-lock* (bt:make-lock "room-render"))
+
+(defun %render-token (v)
+  (and (stringp v) (< 0 (length v) 33)
+       (every (lambda (c) (or (alphanumericp c) (find c "_-"))) v)
+       v))
+
+(defun %render-looks-wrong (room-spot room-posture own-spot own-posture)
+  "Which side of a mismatch is physically impossible, when one is."
+  (flet ((impossible (spot posture)
+           (and (equal posture "sitting") (not (member :seat (%spot +shared-room-place+ spot))))))
+    (cond ((impossible room-spot room-posture) "room (sitting where there is no seat)")
+          ((impossible own-spot own-posture) "mine (sitting where there is no seat)")
+          (t "undetermined"))))
+
+(defun note-room-render (kernel &key spot posture)
+  "The room's report of how it drew her body: SPOT and POSTURE. Returns
+:mismatch when a new difference is recorded, :agreed when an open one closes,
+else NIL."
+  (let ((spot (%render-token spot)) (posture (%render-token posture))
+        (aid (kernel-agent-id kernel)))
+    (unless (and spot posture) (return-from note-room-render nil))
+    (let* ((b (public-body-state kernel))
+           (own-spot (or (%render-token (obj-get b "spot")) "centre"))
+           (own-posture (or (%render-token (obj-get b "posture")) "standing"))
+           (claim (format nil "~a at ~a" posture spot))
+           (own (format nil "~a at ~a" own-posture own-spot))
+           (open (bt:with-lock-held (*room-render-lock*) (gethash aid *room-render*))))
+      (unless (equal (obj-get b "place") +shared-room-place+) (return-from note-room-render nil))
+      (cond
+        ((and (equal spot own-spot) (equal posture own-posture))
+         (when open
+           (bt:with-lock-held (*room-render-lock*) (remhash aid *room-render*))
+           (ignore-errors (append! kernel "body.render_agreed" (obj "room_claim" claim)))
+           :agreed))
+        ((and open (equal claim (getf open :claim)) (equal own (getf open :own))) nil)
+        (t
+         (let ((looks (%render-looks-wrong spot posture own-spot own-posture)))
+           (bt:with-lock-held (*room-render-lock*)
+             (setf (gethash aid *room-render*)
+                   (list :claim claim :own own :looks-wrong looks :since (iso8601 (now)))))
+           (ignore-errors (append! kernel "body.render_mismatch"
+                                   (obj "room_claim" claim "own_state" own "looks_wrong" looks)))
+           :mismatch))))))
+
+(defun %room-render-line (kernel)
+  (let ((open (bt:with-lock-held (*room-render-lock*) (gethash (kernel-agent-id kernel) *room-render*))))
+    (when open
+      (format nil "room_draws_you: ~a (the room's claim; your state: ~a; since ~a; looks wrong: ~a)"
+              (getf open :claim) (getf open :own)
+              (or (ignore-errors (local-stamp kernel (getf open :since))) (getf open :since))
+              (getf open :looks-wrong)))))
+
 (defun %recent-room-sensations (kernel)
   (let* ((aid (kernel-agent-id kernel))
          (now-s (get-universal-time))
@@ -497,6 +565,8 @@ resets her own body back to home cleanly (failure invariant)."
                    (format o "place: ~a | as_of: ~a~@[ | light: ~a~]~@[ | outside: ~a~] | door: ~a | operator_present: ~a~%"
                            room-name stamp light outside door (if operator-present "true" "false"))
                    (write-line (self-line b) o)
+                   (let ((drawn (%room-render-line kernel)))
+                     (when drawn (write-line drawn o)))
                    (let ((contacts (%recent-room-sensations kernel)))
                      (when contacts
                        (format o "recent_contact: ~{~a~^; ~}~%" contacts)))

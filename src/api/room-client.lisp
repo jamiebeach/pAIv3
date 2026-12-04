@@ -240,6 +240,12 @@ and the line reaches her only while her body is in the room."
     (unless (and room (equal (first room) (first peer)))
       (%room-refuse "Only the shared room pushes to /room/heard."))
     (let* ((kind (obj-get parsed "kind")))
+      ;; How the room drew her (v3-byw.14): compared with her own state, never
+      ;; folded into it; no thought, no model call.
+      (when (equal kind "rendered")
+        (let ((r (ignore-errors (pai-v3.mind::note-room-render kernel :spot (obj-get parsed "spot")
+                                                                       :posture (obj-get parsed "posture")))))
+          (return-from room-heard (obj "status" "rendered" "render" (if r (string-downcase (symbol-name r)) "same")))))
       ;; Stage 0/1 System-1 structural room delta (v3-byw): never writes the ledger
       ;; and never calls a model. Updates physical orienting reflex + :scratch percept,
       ;; then hands off to *room-sense-hook* (Stage b/c) if bound.
