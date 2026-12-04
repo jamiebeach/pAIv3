@@ -269,7 +269,8 @@ and the line reaches her only while her body is in the room."
                                            :speaker actor :name name :role role
                                            :delta delta :x x :z z
                                            :part (obj-get parsed "part")
-                                           :quality (obj-get parsed "quality")))
+                                           :quality (obj-get parsed "quality")
+                                           :mover (eq t (obj-get parsed "mover"))))
           (when *room-sense-hook*
             (let ((*room-percept-emitted* t))
               (ignore-errors (funcall *room-sense-hook* kernel parsed))))
@@ -552,6 +553,7 @@ checks whether the resident saw the actor coming."
          (ctx (getf event :context))
          (part (or (getf ctx :part) "shoulder"))
          (qual (or (getf ctx :quality) "gentle"))
+         (mover-p (not (null (getf ctx :mover))))
          (same-count (count-if (lambda (r) (equal (getf r :code) code)) window))
          (recent-burst (count-if (lambda (r) (and (equal (getf r :code) code)
                                                   (<= (or (getf r :age) 999) 12)))
@@ -563,9 +565,16 @@ checks whether the resident saw the actor coming."
                                               (equal (getf r :subject) subj)
                                               (<= (or (getf r :age) 999) 30)))
                              window))
-         (expected-p (or saw-approach (not (equal part "back"))))
-         (surprise-p (and (equal code "bumped") (equal part "back") (not saw-approach)))
+         ;; Efference-copy classification (Kimi doc §2.1 / §5.2): self-generated
+         ;; motion is predictively attenuated and never classified as surprise.
+         (origin-class (cond (mover-p "self-generated")
+                             ((and (equal code "bumped") (equal part "back") (not saw-approach))
+                              "external-unexpected")
+                             (t "external-anticipated")))
+         (expected-p (not (equal origin-class "external-unexpected")))
+         (surprise-p (equal origin-class "external-unexpected"))
          (pattern (cond
+                    (mover-p (if (>= same-count 2) "repeated-self-bump" "self-bump"))
                     (surprise-p "surprise-bump")
                     ((and (equal code "bumped") (>= same-count 2)) "repeated-bump")
                     ((equal code "bumped") "single-bump")
@@ -574,6 +583,7 @@ checks whether the resident saw the actor coming."
                     ((and (equal code "touched") (>= same-count 2)) "repeated-touch")
                     (t "single-touch"))))
     (list :pattern pattern
+          :origin-class origin-class
           :same-count (max 1 same-count)
           :recent-burst recent-burst
           :novel-subject-p (<= actor-contacts 1)
@@ -635,7 +645,8 @@ surprising, or post-quiet-spell contact."
               kernel "tactile"
               :kind "sensed" :code delta :subject subj :salience 0.75d0
               :context (list :part (or (obj-get parsed "part") "shoulder")
-                             :quality (or (obj-get parsed "quality") "gentle"))
+                             :quality (or (obj-get parsed "quality") "gentle")
+                             :mover (eq t (obj-get parsed "mover")))
               :emit (not *room-percept-emitted*))
            (if (eq dec :somatic-only)
                (progn

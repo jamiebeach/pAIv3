@@ -569,11 +569,18 @@
       (pai-v3.mind:apply-room-reflex k "sensed" :speaker "operator" :name "Operator" :role "operator"
                                      :delta "touched" :part "shoulder" :quality "gentle")
       (pai-v3.mind:apply-room-reflex k "sensed" :speaker "operator" :name "Operator" :role "operator"
+                                     :delta "touched" :part "shoulder" :quality "gentle")
+      (pai-v3.mind:apply-room-reflex k "sensed" :speaker "operator" :name "Operator" :role "operator"
                                      :delta "bumped" :part "front" :quality "bump")
+      (pai-v3.mind:apply-room-reflex k "sensed" :speaker "beta" :name "Beta" :role "peer"
+                                     :delta "bumped" :part "shoulder" :quality "bump" :mover t)
       (let ((block (render-where-i-am k :audience +shared-room-audience+)))
         (is (search "recent_contact:" block) "recent_contact line rendered in :where-i-am")
-        (is (search "Operator gently touched your shoulder" block))
-        (is (search "Operator bumped your front" block)))
+        (is (search "Operator gently touched your shoulder x2 [external-anticipated, active]" block)
+            "repeated touches within 15s aggregate into one episode with count, origin, and phase")
+        (is (search "Operator bumped your front" block))
+        (is (search "you bumped into Beta (shoulder) [self-generated, active]" block)
+            "self-generated mover bump carries efference origin class"))
       ;; Line-split :where-i-am slot never drops recent_contact even when pins exceed slot budget
       (let* ((huge-pins (loop for i from 1 to 12
                               collect (obj "pin_id" (format nil "pin-~d" i) "kind" "photo" "name" "Operator"

@@ -604,12 +604,14 @@ export class RoomStage {
   }
 
   /**
-   * Subtle 0.24m System-1 personal-space step-aside when a standing resident
-   * is bumped, clamped cleanly against room obstacles.
+   * Subtle 0.24m System-1 personal-space step-aside when an IDLE standing
+   * resident is bumped. Per-resource arbitration (Kimi doc §4): never clobbers
+   * a seated posture or an active locomotion goal already underway.
    */
   stepAsideFrom(memberId, awayFromPos, dist = 0.24) {
     const entry = this.avatars.get(memberId);
     if (!entry || !entry.vrm || entry.seated || !awayFromPos) return;
+    if (entry.waypoints && entry.waypoints.length > 0) return; // locomotion resource owned by active walk
     const p = entry.vrm.scene.position;
     let dx = p.x - (awayFromPos.x || 0);
     let dz = p.z - (awayFromPos.z || 0);

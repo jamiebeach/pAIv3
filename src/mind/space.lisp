@@ -364,19 +364,44 @@ context even during active conversation or notice cooldown. Zero ledger writes."
 (defparameter *room-sensation-ttl-seconds* 180)
 (defparameter *room-sensation-max* 6)
 
-(defun %record-room-sensation (kernel delta who part quality)
+(defun %record-room-sensation (kernel delta who part quality &key mover origin-class)
+  "Fold a tactile room contact into the ephemeral per-agent episode ring
+(zero ledger writes). Repeated hits from the same WHO + DELTA + PART within 15s
+aggregate into one situated episode (count, first-at, last-at, origin-class)
+matching Kimi's contact-episode aggregation pattern."
   (when (member delta '("touched" "bumped") :test #'equal)
     (let* ((aid (kernel-agent-id kernel))
            (now-s (get-universal-time))
-           (entry (list :delta delta :who (or who "someone")
-                        :part (or part "shoulder") :quality (or quality "gentle")
-                        :at now-s)))
+           (who-s (or who "someone"))
+           (part-s (or part "shoulder"))
+           (qual-s (or quality "gentle"))
+           (orig (or origin-class
+                     (cond (mover "self-generated")
+                           ((and (equal delta "bumped") (equal part-s "back")) "external-unexpected")
+                           (t "external-anticipated")))))
       (bt:with-lock-held (*room-sensations-lock*)
         (let* ((cur (gethash aid *room-sensations*))
                (fresh (remove-if (lambda (e) (> (- now-s (getf e :at)) *room-sensation-ttl-seconds*)) cur))
-               (next (cons entry fresh)))
-          (setf (gethash aid *room-sensations*)
-                (subseq next 0 (min (length next) *room-sensation-max*))))))))
+               (existing (find-if (lambda (e)
+                                    (and (equal (getf e :delta) delta)
+                                         (equal (getf e :who) who-s)
+                                         (equal (getf e :part) part-s)
+                                         (<= (- now-s (getf e :at)) 15)))
+                                  fresh)))
+          (if existing
+              (let ((merged (list :delta delta :who who-s :part part-s :quality qual-s
+                                  :mover mover :origin-class orig
+                                  :count (1+ (or (getf existing :count) 1))
+                                  :first-at (or (getf existing :first-at) (getf existing :at))
+                                  :at now-s)))
+                (setf (gethash aid *room-sensations*)
+                      (cons merged (remove existing fresh :test #'eq))))
+              (let* ((entry (list :delta delta :who who-s :part part-s :quality qual-s
+                                  :mover mover :origin-class orig
+                                  :count 1 :first-at now-s :at now-s))
+                     (next (cons entry fresh)))
+                (setf (gethash aid *room-sensations*)
+                      (subseq next 0 (min (length next) *room-sensation-max*))))))))))
 
 (defun %recent-room-sensations (kernel)
   (let* ((aid (kernel-agent-id kernel))
@@ -389,20 +414,28 @@ context even during active conversation or notice cooldown. Zero ledger writes."
     (loop for e in items
           for at-s = (getf e :at)
           for age = (max 0 (- now-s at-s))
+          for cnt = (or (getf e :count) 1)
+          for phase = (cond ((<= age 8) "active")
+                            ((<= age 20) "orienting")
+                            (t "resolved"))
+          for orig = (or (getf e :origin-class) "external-anticipated")
           for stamp = (let ((iso (iso8601 at-s)))
                         (or (ignore-errors (local-stamp kernel iso)) iso))
           for who = (getf e :who)
           for part = (getf e :part)
           for qual = (getf e :quality)
+          for mult = (if (> cnt 1) (format nil " x~d" cnt) "")
           collect (cond
+                    ((and (equal (getf e :delta) "bumped") (getf e :mover))
+                     (format nil "you bumped into ~a (~a)~a [~a, ~a] at ~a (~ds ago)" who part mult orig phase stamp age))
                     ((equal (getf e :delta) "bumped")
-                     (format nil "~a bumped your ~a at ~a (~ds ago)" who part stamp age))
+                     (format nil "~a bumped your ~a~a [~a, ~a] at ~a (~ds ago)" who part mult orig phase stamp age))
                     ((and (equal qual "brush") (equal part "hair"))
-                     (format nil "~a brushed your hair at ~a (~ds ago)" who stamp age))
+                     (format nil "~a brushed your hair~a [~a, ~a] at ~a (~ds ago)" who mult orig phase stamp age))
                     ((equal qual "tap")
-                     (format nil "~a tapped your ~a at ~a (~ds ago)" who part stamp age))
+                     (format nil "~a tapped your ~a~a [~a, ~a] at ~a (~ds ago)" who part mult orig phase stamp age))
                     (t
-                     (format nil "~a gently touched your ~a at ~a (~ds ago)" who part stamp age))))))
+                     (format nil "~a gently touched your ~a~a [~a, ~a] at ~a (~ds ago)" who part mult orig phase stamp age))))))
 
 (defun render-where-i-am (kernel &key audience)
   "Compact #02 structured 'Where I am' block with as_of stamp.
@@ -621,7 +654,7 @@ Returns NIL when seated, busy, already facing them, or speaker coords unknown."
                 (when (> (abs delta) 0.85d0)
                   want-f)))))))))
 
-(defun apply-room-reflex (kernel kind &key speaker name role wake delta x z part quality)
+(defun apply-room-reflex (kernel kind &key speaker name role wake delta x z part quality mover)
   "Write small event-driven reflexes (glance, listening posture, Stage 1 orienting)
 to her own body_state while she is in the shared room. Never moves her spot, never
 stands up a seated body, never interrupts active working/unfinished posture, and
@@ -705,7 +738,7 @@ never writes the ledger or calls a model."
              (ignore-errors
                (emit-percept kernel "room" "sensed" delta
                              :subject gaze-target :salience salience))
-             (%record-room-sensation kernel delta (or clean-name clean-speaker "someone") part quality)
+             (%record-room-sensation kernel delta (or clean-name clean-speaker "someone") part quality :mover mover)
              (when (and glance-on (not busy-work))
                (let* ((sx (or (obj-get b "x") 0d0))
                       (sz (or (obj-get b "z") 0d0))
