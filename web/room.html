@@ -497,6 +497,9 @@ import { pushFifoToast } from './room-3d-core.js';
         }).catch(() => {});
         updateNavControls();
       },
+      onRenderedState: (residents) => {
+        call('rendered', { residents }).catch(() => {});
+      },
       onViewModeChange: (isFp) => updateNavControls(isFp),
     });
     window.roomStage = stage;

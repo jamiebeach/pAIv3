@@ -104,6 +104,10 @@
 (defvar *room-member-bodies-lock* (bt:make-lock "room-member-bodies"))
 (defvar *room-member-bodies* (make-hash-table :test #'equal)
   "Ephemeral RAM cache of each present peer's last fetched public body object.")
+(defvar *room-rendered-bodies-lock* (bt:make-lock "room-rendered-bodies"))
+(defvar *room-rendered-bodies* (make-hash-table :test #'equal)
+  "Ephemeral RAM cache of what the 3D room view actually drew per present resident:
+member -> hash-table of spot, posture, x, z, facing, at. Zero ledger writes.")
 (defvar *room-operator-body-lock* (bt:make-lock "room-operator-body"))
 (defvar *room-operator-body* nil
   "Plist (:spot :x :z :facing :posture :gaze) for the operator's live room pose.")
@@ -128,7 +132,9 @@
   (when (room-present-p kernel member)
     (if (equal member +room-operator+)
         (bt:with-lock-held (*room-operator-body-lock*) (setf *room-operator-body* nil))
-        (bt:with-lock-held (*room-member-bodies-lock*) (remhash member *room-member-bodies*)))
+        (progn
+          (bt:with-lock-held (*room-member-bodies-lock*) (remhash member *room-member-bodies*))
+          (bt:with-lock-held (*room-rendered-bodies-lock*) (remhash member *room-rendered-bodies*))))
     (append! kernel "room.left" (obj "member" member "why" why))
     (%room-arrival kernel member "left"))
   (obj "status" "left"))
@@ -145,6 +151,8 @@ kernel that stopped answering leaves no frozen body behind."
   (when (eq t (setting kernel "room.serve"))
     (let ((cutoff (iso8601 (- (now) (setting kernel "room.gone_after_seconds")))))
       (dolist (row (sql-rows (kernel-db kernel) "SELECT member FROM room_presence WHERE seen_at<?1 LIMIT 50" cutoff))
+        (bt:with-lock-held (*room-member-bodies-lock*) (remhash (first row) *room-member-bodies*))
+        (bt:with-lock-held (*room-rendered-bodies-lock*) (remhash (first row) *room-rendered-bodies*))
         (append! kernel "room.left" (obj "member" (first row) "why" "gone"))
         (%room-arrival kernel (first row) "left")))))
 
@@ -510,11 +518,25 @@ where, not what it says. Reading one is a deliberate act (read_note)."
          (body (if (equal member +room-operator+)
                    (%room-operator-body-obj)
                    (bt:with-lock-held (*room-member-bodies-lock*)
-                     (gethash member *room-member-bodies*)))))
+                     (gethash member *room-member-bodies*))))
+         (rendered (unless (equal member +room-operator+)
+                     (bt:with-lock-held (*room-rendered-bodies-lock*)
+                       (gethash member *room-rendered-bodies*)))))
     (when (hash-table-p body)
       (dolist (k '("spot" "x" "z" "facing" "posture"))
         (let ((v (obj-get body k)))
           (when v (setf (gethash k entry) v)))))
+    ;; Prefer rendered world (x, z, facing) from the 3D view when available so
+    ;; residents sharing a spot (e.g. worktable/couch) have true separation
+    ;; instead of collapsing to dist=0.0m on the spot base point (Honest Rendering).
+    (when (hash-table-p rendered)
+      (dolist (k '("x" "z" "facing"))
+        (let ((v (obj-get rendered k)))
+          (when (realp v) (setf (gethash k entry) v))))
+      (let ((rs (obj-get rendered "spot"))
+            (rp (obj-get rendered "posture")))
+        (when (stringp rs) (setf (gethash "rendered_spot" entry) rs))
+        (when (stringp rp) (setf (gethash "rendered_posture" entry) rp))))
     entry))
 
 (defun room-state (kernel member)
@@ -852,6 +874,74 @@ over /room/heard kind=\"sensed\" delta=\"bumped\" (zero ledger writes in room)."
                       :cooldown 4)
     (obj "status" "bumped" "target" target "part" clean-part)))
 
+(defun %round2 (v)
+  (/ (round (* (coerce v 'double-float) 100.0d0)) 100.0d0))
+
+(defun %rendered-changed-p (prev spot posture x z facing)
+  (or (not (hash-table-p prev))
+      (not (equal (obj-get prev "spot") spot))
+      (not (equal (obj-get prev "posture") posture))
+      (let ((px (obj-get prev "x")) (pz (obj-get prev "z")))
+        (or (not (realp px)) (not (realp pz))
+            (> (sqrt (+ (expt (- x px) 2) (expt (- z pz) 2))) 0.08d0)))
+      (let ((pf (obj-get prev "facing")))
+        (and (realp facing)
+             (or (not (realp pf))
+                 (> (abs (atan (sin (- facing pf)) (cos (- facing pf)))) 0.25d0))))))
+
+(defun room-report-rendered (kernel residents)
+  "Receive event-driven rendered pose reports from the 3D room view (Honest
+Rendering, Piece 1). Validates closed tokens and bounded finite numbers, caches
+in *room-rendered-bodies* (RAM only, zero ledger writes), and pushes kind=\"rendered\"
+to each resident whose drawn pose changed beyond threshold."
+  (unless (room-present-p kernel +room-operator+)
+    (%room-refuse "You are not in ~a; join first." (setting kernel "room.name")))
+  (let* ((spots (mapcar #'first (cdr (assoc "commons" pai-v3.mind:*places* :test #'equal))))
+         (items (if (listp residents) (subseq residents 0 (min 32 (length residents))) '()))
+         (updated '()))
+    (dolist (item items)
+      (when (hash-table-p item)
+        (let* ((member (obj-get item "member"))
+               (raw-spot (obj-get item "spot"))
+               (clean-spot (and (stringp raw-spot)
+                                (find (string-trim " " raw-spot) spots :test #'string-equal)))
+               (raw-posture (obj-get item "posture"))
+               (clean-posture (and (stringp raw-posture)
+                                   (member (string-downcase (string-trim " " raw-posture))
+                                           '("standing" "sitting") :test #'equal)
+                                   (string-downcase (string-trim " " raw-posture))))
+               (raw-x (obj-get item "x"))
+               (raw-z (obj-get item "z"))
+               (raw-f (obj-get item "facing")))
+          (when (and (stringp member) (plusp (length member))
+                     (not (equal member +room-operator+))
+                     (room-present-p kernel member)
+                     clean-spot clean-posture
+                     (realp raw-x) (realp raw-z))
+            (let* ((rx (%round2 (%clamp-coord raw-x -2.5d0 2.5d0 0.0d0)))
+                   (rz (%round2 (%clamp-coord raw-z -2.5d0 2.5d0 0.0d0)))
+                   (rf (if (realp raw-f) (%round2 raw-f) 0.0d0))
+                   (at (now-iso8601))
+                   (changed
+                     (bt:with-lock-held (*room-rendered-bodies-lock*)
+                       (let ((prev (gethash member *room-rendered-bodies*)))
+                         (when (%rendered-changed-p prev clean-spot clean-posture rx rz rf)
+                           (setf (gethash member *room-rendered-bodies*)
+                                 (obj "spot" clean-spot "posture" clean-posture
+                                      "x" rx "z" rz "facing" rf "at" at))
+                           t)))))
+              (when changed
+                (push member updated)
+                (%room-deliver-logged
+                 *room-deliver* kernel member
+                 (obj "kind" "rendered"
+                      "room" (setting kernel "room.name")
+                      "spot" clean-spot
+                      "posture" clean-posture
+                      "x" rx "z" rz "facing" rf
+                      "at" at))))))))
+    (obj "status" "ok" "updated" (nreverse updated))))
+
 (defun %room-operator-asset (file)
   "Strict allowlist for the operator's own room avatar assets: model.vrm and empty wearing.json."
   (cond
@@ -1007,6 +1097,8 @@ makes it a place to leave notes too."
            (reply 200 (room-operator-bump k
                                           :target (obj-get args "target")
                                           :part (obj-get args "part"))))
+          ((string= path "/api/room/rendered")
+           (reply 200 (room-report-rendered k (obj-get args "residents"))))
           ((string= path "/api/room/say") (reply 200 (room-say k +room-operator+ (obj-get args "text"))))
           ((string= path "/api/room/read-note") (reply 200 (room-read-note k +room-operator+ (obj-get args "note_id"))))
           ((string= path "/api/room/note")

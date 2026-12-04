@@ -164,7 +164,7 @@ object) :at (universal time) :age (seconds)."
 
 (define-receptor "perceptor"
   :sense "interoception"
-  :kinds (("decision" "somatic-only" "escalate"))
+  :kinds (("decision" "somatic-only" "escalate" "resolved-without-model" "expired"))
   :retention-seconds 21600
   :habituation-seconds 0)
 
@@ -173,7 +173,9 @@ object) :at (universal time) :age (seconds)."
 (defvar *perceptors* (make-hash-table :test 'equal))
 (defvar *perceptor-last-escalate-lock* (bt:make-lock "perceptor-last-escalate"))
 (defvar *perceptor-last-escalate* (make-hash-table :test 'equal)
-  "Key (list agent-id perceptor-name) -> universal-time (from NOW) of last :escalate.")
+  "Key (list agent-id perceptor-name) -> universal-time (from NOW) of last :escalate.
+Kept in ephemeral RAM only: a restart clears it, so the next event is treated as
+first after a quiet spell.")
 
 (defun register-perceptor (name receptor &key (window-seconds 60) (cooldown-seconds 15)
                                            (habituate-after 2) pattern-fn decide-fn)
@@ -284,15 +286,30 @@ receptor, and returns (values decision reason features) where decision is
                             :numbers (obj "count" (or (getf features :same-count) 1))))
             (values final-dec final-reason features)))))))
 
-(defun perceptor-decision-counts (kernel &key name (since-seconds 86400))
-  "Count :somatic-only vs :escalate decisions recorded in percepts_recent over
-the last SINCE-SECONDS (default 24h), optionally narrowed to perceptor NAME."
+(defun record-perceptor-outcome (kernel name code)
+  "Record a non-model scratch outcome (\"resolved-without-model\" or \"expired\")
+on the \"perceptor\" receptor without adding separate counters or ledger events."
+  (when (member code '("resolved-without-model" "expired") :test #'equal)
+    (ignore-errors
+      (emit-percept kernel "perceptor" "decision" code
+                    :subject (%normalize-percept-subject name)
+                    :salience 0.2d0))))
+
+(defun perceptor-decision-counts (kernel &key name (since-seconds 21600))
+  "Count :somatic-only, :escalate, :resolved-without-model, and :expired records
+in percepts_recent over the last SINCE-SECONDS (default 21600s = 6h, matching
+the \"perceptor\" receptor's +PERCEPT-RETENTION-SECONDS+ retention window),
+optionally narrowed to perceptor NAME."
   (let* ((cutoff (iso8601 (- (now) (max 1 since-seconds))))
          (rows (sql-rows (kernel-db kernel)
                          "SELECT code, count(*) FROM percepts_recent WHERE receptor='perceptor' AND kind='decision' AND at>=?1 AND (?2 IS NULL OR subject=?2) GROUP BY code"
                          cutoff name))
-         (som 0) (esc 0))
+         (som 0) (esc 0) (res 0) (exp 0))
     (dolist (r rows)
       (cond ((equal (first r) "somatic-only") (setf som (or (second r) 0)))
-            ((equal (first r) "escalate") (setf esc (or (second r) 0)))))
-    (obj "somatic_only" som "escalate" esc "total" (+ som esc))))
+            ((equal (first r) "escalate") (setf esc (or (second r) 0)))
+            ((equal (first r) "resolved-without-model") (setf res (or (second r) 0)))
+            ((equal (first r) "expired") (setf exp (or (second r) 0)))))
+    (obj "somatic_only" som "escalate" esc
+         "resolved_without_model" res "expired" exp
+         "total" (+ som esc))))

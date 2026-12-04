@@ -670,6 +670,15 @@ surprising, or post-quiet-spell contact."
                                                         parsed))
                  (format nil "somatic-only: ~a" reason))
                (progn
+                 (unless (eq t (obj-get parsed "mover"))
+                   (let ((ep-id (pai-v3.mind::%latest-room-episode-id kernel)))
+                     (when ep-id
+                       (ignore-errors
+                         (pai-v3.mind::%open-room-question
+                          kernel ep-id
+                          :kind "contact-intent"
+                          :decision "observe-or-resume"
+                          :who (or (obj-get parsed "name") (obj-get parsed "actor")))))))
                  (request-thought kernel "noticing"
                                   (format nil "~a ~a~%~%~a"
                                           +room-notice-prefix+ (%room-change-words parsed) +room-notice-guidance+)

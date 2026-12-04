@@ -358,28 +358,53 @@ ahead, ahead-left, ahead-right, left, right, or behind."
 
 (defvar *room-sensations-lock* (bt:make-lock "room-sensations"))
 (defvar *room-sensations* (make-hash-table :test #'equal)
-  "Ephemeral per-agent ring of recent room tactile sensations (touched/bumped)
+  "Ephemeral per-agent ring of recent room tactile episodes (touched/bumped)
 shown in :where-i-am so residents always see recent contact in their turn
 context even during active conversation or notice cooldown. Zero ledger writes.")
+(defvar *room-episode-seq* (make-hash-table :test #'equal)
+  "Ephemeral per-agent monotonic episode counter (e1, e2, ...).")
 (defparameter *room-sensation-ttl-seconds* 180)
 (defparameter *room-sensation-max* 6)
+(defparameter *room-open-question-ttl-seconds* 120
+  "Seconds a scratch open question stays open before lazy expiry on ingest/render.")
+
+(defun %expire-room-questions-locked (aid now-s)
+  "Lazily expire any :open scratch questions past :expires-at (nothing ticks;
+expiry never wakes a thought). Must be called under *room-sensations-lock*.
+Returns number of newly expired questions."
+  (let ((expired 0))
+    (dolist (e (gethash aid *room-sensations*))
+      (let ((oq (getf e :open-question)))
+        (when (and oq (eq (getf oq :status) :open)
+                   (>= now-s (or (getf oq :expires-at) 0)))
+          (setf (getf oq :status) :expired)
+          (incf expired))))
+    expired))
+
+(defun %record-expired-questions (kernel count)
+  (dotimes (i (or count 0))
+    (declare (ignore i))
+    (record-perceptor-outcome kernel "tactile" "expired")))
 
 (defun %record-room-sensation (kernel delta who part quality &key mover origin-class)
   "Fold a tactile room contact into the ephemeral per-agent episode ring
 (zero ledger writes). Repeated hits from the same WHO + DELTA + PART within 15s
-aggregate into one situated episode (count, first-at, last-at, origin-class)
-matching Kimi's contact-episode aggregation pattern."
+aggregate into one situated episode (id, count, first-at, last-at, origin-class).
+Returns the episode id (e.g. \"e1\")."
   (when (member delta '("touched" "bumped") :test #'equal)
     (let* ((aid (kernel-agent-id kernel))
-           (now-s (get-universal-time))
+           (now-s (now))
            (who-s (or who "someone"))
            (part-s (or part "shoulder"))
            (qual-s (or quality "gentle"))
            (orig (or origin-class
                      (cond (mover "self-generated")
                            ((and (equal delta "bumped") (equal part-s "back")) "external-unexpected")
-                           (t "external-anticipated")))))
+                           (t "external-anticipated"))))
+           (expired 0)
+           (ep-id nil))
       (bt:with-lock-held (*room-sensations-lock*)
+        (setf expired (%expire-room-questions-locked aid now-s))
         (let* ((cur (gethash aid *room-sensations*))
                (fresh (remove-if (lambda (e) (> (- now-s (getf e :at)) *room-sensation-ttl-seconds*)) cur))
                (existing (find-if (lambda (e)
@@ -389,19 +414,101 @@ matching Kimi's contact-episode aggregation pattern."
                                          (<= (- now-s (getf e :at)) 15)))
                                   fresh)))
           (if existing
-              (let ((merged (list :delta delta :who who-s :part part-s :quality qual-s
-                                  :mover mover :origin-class orig
-                                  :count (1+ (or (getf existing :count) 1))
-                                  :first-at (or (getf existing :first-at) (getf existing :at))
-                                  :at now-s)))
+              (let* ((id (or (getf existing :id)
+                             (format nil "e~d" (incf (gethash aid *room-episode-seq* 0)))))
+                     (merged (list :id id :delta delta :who who-s :part part-s :quality qual-s
+                                   :mover mover :origin-class orig
+                                   :open-question (getf existing :open-question)
+                                   :count (1+ (or (getf existing :count) 1))
+                                   :first-at (or (getf existing :first-at) (getf existing :at))
+                                   :at now-s)))
                 (setf (gethash aid *room-sensations*)
-                      (cons merged (remove existing fresh :test #'eq))))
-              (let* ((entry (list :delta delta :who who-s :part part-s :quality qual-s
+                      (cons merged (remove existing fresh :test #'eq))
+                      ep-id id))
+              (let* ((id (format nil "e~d" (incf (gethash aid *room-episode-seq* 0))))
+                     (entry (list :id id :delta delta :who who-s :part part-s :quality qual-s
                                   :mover mover :origin-class orig
+                                  :open-question nil
                                   :count 1 :first-at now-s :at now-s))
                      (next (cons entry fresh)))
                 (setf (gethash aid *room-sensations*)
-                      (subseq next 0 (min (length next) *room-sensation-max*))))))))))
+                      (subseq next 0 (min (length next) *room-sensation-max*))
+                      ep-id id)))))
+      (%record-expired-questions kernel expired)
+      ep-id)))
+
+(defun %latest-room-episode-id (kernel)
+  "Return the most recent tactile episode id for KERNEL, or NIL."
+  (bt:with-lock-held (*room-sensations-lock*)
+    (let ((first-ep (first (gethash (kernel-agent-id kernel) *room-sensations*))))
+      (and first-ep (getf first-ep :id)))))
+
+(defun %open-room-question (kernel episode-id &key (kind "contact-intent") (decision "observe-or-resume") who ttl)
+  "Attach a scratch open-question decision pointer to EPISODE-ID (never called on
+:somatic-only episodes; never wakes a thought; never replaces concern raising)."
+  (when (and (stringp episode-id) (plusp (length episode-id)))
+    (let* ((aid (kernel-agent-id kernel))
+           (now-s (now))
+           (life (max 5 (or ttl *room-open-question-ttl-seconds*)))
+           (expired 0)
+           (opened nil))
+      (bt:with-lock-held (*room-sensations-lock*)
+        (setf expired (%expire-room-questions-locked aid now-s))
+        (let ((ep (find episode-id (gethash aid *room-sensations*) :key (lambda (e) (getf e :id)) :test #'equal)))
+          (when (and ep (null (getf ep :open-question)))
+            (let ((oq (list :id (format nil "oq:~a:~a" episode-id kind)
+                            :episode-id episode-id
+                            :kind kind
+                            :decision decision
+                            :who (or who (getf ep :who))
+                            :status :open
+                            :opened-at now-s
+                            :expires-at (+ now-s life))))
+              (setf (getf ep :open-question) oq
+                    opened oq)))))
+      (%record-expired-questions kernel expired)
+      opened)))
+
+(defun %resolve-room-questions (kernel &key who speaker)
+  "Cheaply resolve matching :open scratch questions (e.g. on subsequent speech
+from WHO/SPEAKER or when she calls look) without invoking a model. Records
+\"resolved-without-model\" on the \"perceptor\" receptor."
+  (let* ((aid (kernel-agent-id kernel))
+         (now-s (now))
+         (expired 0)
+         (resolved 0))
+    (bt:with-lock-held (*room-sensations-lock*)
+      (setf expired (%expire-room-questions-locked aid now-s))
+      (dolist (e (gethash aid *room-sensations*))
+        (let ((oq (getf e :open-question)))
+          (when (and oq (eq (getf oq :status) :open)
+                     (or (and (null who) (null speaker))
+                         (and (stringp who) (string-equal who (or (getf oq :who) "")))
+                         (and (stringp speaker) (string-equal speaker (or (getf oq :who) "")))))
+            (setf (getf oq :status) :resolved)
+            (incf resolved)))))
+    (%record-expired-questions kernel expired)
+    (dotimes (i resolved)
+      (declare (ignore i))
+      (record-perceptor-outcome kernel "tactile" "resolved-without-model"))
+    resolved))
+
+(defun %active-room-questions (kernel)
+  "Return currently :open (unexpired) scratch questions for KERNEL, newest first.
+Lazily expires any overdue questions on read without waking a thought."
+  (let ((aid (kernel-agent-id kernel))
+        (now-s (now))
+        (expired 0)
+        (open '()))
+    (bt:with-lock-held (*room-sensations-lock*)
+      (setf expired (%expire-room-questions-locked aid now-s))
+      (setf open
+            (loop for e in (gethash aid *room-sensations*)
+                  for oq = (getf e :open-question)
+                  when (and oq (eq (getf oq :status) :open))
+                    collect oq)))
+    (%record-expired-questions kernel expired)
+    open))
 
 ;;; What the room drew (v3-byw.14; the operator, Aria and Angel, 2026-12-04).
 ;;; The room reports how it actually drew her body. When that differs from her
@@ -473,13 +580,17 @@ else NIL."
 
 (defun %recent-room-sensations (kernel)
   (let* ((aid (kernel-agent-id kernel))
-         (now-s (get-universal-time))
+         (now-s (now))
+         (expired 0)
          (items (bt:with-lock-held (*room-sensations-lock*)
+                  (setf expired (%expire-room-questions-locked aid now-s))
                   (let* ((cur (gethash aid *room-sensations*))
                          (fresh (remove-if (lambda (e) (> (- now-s (getf e :at)) *room-sensation-ttl-seconds*)) cur)))
                     (setf (gethash aid *room-sensations*) fresh)
                     fresh))))
+    (%record-expired-questions kernel expired)
     (loop for e in items
+          for ep-id = (getf e :id)
           for at-s = (getf e :at)
           for age = (max 0 (- now-s at-s))
           for cnt = (or (getf e :count) 1)
@@ -493,17 +604,18 @@ else NIL."
           for part = (getf e :part)
           for qual = (getf e :quality)
           for mult = (if (> cnt 1) (format nil " x~d" cnt) "")
+          for tag = (if ep-id (format nil "~a, ~a, ~a" ep-id orig phase) (format nil "~a, ~a" orig phase))
           collect (cond
                     ((and (equal (getf e :delta) "bumped") (getf e :mover))
-                     (format nil "you bumped into ~a (~a)~a [~a, ~a] at ~a (~ds ago)" who part mult orig phase stamp age))
+                     (format nil "you bumped into ~a (~a)~a [~a] at ~a (~ds ago)" who part mult tag stamp age))
                     ((equal (getf e :delta) "bumped")
-                     (format nil "~a bumped your ~a~a [~a, ~a] at ~a (~ds ago)" who part mult orig phase stamp age))
+                     (format nil "~a bumped your ~a~a [~a] at ~a (~ds ago)" who part mult tag stamp age))
                     ((and (equal qual "brush") (equal part "hair"))
-                     (format nil "~a brushed your hair~a [~a, ~a] at ~a (~ds ago)" who mult orig phase stamp age))
+                     (format nil "~a brushed your hair~a [~a] at ~a (~ds ago)" who mult tag stamp age))
                     ((equal qual "tap")
-                     (format nil "~a tapped your ~a~a [~a, ~a] at ~a (~ds ago)" who part mult orig phase stamp age))
+                     (format nil "~a tapped your ~a~a [~a] at ~a (~ds ago)" who part mult tag stamp age))
                     (t
-                     (format nil "~a gently touched your ~a~a [~a, ~a] at ~a (~ds ago)" who part mult orig phase stamp age))))))
+                     (format nil "~a gently touched your ~a~a [~a] at ~a (~ds ago)" who part mult tag stamp age))))))
 
 (defun render-where-i-am (kernel &key audience)
   "Compact #02 structured 'Where I am' block with as_of stamp.
@@ -551,6 +663,10 @@ resets her own body back to home cleanly (failure invariant)."
                                            (temp temp))))))
                       (door (or (let ((d (obj-get state "door"))) (and (stringp d) d)) "open"))
                       (present-raw (or (obj-get state "present") '()))
+                      (self-entry (find-if (lambda (e)
+                                             (and (hash-table-p e)
+                                                  (equal self-id (obj-get e "member"))))
+                                           present-raw))
                       (others (remove-if (lambda (e)
                                            (and (hash-table-p e)
                                                 (equal self-id (obj-get e "member"))))
@@ -558,9 +674,13 @@ resets her own body back to home cleanly (failure invariant)."
                       (operator-present (some (lambda (e) (equal "operator" (%member-role e))) present-raw))
                       (notes (or (obj-get state "notes") '()))
                       (objects (obj-get state "objects"))
-                      (sx (or (obj-get b "x") 0d0))
-                      (sz (or (obj-get b "z") 0d0))
-                      (sf (let ((f (obj-get b "facing"))) (if (realp f) f 0d0))))
+                      (sx (or (and self-entry (realp (obj-get self-entry "x")) (obj-get self-entry "x"))
+                              (obj-get b "x") 0d0))
+                      (sz (or (and self-entry (realp (obj-get self-entry "z")) (obj-get self-entry "z"))
+                              (obj-get b "z") 0d0))
+                      (sf (let ((f (or (and self-entry (realp (obj-get self-entry "facing")) (obj-get self-entry "facing"))
+                                       (obj-get b "facing"))))
+                            (if (realp f) f 0d0))))
                  (with-output-to-string (o)
                    (format o "place: ~a | as_of: ~a~@[ | light: ~a~]~@[ | outside: ~a~] | door: ~a | operator_present: ~a~%"
                            room-name stamp light outside door (if operator-present "true" "false"))
@@ -570,6 +690,13 @@ resets her own body back to home cleanly (failure invariant)."
                    (let ((contacts (%recent-room-sensations kernel)))
                      (when contacts
                        (format o "recent_contact: ~{~a~^; ~}~%" contacts)))
+                   (let ((oqs (%active-room-questions kernel)))
+                     (when oqs
+                       (let ((top (first oqs))
+                             (more (1- (length oqs))))
+                         (format o "open_question: ~a ~a decision=~a status=open~:[~; other_questions=~d~]~%"
+                                 (getf top :episode-id) (getf top :kind) (getf top :decision)
+                                 (plusp more) more))))
                    (when (or (room-audience-p audience) (not (equal audience "operator")))
                      (format o "audience_boundary: You are in a shared room~:[ (operator is not here)~; (operator is present alongside peers)~]. Operator-private details stay private to the operator.~%"
                              operator-present))
@@ -677,6 +804,7 @@ a verified timestamp, room name, speaker name and structural role (operator|peer
                                   (and (stringp facing) (plusp (length facing)) facing)
                                   text)))
              (%visit-note-participant kernel +shared-room-place+ who :spoken t)
+             (%resolve-room-questions kernel :who who :speaker speaker)
              (emit-percept kernel "room" "heard" "said" :subject (%room-token (or speaker who)) :salience 0.7d0)
              (receive-turn kernel :channel "room" :audience +shared-room-audience+
                            :speaker who :text stamped :origin origin))))
@@ -1256,8 +1384,10 @@ line so the vision model has grounded identities and distances alongside pixels.
                                    (%room-glance-into-thought kernel thought-id (obj-get res "image_data") "your own eyes"
                                                               (format nil "A look around the shared room~@[ toward the ~a~]" toward)))))
                         (if id
-                            (format nil "You look~@[ toward the ~a~]. What you see is in front of you at your next step: the room as it is now, from where you stand (a glance, not archived).~@[~%~a~]~@[~%(You asked to look at ~a, but it is not something in the room you can turn toward, so this is what is in front of you.)~]"
-                                    toward in-view-line (and at (not toward) at))
+                            (progn
+                              (%resolve-room-questions kernel)
+                              (format nil "You look~@[ toward the ~a~]. What you see is in front of you at your next step: the room as it is now, from where you stand (a glance, not archived).~@[~%~a~]~@[~%(You asked to look at ~a, but it is not something in the room you can turn toward, so this is what is in front of you.)~]"
+                                      toward in-view-line (and at (not toward) at)))
                             "You looked, but the picture could not be kept in view.")))))))))
 
 (define-tool "pin_to_board"

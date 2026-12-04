@@ -1045,4 +1045,48 @@ for every signed call, which the stub answers."
         (is (= 1 (records "body.render_agreed")))
         (is (null (line)) "and the line clears")))))
 
+(deftest room-report-rendered-pushes-deltas-and-updates-present-coords
+  ;; Honest Rendering Piece 1 (server half): validates closed tokens + bounded
+  ;; numbers, suppresses below-threshold repeats, pushes kind="rendered" to each
+  ;; changed resident, overlays rendered (x, z) onto room-state present, and
+  ;; clears cache on room-leave.
+  (with-room (k pushed)
+    (clrhash pai-v3.api::*room-rendered-bodies*)
+    (pai-v3.api::room-join k pai-v3.api::+room-operator+)
+    (pai-v3.api::room-join k "alpha")
+    (pai-v3.api::room-join k "beta")
+    (setf pushed nil)
+    (let ((r1 (pai-v3.api::room-report-rendered
+               k (list (obj "member" "alpha" "spot" "worktable" "posture" "sitting"
+                            "x" -0.784d0 "z" 0.751d0 "facing" 1.571d0)
+                       (obj "member" "beta" "spot" "worktable" "posture" "sitting"
+                            "x" 0.782d0 "z" 0.749d0 "facing" -1.571d0)
+                       ;; Invalid posture token is silently ignored
+                       (obj "member" "alpha" "spot" "worktable" "posture" "floating prose"
+                            "x" 0.0d0 "z" 0.0d0)))))
+      (is (equal '("alpha" "beta") (obj-get r1 "updated")))
+      (is (= 2 (length pushed)) "pushed kind=rendered to both changed residents")
+      (let ((p-alpha (cdr (find "alpha" pushed :key #'car :test #'equal))))
+        (is (equal "rendered" (obj-get p-alpha "kind")))
+        (is (equal "worktable" (obj-get p-alpha "spot")))
+        (is (equal "sitting" (obj-get p-alpha "posture")))
+        (is (= -0.78d0 (obj-get p-alpha "x")))))
+    ;; Sub-threshold repeat pushes nothing (event-driven, never per frame)
+    (setf pushed nil)
+    (let ((r2 (pai-v3.api::room-report-rendered
+               k (list (obj "member" "alpha" "spot" "worktable" "posture" "sitting"
+                            "x" -0.77d0 "z" 0.76d0 "facing" 1.60d0)))))
+      (is (null (obj-get r2 "updated")))
+      (is (null pushed) "below-threshold repeat emits nothing"))
+    ;; room-state present carries rendered (x, z) so shared-spot residents aren't at dist=0.0m
+    (let* ((st (pai-v3.api::room-state k "alpha"))
+           (present (obj-get st "present"))
+           (ea (find "alpha" present :key (lambda (e) (obj-get e "member")) :test #'equal))
+           (eb (find "beta" present :key (lambda (e) (obj-get e "member")) :test #'equal)))
+      (is (= -0.78d0 (obj-get ea "x")))
+      (is (= 0.78d0 (obj-get eb "x"))))
+    ;; Leaving clears rendered cache
+    (pai-v3.api::room-leave k "alpha")
+    (is (null (gethash "alpha" pai-v3.api::*room-rendered-bodies*)))))
+
 (run-suite "api-room")

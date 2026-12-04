@@ -33,6 +33,7 @@ import {
   computeSystem1WalkStep,
   findRoomPath,
   classifyAvatarTouchPart,
+  diffRenderedStates,
 } from './room-3d-core.js';
 
 const IDLE_CLIPS = [
@@ -347,6 +348,7 @@ export class RoomStage {
     onAvatarTouch = null,
     onAvatarBump = null,
     onOperatorPose = null,
+    onRenderedState = null,
     onViewModeChange = null,
     operatorId = 'operator',
   }) {
@@ -358,9 +360,12 @@ export class RoomStage {
     this.onAvatarTouch = typeof onAvatarTouch === 'function' ? onAvatarTouch : null;
     this.onAvatarBump = typeof onAvatarBump === 'function' ? onAvatarBump : null;
     this.onOperatorPose = typeof onOperatorPose === 'function' ? onOperatorPose : null;
+    this.onRenderedState = typeof onRenderedState === 'function' ? onRenderedState : null;
     this.onViewModeChange = typeof onViewModeChange === 'function' ? onViewModeChange : null;
     this.operatorId = operatorId;
     this.avatars = new Map(); // memberId -> entry
+    this._lastRenderedStates = new Map(); // memberId -> last reported rendered pose
+    this._lastRenderCheckMs = 0;
     this.pinEntries = new Map(); // pinId -> { group, hitMesh, tex, key }
     this._animJsonCache = new Map(); // clipName -> Promise<json|null>
     this.raycaster = new THREE.Raycaster();
@@ -1549,6 +1554,7 @@ export class RoomStage {
       entry.badgeEl.parentNode.removeChild(entry.badgeEl);
     }
     this.avatars.delete(memberId);
+    this._lastRenderedStates.delete(memberId);
   }
 
   snapshot() {
@@ -1844,6 +1850,8 @@ export class RoomStage {
 
       // Only adopt the seated pose once arrived at the chair (stand & walk while relocating!)
       const showSeated = entry.seated && !isWalking;
+      entry._isWalking = isWalking;
+      entry._showSeated = showSeated;
       // Seated pelvis height offset (computed per-VRM so feet touch floor cleanly)
       const seatY = showSeated ? entry.seatDrop : 0;
       root.position.y += (seatY - root.position.y) * Math.min(1, dt * 5);
@@ -1938,6 +1946,33 @@ export class RoomStage {
           } else {
             entry.badgeEl.style.display = 'none';
           }
+        }
+      }
+    }
+
+    // Honest rendering (Piece 1): report what was actually drawn per settled
+    // resident only when spot, posture, world (x, z), or facing changes beyond
+    // threshold. Checked at most once every 600ms, never per frame.
+    if (this.onRenderedState && now - this._lastRenderCheckMs >= 600) {
+      this._lastRenderCheckMs = now;
+      const current = [];
+      for (const entry of this.avatars.values()) {
+        if (!entry.vrm || entry.memberId === this.operatorId || entry._isWalking) continue;
+        const p = entry.vrm.scene.position;
+        current.push({
+          member: entry.memberId,
+          spot: nearestCommonsSpot(p.x, p.z),
+          posture: entry._showSeated ? 'sitting' : 'standing',
+          x: p.x,
+          z: p.z,
+          facing: entry.vrm.scene.rotation.y,
+        });
+      }
+      if (current.length) {
+        const { changes, nextMap } = diffRenderedStates(this._lastRenderedStates, current);
+        if (changes.length) {
+          this._lastRenderedStates = nextMap;
+          this.onRenderedState(changes);
         }
       }
     }

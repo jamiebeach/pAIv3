@@ -564,6 +564,7 @@
         (is (equal "approached" (getf p :code)) "closed-token scratch percept recorded in percepts_recent")))
     ;; Tactile sensations (touched & bumped) surface in :where-i-am recent_contact with zero ledger writes
     (clrhash pai-v3.mind::*room-sensations*)
+    (clrhash pai-v3.mind::*room-episode-seq*)
     (let ((*room-state-fn* (lambda (kk) (declare (ignore kk))
                              (obj "you_are_here" t "room" "commons" "present" (list) "notes" (list)))))
       (pai-v3.mind:apply-room-reflex k "sensed" :speaker "operator" :name "Operator" :role "operator"
@@ -576,11 +577,11 @@
                                      :delta "bumped" :part "shoulder" :quality "bump" :mover t)
       (let ((block (render-where-i-am k :audience +shared-room-audience+)))
         (is (search "recent_contact:" block) "recent_contact line rendered in :where-i-am")
-        (is (search "Operator gently touched your shoulder x2 [external-anticipated, active]" block)
-            "repeated touches within 15s aggregate into one episode with count, origin, and phase")
+        (is (search "Operator gently touched your shoulder x2 [e1, external-anticipated, active]" block)
+            "repeated touches within 15s aggregate into one episode with stable id, count, origin, and phase")
         (is (search "Operator bumped your front" block))
-        (is (search "you bumped into Beta (shoulder) [self-generated, active]" block)
-            "self-generated mover bump carries efference origin class"))
+        (is (search "you bumped into Beta (shoulder) [e3, self-generated, active]" block)
+            "self-generated mover bump carries stable id and efference origin class"))
       ;; Line-split :where-i-am slot never drops recent_contact even when pins exceed slot budget
       (let* ((huge-pins (loop for i from 1 to 12
                               collect (obj "pin_id" (format nil "pin-~d" i) "kind" "photo" "name" "Operator"
@@ -610,5 +611,54 @@
         (dolist (action '("list" "note" "satisfy" "retire"))
           (is (search "only raise" (%invoke k tid "concern" (obj "action" action "id" "x" "text" "t")))
               (format nil "~a is refused in the room" action)))))))
+
+(deftest scratch-open-question-lifecycle-and-rendered-separation
+  ;; Kimi Step 1 + Angel's dist=0.0m catch:
+  ;; 1) Scratch open question renders in :where-i-am, resolves cheaply on speech
+  ;;    (recording resolved-without-model), and expires lazily without waking a thought.
+  ;; 2) Rendered (x, z) on present entries gives true separation on a shared spot.
+  (with-clock
+    (with-temp-kernel (k)
+      (clrhash pai-v3.mind::*room-sensations*)
+      (clrhash pai-v3.mind::*room-episode-seq*)
+      (set-body-pose k :place +shared-room-place+ :spot "worktable" :posture "sitting")
+      (let* ((self-id (kernel-agent-id k))
+             (*room-state-fn*
+               (lambda (kk)
+                 (declare (ignore kk))
+                 (obj "you_are_here" t "room" "commons"
+                      "present" (list (obj "member" self-id "name" "Self" "role" "peer"
+                                           "spot" "worktable" "x" -0.78d0 "z" 0.75d0 "facing" 1.57d0)
+                                      (obj "member" "p-aria" "name" "Aria" "role" "peer"
+                                           "spot" "worktable" "x" 0.78d0 "z" 0.75d0 "facing" -1.57d0))
+                      "notes" (list)))))
+        (let ((ep1 (pai-v3.mind::%record-room-sensation k "bumped" "Aria" "back" "bump")))
+          (is (equal "e1" ep1) "assigns stable episode id")
+          (pai-v3.mind::%open-room-question k ep1 :who "Aria" :ttl 60)
+          (let ((block (render-where-i-am k :audience +shared-room-audience+)))
+            (is (search "open_question: e1 contact-intent decision=observe-or-resume status=open" block)
+                "renders focused open_question line")
+            (is (search "dist=1.6m" block)
+                "uses rendered positions for shared-spot separation instead of dist=0.0m"))
+          ;; Speech from Aria resolves the scratch open question without a model call
+          (record-room-heard k :room "commons" :kind "said" :speaker "p-aria" :role "peer"
+                               :name "Aria" :text "Sorry, clipped your chair!")
+          (let ((block2 (render-where-i-am k :audience +shared-room-audience+)))
+            (is (null (search "open_question:" block2)) "resolved question is omitted from :where-i-am"))
+          (let ((counts (perceptor-decision-counts k :name "tactile")))
+            (is (= 1 (obj-get counts "resolved_without_model")) "records resolved-without-model"))
+          ;; A second open question expires lazily on render without waking any thought
+          (let ((ep2 (pai-v3.mind::%record-room-sensation k "touched" "Operator" "shoulder" "gentle")))
+            (pai-v3.mind::%open-room-question k ep2 :who "Operator" :ttl 30)
+            (is (= 1 (length (pai-v3.mind::%active-room-questions k))))))
+        ;; Advance clock past 30s TTL -> lazy expiry on render, zero thoughts created
+        (incf *t* 45)
+        (let ((thoughts-before (sql-value (kernel-db k) "SELECT count(*) FROM thoughts"))
+              (block3 (render-where-i-am k :audience +shared-room-audience+)))
+          (is (null (search "open_question:" block3)) "expired question is omitted from :where-i-am")
+          (is (= thoughts-before (sql-value (kernel-db k) "SELECT count(*) FROM thoughts"))
+              "expiry never wakes a thought")
+          (let ((counts (perceptor-decision-counts k :name "tactile")))
+            (is (= 1 (obj-get counts "expired")) "records expired on perceptor receptor")))))))
 
 (run-suite "mind-space")

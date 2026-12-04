@@ -867,3 +867,40 @@ export function findRoomPath(start, goal, { seated = false } = {}) {
   }
   return smooth;
 }
+
+/**
+ * Event-driven diff of what the 3D renderer actually drew per resident
+ * (Honest Rendering, Piece 1). Emits an entry only when spot or posture
+ * changes, or when rendered world (x, z) shifts beyond posThreshold (0.08m)
+ * or facing shifts beyond facingThreshold (0.25 rad). Never per frame.
+ */
+export function diffRenderedStates(prevMap, currentList, { posThreshold = 0.08, facingThreshold = 0.25 } = {}) {
+  const nextMap = new Map(prevMap instanceof Map ? prevMap : []);
+  const changes = [];
+  for (const item of Array.isArray(currentList) ? currentList : []) {
+    if (!item || typeof item.member !== 'string' || !item.member) continue;
+    const x = Number.isFinite(item.x) ? Math.round(item.x * 100) / 100 : 0;
+    const z = Number.isFinite(item.z) ? Math.round(item.z * 100) / 100 : 0;
+    const facing = Number.isFinite(item.facing) ? Math.round(item.facing * 100) / 100 : 0;
+    const posture = item.posture === 'sitting' ? 'sitting' : 'standing';
+    const spot = (typeof item.spot === 'string' && COMMONS_SPOTS[item.spot])
+      ? item.spot
+      : nearestCommonsSpot(x, z);
+    const prev = nextMap.get(item.member);
+    const posDelta = prev ? Math.hypot(x - prev.x, z - prev.z) : Infinity;
+    const angDelta = prev
+      ? Math.abs(Math.atan2(Math.sin(facing - prev.facing), Math.cos(facing - prev.facing)))
+      : Infinity;
+    const changed = !prev
+      || prev.spot !== spot
+      || prev.posture !== posture
+      || posDelta > posThreshold
+      || angDelta > facingThreshold;
+    if (changed) {
+      const snap = { member: item.member, spot, posture, x, z, facing };
+      nextMap.set(item.member, snap);
+      changes.push(snap);
+    }
+  }
+  return { changes, nextMap };
+}

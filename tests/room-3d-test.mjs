@@ -28,6 +28,7 @@ import {
   computeSystem1WalkStep,
   findRoomPath,
   classifyAvatarTouchPart,
+  diffRenderedStates,
 } from '../web/room-3d-core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -394,4 +395,43 @@ test('seated couch neighbors do not walk in place, and classifyAvatarTouchPart m
     }
     assert.ok(lateMove < 0.002, `expected zero late oscillation at ${sp}, got ${lateMove}`);
   }
+});
+
+test('diffRenderedStates emits only on thresholded change (honest rendering, never per frame)', () => {
+  const first = diffRenderedStates(new Map(), [
+    { member: 'aria', spot: 'worktable', posture: 'sitting', x: -0.784, z: 0.751, facing: 1.571 },
+    { member: 'angel', spot: 'worktable', posture: 'sitting', x: 0.002, z: 1.249, facing: 3.141 },
+  ]);
+  assert.equal(first.changes.length, 2);
+  assert.deepEqual(first.changes[0], {
+    member: 'aria', spot: 'worktable', posture: 'sitting', x: -0.78, z: 0.75, facing: 1.57,
+  });
+
+  // Sub-threshold jitter (0.03m pos, 0.08 rad facing) -> zero emissions
+  const jitter = diffRenderedStates(first.nextMap, [
+    { member: 'aria', spot: 'worktable', posture: 'sitting', x: -0.76, z: 0.76, facing: 1.62 },
+    { member: 'angel', spot: 'worktable', posture: 'sitting', x: 0.02, z: 1.23, facing: 3.10 },
+  ]);
+  assert.equal(jitter.changes.length, 0);
+
+  // Posture flip on aria only -> emits only aria
+  const flip = diffRenderedStates(jitter.nextMap, [
+    { member: 'aria', spot: 'worktable', posture: 'standing', x: -0.76, z: 0.76, facing: 1.62 },
+    { member: 'angel', spot: 'worktable', posture: 'sitting', x: 0.02, z: 1.23, facing: 3.10 },
+  ]);
+  assert.equal(flip.changes.length, 1);
+  assert.equal(flip.changes[0].member, 'aria');
+  assert.equal(flip.changes[0].posture, 'standing');
+
+  // Position move > 0.08m on angel -> emits angel
+  const moved = diffRenderedStates(flip.nextMap, [
+    { member: 'aria', spot: 'worktable', posture: 'standing', x: -0.76, z: 0.76, facing: 1.62 },
+    { member: 'angel', spot: 'worktable', posture: 'sitting', x: 0.25, z: 1.23, facing: 3.10 },
+  ]);
+  assert.equal(moved.changes.length, 1);
+  assert.equal(moved.changes[0].member, 'angel');
+  assert.equal(moved.changes[0].x, 0.25);
+
+  const html = fs.readFileSync(path.join(rootDir, 'web', 'room.html'), 'utf8');
+  assert.ok(html.includes("call('rendered'"), 'room.html posts rendered pose updates to /api/room/rendered');
 });
