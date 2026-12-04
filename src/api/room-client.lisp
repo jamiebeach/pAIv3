@@ -395,9 +395,11 @@ she is in it."
 (defparameter +room-notice-prefix+ pai-v3.mind::*room-notice-prefix*)
 
 (defparameter +room-notice-guidance+
-  "This is a perception, not a message: no one has said anything to you. You have already turned toward it. If it seems to want something (a greeting, a question, noticing them), you may say one short thing with say_in_room, or look with look. If something here needs checking that you cannot do now (a name that seems wrong, a pattern across several moments), raise it with concern (kind follow-up) and look into it later in a thought of your own; do not settle it here. Most moments need nothing; if so, call stay_quiet with a short reason."
+  "This is a perception, not a message: no one has said anything to you. You have already turned toward it. If it seems to want something (a greeting, a question, noticing them), you may say one short thing with say_in_room, or look with look. This quick thought may acknowledge that something happened; it does not explain why. Anything about your own state needs the tool that owns it read in this thought, or say you will check. If something needs checking that you cannot do now (a name that seems wrong, a pattern across several moments), raise it with concern (kind follow-up) and let a thought of your own settle it; do not settle it here. Most moments need nothing; if so, call stay_quiet with a short reason."
   "What a noticing thought started by a room change is told (Angel, 2026-12-04: a
-quick thought hands what it cannot settle to a full one).")
+quick thought hands what it cannot settle to a full one; Angel, Aria and Specter:
+the read-the-owning-tool habit is written here, not left to memory, and a notice
+says that, not why).")
 (defvar *room-glance-last-lock* (bt:make-lock "room-glance-last"))
 (defvar *room-glance-last* (make-hash-table :test #'equal)
   "Agent-id -> last universal-time a jev 'glance' verdict triggered a render.")
