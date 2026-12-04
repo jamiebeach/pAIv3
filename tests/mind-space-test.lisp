@@ -593,4 +593,22 @@
         (is (search "recent_contact:" all) "recent_contact survives tight :where-i-am token budget")
         (is (search "audience_boundary:" all) "audience_boundary survives tight :where-i-am token budget")))))
 
+
+(deftest a-concern-can-be-raised-from-the-room-and-nothing-more
+  ;; Angel, 2026-12-04: a quick noticing thought hands what it cannot settle to a full one.
+  (with-clock
+    (with-temp-kernel (k)
+      (let* ((tool (gethash "concern" pai-v3.mind::*tools*))
+             (tid (request-thought k "noticing" "Senses (room): Beta bumped your shoulder"
+                                   :audience +shared-room-audience+ :channel "room"))
+             (thought (thought-row k tid)))
+        (is (pai-v3.mind::tool-available-p tool thought) "concern is offered in a room thought")
+        (is (search "Raised " (%invoke k tid "concern" (obj "action" "raise" "kind" "follow-up"
+                                                            "question" "The bump named Beta, who was sitting still: was the name right?"
+                                                            "rationale" "a mislabel seen in a quick thought")))
+            "a follow-up is raised for a thought of her own")
+        (dolist (action '("list" "note" "satisfy" "retire"))
+          (is (search "only raise" (%invoke k tid "concern" (obj "action" action "id" "x" "text" "t")))
+              (format nil "~a is refused in the room" action)))))))
+
 (run-suite "mind-space")

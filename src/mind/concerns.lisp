@@ -231,9 +231,17 @@ note (id, text: progress so far; optional next_look_at: UTC YYYY-MM-DDTHH:MM:SSZ
 empty string to clear the wait, omitted to keep it), satisfy (id, text: what I found), retire (id, text: why I am
 letting it go). Raising a question I already hold reinforces it. Open concerns are capped, so I
 raise what matters, and close what is done. A wait written only in text does not schedule it.
-next_look_at extends the global revisit minimum; it never shortens it."
+next_look_at extends the global revisit minimum; it never shortens it.
+In the shared room only raise is allowed: it hands a question to a thought of my own later (a quick noticing
+thought that cannot settle something, a name that seems wrong, a pattern across several moments), and my
+concerns are not read out where others can hear."
   :summary "Keep track of what I mean to look into in quiet time."
-  :available '("operator" "coding-agent")
+  ;; The shared room too, raise only (Angel, 2026-12-04: a slim noticing thought
+  ;; that sees a mislabel must be able to hand it to a full thought rather than
+  ;; answer and close it). As with work_docket from the room, listing or closing
+  ;; would read her concerns out to the room.
+  :available '("operator" "coding-agent" "room:commons")
+  :core '("noticing")
   :parameters (obj "type" "object"
                    "properties" (obj "action" (obj "type" "string" "enum" (list "raise" "list" "note" "satisfy" "retire"))
                                      "id" (obj "type" "string") "question" (obj "type" "string")
@@ -245,8 +253,12 @@ next_look_at extends the global revisit minimum; it never shortens it."
                                      "predicted_value" (obj "type" "number"))
                    "required" (list "action"))
   :run (lambda (kernel thought-id args)
-         (let ((action (obj-get args "action")) (id (obj-get args "id")))
+         (let* ((action (obj-get args "action")) (id (obj-get args "id"))
+                (thought (and thought-id (ignore-errors (thought-row kernel thought-id))))
+                (in-room (and thought (room-audience-p (getf thought :audience)))))
            (cond
+             ((and in-room (not (equal action "raise")))
+              "In the shared room you can only raise a concern; list, note and close it in a thought of your own.")
              ((equal action "raise")
               (let ((question (obj-get args "question")))
                 (if (not (and (stringp question) (< 0 (length question) 501)))

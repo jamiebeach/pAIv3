@@ -393,6 +393,11 @@ she is in it."
   :description "Least time between two noticing thoughts started by direct physical contact (touch or bump) in the shared room.")
 
 (defparameter +room-notice-prefix+ pai-v3.mind::*room-notice-prefix*)
+
+(defparameter +room-notice-guidance+
+  "This is a perception, not a message: no one has said anything to you. You have already turned toward it. If it seems to want something (a greeting, a question, noticing them), you may say one short thing with say_in_room, or look with look. If something here needs checking that you cannot do now (a name that seems wrong, a pattern across several moments), raise it with concern (kind follow-up) and look into it later in a thought of your own; do not settle it here. Most moments need nothing; if so, call stay_quiet with a short reason."
+  "What a noticing thought started by a room change is told (Angel, 2026-12-04: a
+quick thought hands what it cannot settle to a full one).")
 (defvar *room-glance-last-lock* (bt:make-lock "room-glance-last"))
 (defvar *room-glance-last* (make-hash-table :test #'equal)
   "Agent-id -> last universal-time a jev 'glance' verdict triggered a render.")
@@ -658,8 +663,8 @@ surprising, or post-quiet-spell contact."
                  (format nil "somatic-only: ~a" reason))
                (progn
                  (request-thought kernel "noticing"
-                                  (format nil "~a ~a~%~%This is a perception, not a message: no one has said anything to you. You have already turned toward it. If it seems to want something (a greeting, a question, noticing them), you may say one short thing with say_in_room, or look with look. Most moments need nothing; if so, call stay_quiet with a short reason."
-                                          +room-notice-prefix+ (%room-change-words parsed))
+                                  (format nil "~a ~a~%~%~a"
+                                          +room-notice-prefix+ (%room-change-words parsed) +room-notice-guidance+)
                                   :audience pai-v3.mind:+shared-room-audience+ :channel "room")
                  nil)))))
       (t
@@ -693,8 +698,8 @@ surprising, or post-quiet-spell contact."
                     "jev: glanced"))))
            (t
             (request-thought kernel "noticing"
-                             (format nil "~a ~a~%~%This is a perception, not a message: no one has said anything to you. You have already turned toward it. If it seems to want something (a greeting, a question, noticing them), you may say one short thing with say_in_room, or look with look. Most moments need nothing; if so, call stay_quiet with a short reason."
-                                     +room-notice-prefix+ (%room-change-words parsed))
+                             (format nil "~a ~a~%~%~a"
+                                     +room-notice-prefix+ (%room-change-words parsed) +room-notice-guidance+)
                              :audience pai-v3.mind:+shared-room-audience+ :channel "room")
             nil)))))))
 
