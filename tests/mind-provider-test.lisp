@@ -347,4 +347,21 @@
         (is (and (integerp (obj-get p "first_content_ms")) (>= (obj-get p "first_content_ms") (obj-get p "ttft_ms")))
             "first_content_ms is >= ttft_ms")))))
 
+
+(deftest a-profile-reasoning-budget-applies-to-every-request
+  ;; the operator, 2026-12-04: a quick route turns thinking off; an image keeps its own cap.
+  (with-temp-kernel (k)
+    (let* ((sent '())
+           (p (make-provider-profile :name "local" :base-url "http://fake" :model "m1" :local t :secret nil
+                                     :reasoning-budget 0 :image-reasoning-budget 400
+                                     :transport (lambda (url headers body &key stream-fn timeout allow-private)
+                                                  (declare (ignore url headers stream-fn timeout allow-private))
+                                                  (push (json-parse body) sent)
+                                                  (values 200 nil (ok-body "Oh."))))))
+      (complete k p (user "a bump"))
+      (is (eql 0 (obj-get (first sent) "reasoning_budget_tokens")) "no thinking")
+      (is (eq :false (obj-get (obj-get (first sent) "chat_template_kwargs") "enable_thinking")) "and the template is told so")
+      (complete k p (list (obj "role" "user" "content" (list (obj "type" "image_url" "image_url" (obj "url" "data:image/png;base64,AAAA"))))))
+      (is (eql 400 (obj-get (first sent) "reasoning_budget_tokens")) "an image keeps its own cap"))))
+
 (run-suite "mind-provider")

@@ -86,9 +86,11 @@ thinking can go to a local model while docket work and concerns stay on the
 stronger one (the operator, 2026-11-30: a trial on Specter)."
   (let ((origin (getf thought :origin))
         (routes (setting kernel "llm.routes")))
-    (if (and (stringp origin) (hash-table-p routes) (obj-get routes origin))
-        origin
-        (%purpose thought))))
+    (cond ((and (hash-table-p routes) (obj-get routes "room-noticing") (room-notice-thought-p thought))
+           "room-noticing")       ; a touch or bump wants a quick answer (the operator, 2026-12-04)
+          ((and (stringp origin) (hash-table-p routes) (obj-get routes origin))
+           origin)
+          (t (%purpose thought)))))
 
 (defparameter *step-text-limit* 12000
   "Characters per recorded step part; longer text is split, never cut (I9).")

@@ -1320,4 +1320,28 @@ perception says someone is present, keeping every request it was sent."
         (pai-v3.mind::chat-pause-tick k)
         (is (= 1 (pauses)) "and not once the chat has gone cold")))))
 
+
+(deftest a-room-notice-takes-the-room-noticing-route-and-slim-context
+  ;; the operator, 2026-12-04: touches and bumps are many; a slim payload on a fast route.
+  (with-temp-kernel (k)
+    (let ((pai-v3.mind::*thought-provider* nil) (op (obj "principal_type" "operator")))
+      (change-setting k "llm.profiles"
+                      (list (obj "name" "main" "base_url" "https://a.example/v1" "model" "big")
+                            (obj "name" "quick" "base_url" "http://box/v1" "model" "fast" "local" t "reasoning_budget" 0))
+                      :origin op)
+      (flet ((model (reason &key (audience +shared-room-audience+) (origin "noticing"))
+               (let ((th (thought-row k (request-thought k origin reason :audience audience))))
+                 (pai-v3.mind::provider-profile-model (pai-v3.mind::%consult-profile k th '())))))
+        (change-setting k "llm.routes" (obj "default" (list (obj "profile" "main"))) :origin op)
+        (is (equal "big" (model "Senses (room): Aria bumped your back")) "no route set: unchanged")
+        (change-setting k "llm.routes" (obj "default" (list (obj "profile" "main"))
+                                            "room-noticing" (list (obj "profile" "quick")))
+                        :origin op)
+        (is (equal "fast" (model "Senses (room): Aria bumped your back")) "a room notice takes its route")
+        (is (equal "big" (model "Someone said hello")) "other room noticing does not")
+        (is (equal "big" (model "Senses (room): x" :audience "operator")) "nor noticing outside the room")
+        (is (equal "big" (model "Senses (room): x" :origin "responding")) "nor a reply in the room")
+        (is (eql 0 (pai-v3.mind::provider-profile-reasoning-budget (pai-v3.mind::profile-for k "room-noticing" nil)))
+            "the route's thinking budget is read")))))
+
 (run-suite "mind-thought")

@@ -87,6 +87,20 @@ by default in outside-content-p and %screened-source-p."
   "Every stimulus is considered privately; communication is a separate phase."
   (and thought (not (getf thought :communicating))))
 
+(defparameter *room-notice-prefix* "Senses (room):"
+  "How a noticing thought started by a room change begins its reason.")
+
+(defun room-notice-thought-p (thought)
+  "Whether THOUGHT is a noticing thought started by a room change (a touch, a
+bump, someone arriving): a perception, answered with the slim room-noticing
+context and, when set, its own route (the operator, 2026-12-04)."
+  (and thought
+       (equal (getf thought :origin) "noticing")
+       (room-audience-p (getf thought :audience))
+       (let ((r (getf thought :reason)))
+         (and (stringp r) (>= (length r) (length *room-notice-prefix*))
+              (string= *room-notice-prefix* r :end2 (length *room-notice-prefix*))))))
+
 (defun thought-reading-audience (thought)
   "Private cognition reads as the pAI; room thoughts and communication use recipient permissions."
   (cond ((null thought) nil)

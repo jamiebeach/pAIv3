@@ -21,6 +21,7 @@
   (all-tools nil)                         ; give every tool, not the core set and describe_tool
   (reasoning nil)                         ; passed through, e.g. {"max_tokens": 4000}: bounds thinking so a reply has room
   (image-reasoning-budget nil)            ; a local llama.cpp server: thinking tokens allowed on a request that carries an image
+  (reasoning-budget nil)                  ; a local llama.cpp server: thinking tokens allowed on every request; 0 = no thinking
   (providers nil)                         ; OpenRouter provider slugs to use, in order, and no others (operator, 2026-11-23)
   (microusd-per-1k-prompt 0) (microusd-per-1k-completion 0)  ; when no reported cost
   (transport #'http-transport))
@@ -238,10 +239,17 @@ Other servers (a local model) are sent no provider field at all."
 operator, 2026-12-03: a look at a camera frame thought for 10-30 s on the
 local model; capped, not turned off). llama.cpp ends the thinking at the
 budget with the note, so the answer still comes."
-  (let ((budget (provider-profile-image-reasoning-budget profile)))
-    (when (and (integerp budget) (>= budget 0) (%messages-with-image-p messages))
-      (setf (gethash "reasoning_budget_tokens" body) budget
-            (gethash "reasoning_budget_message" body) (format nil "~%Enough looking; time to answer.~%"))))
+  (let ((budget (provider-profile-image-reasoning-budget profile))
+        (always (provider-profile-reasoning-budget profile)))
+    (cond ((and (integerp budget) (>= budget 0) (%messages-with-image-p messages))
+           (setf (gethash "reasoning_budget_tokens" body) budget
+                 (gethash "reasoning_budget_message" body) (format nil "~%Enough looking; time to answer.~%")))
+          ;; A route that answers quickly (room noticing, the operator 2026-12-04)
+          ;; caps or turns off thinking on every request.
+          ((and (integerp always) (>= always 0))
+           (setf (gethash "reasoning_budget_tokens" body) always)
+           (when (zerop always)
+             (setf (gethash "chat_template_kwargs" body) (obj "enable_thinking" :false))))))
   body)
 
 (defun %system-first (messages)

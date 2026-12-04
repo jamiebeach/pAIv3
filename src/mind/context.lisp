@@ -125,6 +125,18 @@ render audited content safe for every audience. Unreviewed sources default to op
           (:clock      :max 240   :source :clock        :title "Now")
           (:turn       :max 420   :source :turn         :title "Before you answer")))   ; the room rule (2026-12-03: +what is not offered here)
 
+(define-context-profile "room-noticing"
+  ;; A noticing thought started by a room change (a touch, a bump, an arrival):
+  ;; a perception wanting a quick answer or none, so who she is, how she is,
+  ;; where she is and the last of the talk; no summary, activity, recollection
+  ;; (the operator, 2026-12-04: the full room-turn was ~11k tokens and 10-15 s).
+  :slots ((:myself     :max 120   :source :myself       :title "About me, lately")
+          (:dialogue   :max 1200  :source :dialogue     :title "Conversation" :order :oldest-first :as-messages t)
+          (:state      :max 300   :source :state        :title "How I am")
+          (:where-i-am :max 500   :source :where-i-am   :title "Where I am")
+          (:clock      :max 240   :source :clock        :title "Now")
+          (:turn       :max 420   :source :turn         :title "Before you answer")))
+
 (define-context-profile "communication-review"
   :slots ((:clock :max 240 :source :clock :title "Now")))
 ;; A candidate is the input to this review, not an invitation to retrieve or
@@ -584,6 +596,7 @@ for every step of one thought, so the task does not change under it.")
                                  (dialogue-turn-text kernel (getf thought :source-event-id)))))
         (assemble-context kernel
                           (cond ((getf thought :communicating) "communication-review")
+                                ((room-notice-thought-p thought) "room-noticing")
                                 ((room-audience-p reading) "room-turn")
                                 (responding "operator-turn")
                                 (t "private-cognition"))

@@ -386,7 +386,7 @@ she is in it."
   :type :integer :min 0 :max 3600 :default 15 :group "Senses"
   :description "Least time between two noticing thoughts started by direct physical contact (touch or bump) in the shared room.")
 
-(defparameter +room-notice-prefix+ "Senses (room):")
+(defparameter +room-notice-prefix+ pai-v3.mind::*room-notice-prefix*)
 (defvar *room-glance-last-lock* (bt:make-lock "room-glance-last"))
 (defvar *room-glance-last* (make-hash-table :test #'equal)
   "Agent-id -> last universal-time a jev 'glance' verdict triggered a render.")
