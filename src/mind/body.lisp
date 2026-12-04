@@ -24,7 +24,7 @@
 (defparameter *places*
   '(("home" . (("centre" 0.0d0 0.0d0) ("window" -1.2d0 -0.6d0) ("desk" 1.1d0 -0.4d0)
                ("chair" 0.9d0 0.6d0 :seat) ("shelf" -0.9d0 0.8d0)))
-    ("commons" . (("centre" 0.0d0 -0.55d0) ("worktable" 0.0d0 1.18d0 :seat)
+    ("commons" . (("centre" 0.0d0 -0.95d0) ("worktable" 0.0d0 1.18d0 :seat)
                   ("window" -1.4d0 0.8d0) ("bookshelf" 0.2d0 -1.45d0)
                   ("couch" -1.60d0 -0.85d0 :seat) ("coffee_table" -0.95d0 -0.85d0)
                   ("bulletin_board" -1.28d0 -1.55d0) ("christmas_tree" 1.35d0 -1.25d0)
@@ -170,6 +170,9 @@ next changes, or null), and the anchor."
                                        posture "walking" gaze "waypoint")
                                  (until arrive) (return)))
                               (t (setf facing (atan (- tx x) (- tz z)) spot to x tx z tz)))))))   ; it faces the way it came
+          ;; Physical invariant: cannot remain "sitting" at a spot that has no :seat.
+          (when (and (equal posture "sitting") (not (member :seat (%spot place spot))))
+            (setf posture "standing"))
           (destructuring-bind (face strength) (%face (obj-get anchor "valence"))
             (obj "activity" activity "detail" (obj-get anchor "detail")
                  "place" place "spot" (if (equal posture "walking") :null spot)
@@ -218,10 +221,15 @@ happened, if it is told late). Returns T when it wrote."
     (unless (and (equal activity (obj-get current "activity")) (equal detail (obj-get current "detail")))
       (let* ((spot (let ((s (obj-get current "spot"))) (if (stringp s) s (obj-get (body-anchor-of current) "spot"))))
              (cur-anchor (body-anchor-of current))
+             (cur-place (obj-get current "place"))
+             (raw-posture (let ((p (obj-get cur-anchor "posture"))) (and (stringp p) p)))
+             (clean-posture (if (and (equal raw-posture "sitting") (not (member :seat (%spot cur-place spot))))
+                                "standing"
+                                raw-posture))
              (anchor (make-body-anchor :activity activity :detail (and (stringp detail) detail)
-                                       :place (obj-get current "place") :spot spot
+                                       :place cur-place :spot spot
                                        :facing (obj-get current "facing")
-                                       :posture (let ((p (obj-get cur-anchor "posture"))) (and (stringp p) p))
+                                       :posture clean-posture
                                        :gaze (let ((g (obj-get cur-anchor "gaze"))) (and (stringp g) g))
                                        :since at
                                        :feeling (body-feeling kernel at)
@@ -253,7 +261,10 @@ the existing anchor's start time so gaze-only reflexes never reset \"for\"."
                             (activity nil)
                             (t (let ((d (obj-get current "detail"))) (and (stringp d) d)))))
          (next-facing (or facing (obj-get current "facing") 0d0))
-         (next-posture (or posture (and (not place-changed) (let ((p (obj-get cur-anchor "posture"))) (and (stringp p) p)))))
+         (raw-posture (or posture (and (not place-changed) (let ((p (obj-get cur-anchor "posture"))) (and (stringp p) p)))))
+         (next-posture (if (and (equal raw-posture "sitting") (not (member :seat (%spot next-place next-spot))))
+                           "standing"
+                           raw-posture))
          (next-gaze (or gaze (and (not place-changed) (let ((g (obj-get cur-anchor "gaze"))) (and (stringp g) g)))))
          (next-wearing (or wearing (obj-get cur-anchor "wearing") ""))
          (next-since (if (and preserve-since
