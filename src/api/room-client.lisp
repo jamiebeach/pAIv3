@@ -383,7 +383,7 @@ she is in it."
   :type :integer :min 0 :max 3600 :default 45 :group "Senses"
   :description "Least time between two quiet room glances triggered by the fast room sense gate (jev).")
 (define-setting "perception.room_contact_cooldown_seconds"
-  :type :integer :min 0 :max 3600 :default 30 :group "Senses"
+  :type :integer :min 0 :max 3600 :default 15 :group "Senses"
   :description "Least time between two noticing thoughts started by direct physical contact (touch or bump) in the shared room.")
 
 (defparameter +room-notice-prefix+ "Senses (room):")
@@ -546,7 +546,10 @@ Returns \"ignore\", \"glance\", or \"notice\" (defaults to \"notice\" when disab
       ((not (%room-notice-worthy-p parsed)) "not a change for a thought")
       ((%room-notice-blocked kernel :bypass-quiet contact-p :contact contact-p))
       (t
-       (let ((decision (%room-sense-judge kernel parsed)))
+       ;; Direct physical contact (touched/bumped) is already gated by the contact
+       ;; cooldown and her own allow-list, so skip the extra jev round-trip and
+       ;; start the noticing thought directly for lower latency.
+       (let ((decision (if contact-p "notice" (%room-sense-judge kernel parsed))))
          (cond
            ((equal decision "ignore")
             (ignore-errors
