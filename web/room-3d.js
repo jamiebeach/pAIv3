@@ -799,12 +799,55 @@ export class RoomStage {
       if (!activeIds.has(id)) this.unmountAvatar(id);
     }
 
-    // Group occupants by spot so multiple avatars at one spot fan out cleanly.
+    // Group non-operator occupants by spot so residents fan out cleanly without the
+    // free-coordinate operator stealing a chair index or causing musical chairs.
     const bySpot = new Map();
+    let opPosForSeats = null;
     for (const row of list) {
+      if (row.member === this.operatorId) {
+        const opEntry = this.avatars.get(this.operatorId);
+        if (opEntry && opEntry.vrm) {
+          opPosForSeats = { x: opEntry.vrm.scene.position.x, z: opEntry.vrm.scene.position.z };
+        } else if (row.body && Number.isFinite(row.body.x) && Number.isFinite(row.body.z)) {
+          opPosForSeats = { x: row.body.x, z: row.body.z };
+        }
+        continue;
+      }
       const sp = (row.body && typeof row.body.spot === 'string' && row.body.spot) || 'centre';
       if (!bySpot.has(sp)) bySpot.set(sp, []);
       bySpot.get(sp).push(row.member);
+    }
+
+    // For discrete chair spots (worktable), assign residents to free chairs not
+    // occupied by the operator, keeping each resident's existing chair stable.
+    const worktableSeats = COMMONS_SPOTS.worktable && COMMONS_SPOTS.worktable.seats;
+    const assignedWorktableSeat = new Map();
+    if (worktableSeats && bySpot.has('worktable')) {
+      const wtIds = [...bySpot.get('worktable')].sort();
+      const taken = new Set();
+      if (opPosForSeats) {
+        worktableSeats.forEach((s, i) => {
+          if (Math.hypot(s.x - opPosForSeats.x, s.z - opPosForSeats.z) < 0.50) taken.add(i);
+        });
+      }
+      // Pass 1: preserve any resident's currently occupied chair if still free
+      for (const id of wtIds) {
+        const cur = this.avatars.get(id);
+        if (cur && Number.isInteger(cur._chairIdx) && !taken.has(cur._chairIdx)) {
+          assignedWorktableSeat.set(id, cur._chairIdx);
+          taken.add(cur._chairIdx);
+        }
+      }
+      // Pass 2: assign remaining residents to the first available free chair
+      for (const id of wtIds) {
+        if (assignedWorktableSeat.has(id)) continue;
+        let pick = 0;
+        for (let i = 0; i < worktableSeats.length; i++) {
+          if (!taken.has(i)) { pick = i; break; }
+        }
+        assignedWorktableSeat.set(id, pick);
+        taken.add(pick);
+      }
     }
 
     // Mount new arrivals and update targets for every present avatar.
@@ -814,15 +857,29 @@ export class RoomStage {
       let entry = this.avatars.get(id);
       const body = row.body && typeof row.body === 'object' ? row.body : {};
       const spot = (typeof body.spot === 'string' && body.spot) || 'centre';
-      const anchor = resolveSpotAnchor(spot, bySpot.get(spot) || [id], id, body);
+      let anchor = resolveSpotAnchor(spot, bySpot.get(spot) || [id], id, body);
+      if (spot === 'worktable' && assignedWorktableSeat.has(id) && worktableSeats) {
+        const sIdx = assignedWorktableSeat.get(id);
+        const s = worktableSeats[sIdx];
+        const standingExplicit = body && body.posture === 'standing';
+        anchor = {
+          x: s.x,
+          z: s.z,
+          facing: !standingExplicit ? s.facing : (Number.isFinite(body.facing) ? body.facing : s.facing),
+          seat: true,
+          chairIdx: sIdx,
+        };
+      }
 
       if (!entry) {
         entry = this._createEntry(id, row.name || id, anchor, body);
+        if (Number.isInteger(anchor.chairIdx)) entry._chairIdx = anchor.chairIdx;
         this.avatars.set(id, entry);
         this._loadVrm(entry);
       } else {
         entry.name = row.name || entry.name;
         entry.body = body;
+        entry._chairIdx = Number.isInteger(anchor.chairIdx) ? anchor.chairIdx : null;
         const holdLocal = (id === this.operatorId) && (this.firstPerson || performance.now() < this._localMoveUntil);
         if (!holdLocal) {
           const movedTarget = Math.hypot(anchor.x - entry.targetPos.x, anchor.z - entry.targetPos.z) > 0.08;
@@ -1746,6 +1803,11 @@ export class RoomStage {
               entry._walkSettled = true;
               if (entry.waypoints) entry.waypoints.length = 0;
               entry._walkProgPos = null;
+              // Never freeze a seated resident floating in mid-air: seat her cleanly on her chair!
+              if (entry.seated && entry.memberId !== this.operatorId) {
+                root.position.x = entry.targetPos.x;
+                root.position.z = entry.targetPos.z;
+              }
             } else {
               entry._walkProgPos = { x: root.position.x, z: root.position.z };
               entry._walkProgAt = now;
@@ -1780,13 +1842,15 @@ export class RoomStage {
         }
       }
 
+      // Only adopt the seated pose once arrived at the chair (stand & walk while relocating!)
+      const showSeated = entry.seated && !isWalking;
       // Seated pelvis height offset (computed per-VRM so feet touch floor cleanly)
-      const seatY = entry.seated ? entry.seatDrop : 0;
+      const seatY = showSeated ? entry.seatDrop : 0;
       root.position.y += (seatY - root.position.y) * Math.min(1, dt * 5);
 
-      const clipDriven = this._updateLocomotionAnim(entry, isWalking, entry.seated, now);
+      const clipDriven = this._updateLocomotionAnim(entry, isWalking, showSeated, now);
       if (!clipDriven) {
-        applyIdleArms(entry.vrm, entry.seated, entry.walkBlend, entry.walkPhase, entry.idlePhase, entry.stanceA, entry.stanceB, entry.stanceMix);
+        applyIdleArms(entry.vrm, showSeated, entry.walkBlend, entry.walkPhase, entry.idlePhase, entry.stanceA, entry.stanceB, entry.stanceMix);
       }
       if (entry.mixer) entry.mixer.update(dt);
 
@@ -1795,7 +1859,7 @@ export class RoomStage {
       entry.breathPhase += dt * 1.6;
       if (!clipDriven) {
         const spine = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('spine');
-        if (spine) spine.rotation.x = (entry.seated ? 0.20 : 0) + Math.sin(entry.breathPhase) * 0.02;
+        if (spine) spine.rotation.x = (showSeated ? 0.20 : 0) + Math.sin(entry.breathPhase) * 0.02;
       }
 
       let desiredGlance = 0;
