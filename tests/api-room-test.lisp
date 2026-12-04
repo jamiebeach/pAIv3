@@ -933,4 +933,18 @@ for every signed call, which the stub answers."
         (is (not (null hit)) "live-3D operator bump delivers bumped payload to alpha")
         (is (equal "back" (obj-get (cdr hit) "part")))))))
 
+
+(deftest a-bump-leaves-a-dated-record-for-mover-and-receiver
+  ;; Angel, 2026-12-04: the recent_contact ring is ephemeral; a bump needs the touch's one-line record.
+  (with-member (k calls)
+    (let ((room (pai-v3.api::fleet-peer k "room-1")))
+      (flet ((bump (mover) (pai-v3.api::room-heard k room (obj "kind" "sensed" "delta" "bumped" "actor" "p-beta" "name" "Beta"
+                                                               "role" "peer" "part" "back" "quality" "bump" "mover" mover)))
+             (records () (mapcar (lambda (id) (obj-get (event-payload (event-by-id k id)) "outcome"))
+                                 (latest-event-ids k "room.touched" 10))))
+        (bump t)
+        (bump :false)
+        (is (equal '("bumped: they bumped into you" "bumped: you moved into them") (records))
+            "each side has its own dated record, without a thought needed")))))
+
 (run-suite "api-room")

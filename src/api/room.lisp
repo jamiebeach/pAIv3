@@ -606,7 +606,7 @@ light/weather, and passive radio headline metadata. Never anything that was said
 (defparameter *room-sense-cooldown-seconds* 8
   "Per-(observer, actor, delta) refractory cooldown in seconds.")
 
-(defun %room-sense-emit (kernel observer delta &key actor name role distance spot x z caption part quality cooldown)
+(defun %room-sense-emit (kernel observer delta &key actor name role distance spot x z caption part quality cooldown mover)
   "Push one closed-token Stage 0 delta to OBSERVER over /room/heard (cooldown-gated,
 ephemeral RAM only, never queued or written to the ledger)."
   (let* ((key (list observer actor delta))
@@ -633,6 +633,8 @@ ephemeral RAM only, never queued or written to the ledger)."
         (when (stringp caption) (setf (gethash "caption" payload) caption))
         (when (stringp part) (setf (gethash "part" payload) part))
         (when (stringp quality) (setf (gethash "quality" payload) quality))
+        ;; Whether the observer is the one who moved (a bump reaches both: v3-1gk family).
+        (when mover (setf (gethash "mover" payload) t))
         (%room-deliver-logged *room-deliver* kernel observer payload)))))
 
 (defun %room-facing-cosine (ax az af ox oz)
@@ -715,7 +717,7 @@ objects for any bumps detected. Ephemeral RAM only; zero ledger writes."
                                (%room-sense-emit kernel actor-id "bumped"
                                                  :actor obs :name obs-name :role obs-role
                                                  :distance min-d :spot (obj-get ob "spot") :x ox :z oz
-                                                 :part actor-part :quality "bump"))
+                                                 :part actor-part :quality "bump" :mover t))
                              (push (obj "with" obs "name" obs-name "part" obs-part
                                         "my_part" actor-part "x" ox "z" oz)
                                    contacts)))

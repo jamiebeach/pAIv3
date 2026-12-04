@@ -243,6 +243,16 @@ and the line reaches her only while her body is in the room."
         (let ((outcome (%record-touch kernel parsed)))
           (unless (equal outcome "felt")
             (return-from room-heard (obj "status" "sensed" "touch" outcome)))))
+      ;; A bump leaves the same one-line dated record, mover or receiver (Angel,
+      ;; 2026-12-04: the recent_contact ring is ephemeral, so a mover who does not
+      ;; think within three minutes had no record of having moved).
+      (when (and (equal kind "sensed") (equal (obj-get parsed "delta") "bumped"))
+        (ignore-errors
+         (append! kernel "room.touched"
+                  (obj "outcome" (if (eq t (obj-get parsed "mover")) "bumped: you moved into them" "bumped: they bumped into you")
+                       "by" (or (obj-get parsed "name") (obj-get parsed "actor") "someone")
+                       "part" (let ((v (obj-get parsed "part"))) (and (stringp v) (subseq v 0 (min 20 (length v)))))
+                       "quality" "bump"))))
       (when (equal kind "sensed")
         (let* ((actor (or (obj-get parsed "actor") (obj-get parsed "member")))
                (role (or (obj-get parsed "role") (if (equal actor "operator") "operator" "peer")))
