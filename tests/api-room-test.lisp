@@ -920,6 +920,17 @@ for every signed call, which the stub answers."
               (declare (ignore kk member payload))
               (obj "status" "sensed" "touch" "not let through: touch is off"))))
       (let ((res (pai-v3.api::room-operator-touch k :target "alpha" :part "hair" :quality "brush")))
-        (is (equal "not let through: touch is off" (obj-get res "touch")))))))
+        (is (equal "not let through: touch is off" (obj-get res "touch")))))
+    ;; 5. Direct live-3D operator bump route delivers delta="bumped" with exact part
+    (clrhash pai-v3.api::*room-sense-last*)
+    (setf pushed nil)
+    (let ((res (pai-v3.api::room-operator-bump k :target "alpha" :part "back")))
+      (is (equal "bumped" (obj-get res "status")))
+      (is (equal "back" (obj-get res "part")))
+      (let ((hit (find-if (lambda (p) (and (equal (car p) "alpha")
+                                           (equal (obj-get (cdr p) "delta") "bumped")))
+                          pushed)))
+        (is (not (null hit)) "live-3D operator bump delivers bumped payload to alpha")
+        (is (equal "back" (obj-get (cdr hit) "part")))))))
 
 (run-suite "api-room")

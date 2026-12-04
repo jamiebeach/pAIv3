@@ -473,6 +473,12 @@ import { pushFifoToast } from './room-3d-core.js';
           }
         }).catch(() => {});
       },
+      onAvatarBump: (hit) => {
+        call('bump', { target: hit.memberId, part: hit.part }).catch(() => {});
+        if (typeof enqueueToast === 'function') {
+          enqueueToast({ speaker: 'Room', kind: 'event', text: `Bumped into ${hit.name} (${hit.part}).` });
+        }
+      },
       onOperatorPose: (pose) => {
         call('pose', pose).then((res) => {
           if (res && Array.isArray(res.contacts) && res.contacts.length) {

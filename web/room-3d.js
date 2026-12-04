@@ -345,6 +345,7 @@ export class RoomStage {
     pinImageBase = '/api/room/pin-image',
     onPinClick = null,
     onAvatarTouch = null,
+    onAvatarBump = null,
     onOperatorPose = null,
     onViewModeChange = null,
     operatorId = 'operator',
@@ -355,6 +356,7 @@ export class RoomStage {
     this.pinImageBase = pinImageBase.replace(/\/+$/, '');
     this.onPinClick = typeof onPinClick === 'function' ? onPinClick : null;
     this.onAvatarTouch = typeof onAvatarTouch === 'function' ? onAvatarTouch : null;
+    this.onAvatarBump = typeof onAvatarBump === 'function' ? onAvatarBump : null;
     this.onOperatorPose = typeof onOperatorPose === 'function' ? onOperatorPose : null;
     this.onViewModeChange = typeof onViewModeChange === 'function' ? onViewModeChange : null;
     this.operatorId = operatorId;
@@ -429,6 +431,8 @@ export class RoomStage {
 
     // Unmistakable fading contact dots (depthTest: false so they always shine on top of meshes/clothes)
     this._contactDots = [];
+    this._opBumpState = new Map(); // memberId -> { inside: boolean, lastMs: number }
+    this._opPrevPos = null;
 
     this.atmosphereRaw = null;
     this.atmosphere = null;
@@ -1824,6 +1828,39 @@ export class RoomStage {
         this._walkMarker.material.opacity = Math.min(0.8, rem * 0.85);
         const s = 0.85 + (1 - rem) * 0.45;
         this._walkMarker.scale.set(s, s, s);
+      }
+    }
+
+    // Live exact-3D operator bump detection (matches visible ring/bench positions even when multiple peers share a spot)
+    const opEntry = this.avatars.get(this.operatorId);
+    if (opEntry && !opEntry.seated) {
+      const opPos = opEntry.vrm ? opEntry.vrm.scene.position : opEntry.targetPos;
+      if (opPos && Number.isFinite(opPos.x) && Number.isFinite(opPos.z)) {
+        const moved = this._opPrevPos ? Math.hypot(opPos.x - this._opPrevPos.x, opPos.z - this._opPrevPos.z) : 0;
+        this._opPrevPos = { x: opPos.x, z: opPos.z };
+        for (const other of this.avatars.values()) {
+          if (other === opEntry || !other.vrm) continue;
+          const p = other.vrm.scene.position;
+          const d = Math.hypot(opPos.x - p.x, opPos.z - p.z);
+          let st = this._opBumpState.get(other.memberId);
+          if (!st) { st = { inside: false, lastMs: 0 }; this._opBumpState.set(other.memberId, st); }
+          if (d > 0.64) {
+            st.inside = false;
+          } else if (d <= 0.58 && !st.inside && moved > 0.002 && (now - st.lastMs) > 4000) {
+            st.inside = true;
+            st.lastMs = now;
+            const dx = opPos.x - p.x;
+            const dz = opPos.z - p.z;
+            const f = other.vrm.scene.rotation.y || 0;
+            const len = Math.hypot(dx, dz) || 1;
+            const cos = (Math.sin(f) * dx + Math.cos(f) * dz) / len;
+            const part = cos < -0.35 ? 'back' : (cos > 0.35 ? 'front' : 'shoulder');
+            this.showMemberContact(other.memberId, part, 'bump');
+            if (this.onAvatarBump) {
+              this.onAvatarBump({ memberId: other.memberId, name: other.name || other.memberId, part });
+            }
+          }
+        }
       }
     }
 

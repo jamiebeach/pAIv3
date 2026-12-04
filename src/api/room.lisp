@@ -826,6 +826,30 @@ member) over /room/heard kind=\"sensed\" delta=\"touched\" (zero ledger writes i
         (obj "status" "touched" "target" target "part" clean-part "quality" clean-qual
              "touch" outcome)))))
 
+(defun room-operator-bump (kernel &key target part)
+  "Deliver one live 3D operator bump event to TARGET (a present fleet member)
+over /room/heard kind=\"sensed\" delta=\"bumped\" (zero ledger writes in room)."
+  (unless (room-present-p kernel +room-operator+)
+    (%room-refuse "You are not in ~a; join first." (setting kernel "room.name")))
+  (unless (and (stringp target) (plusp (length target)) (not (equal target +room-operator+)))
+    (%room-refuse "Name who you bumped into."))
+  (unless (room-present-p kernel target)
+    (%room-refuse "~a is not in ~a right now." target (setting kernel "room.name")))
+  (let* ((clean-part (let ((p (and (stringp part) (string-downcase (string-trim " " part)))))
+                       (if (member p +room-touch-parts+ :test #'equal) p "shoulder")))
+         (op-body (%room-operator-body-obj))
+         (ox (obj-get op-body "x"))
+         (oz (obj-get op-body "z")))
+    (%room-sense-emit kernel target "bumped"
+                      :actor +room-operator+
+                      :name (%room-member-name kernel +room-operator+)
+                      :role "operator"
+                      :spot (obj-get op-body "spot")
+                      :x ox :z oz
+                      :part clean-part :quality "bump"
+                      :cooldown 4)
+    (obj "status" "bumped" "target" target "part" clean-part)))
+
 (defun %room-operator-asset (file)
   "Strict allowlist for the operator's own room avatar assets: model.vrm and empty wearing.json."
   (cond
@@ -977,6 +1001,10 @@ makes it a place to leave notes too."
                                            :target (obj-get args "target")
                                            :part (obj-get args "part")
                                            :quality (obj-get args "quality"))))
+          ((string= path "/api/room/bump")
+           (reply 200 (room-operator-bump k
+                                          :target (obj-get args "target")
+                                          :part (obj-get args "part"))))
           ((string= path "/api/room/say") (reply 200 (room-say k +room-operator+ (obj-get args "text"))))
           ((string= path "/api/room/read-note") (reply 200 (room-read-note k +room-operator+ (obj-get args "note_id"))))
           ((string= path "/api/room/note")
