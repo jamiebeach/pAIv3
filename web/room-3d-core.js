@@ -2,7 +2,7 @@
 // Imported by web/room-3d.js in the browser and directly by Node unit tests.
 
 export const COMMONS_SPOTS = Object.freeze({
-  centre:    { x: 0.0,  z: -0.55, facing: 0.0,            radius: 0.75, seat: false },
+  centre:    { x: 0.0,  z: -0.95, facing: 0.0,            radius: 0.45, seat: false },
   // Table sits at (0, 0.4) width 1.35 x depth 0.78 with 4 exact chairs matching room-3d-scene.js.
   worktable: {
     x: 0.0, z: 0.4, facing: Math.PI, radius: 0.78, seat: true,
@@ -99,13 +99,14 @@ export function resolveSpotAnchor(spotName, occupantIds = [], memberId = '', bod
   }
   const angle = (idx / count) * Math.PI * 2;
   const r = base.radius || 0.72;
-  const x = base.x + Math.sin(angle) * r;
-  const z = base.z + Math.cos(angle) * r;
-  const inward = Math.atan2(base.x - x, base.z - z);
+  const rawX = base.x + Math.sin(angle) * r;
+  const rawZ = base.z + Math.cos(angle) * r;
+  const pt = base.seat ? { x: rawX, z: rawZ } : resolveObstacleCollisions(rawX, rawZ, { seated: false });
+  const inward = Math.atan2(base.x - pt.x, base.z - pt.z);
   const facing = seatedHere
     ? inward
     : (Number.isFinite(bodyCoords?.facing) ? bodyCoords.facing : inward);
-  return { x, z, facing, seat: Boolean(base.seat) };
+  return { x: pt.x, z: pt.z, facing, seat: Boolean(base.seat) };
 }
 
 /**

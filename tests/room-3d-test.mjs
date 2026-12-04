@@ -375,4 +375,9 @@ test('seated couch neighbors do not walk in place, and classifyAvatarTouchPart m
       pos = { x: st.x, z: st.z };
     }
   }
+  // Multi-occupant centre ring never places anyone inside the worktable
+  for (const id of ['alpha', 'beta', 'gamma']) {
+    const pt = resolveSpotAnchor('centre', ['alpha', 'beta', 'gamma'], id, { posture: 'standing' });
+    assert.ok(pt.z < -0.20, `centre occupant ${id} must stay north of worktable (got z=${pt.z})`);
+  }
 });

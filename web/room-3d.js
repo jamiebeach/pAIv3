@@ -828,7 +828,9 @@ export class RoomStage {
           const movedTarget = Math.hypot(anchor.x - entry.targetPos.x, anchor.z - entry.targetPos.z) > 0.08;
           entry.targetPos.set(anchor.x, 0, anchor.z);
           entry.targetFacing = anchor.facing;
-          entry.seated = body.posture === 'sitting' || (body.posture !== 'standing' && anchor.seat);
+          entry.seated = (id === this.operatorId)
+            ? body.posture === 'sitting'
+            : (anchor.seat && body.posture !== 'standing');
           entry.posture = typeof body.posture === 'string' ? body.posture : 'standing';
           if (movedTarget && entry.vrm) {
             entry.waypoints = findRoomPath(
@@ -863,7 +865,9 @@ export class RoomStage {
       badgeEl.textContent = name;
       this.labelsEl.appendChild(badgeEl);
     }
-    const seated = body.posture === 'sitting' || (body.posture !== 'standing' && anchor.seat);
+    const seated = (memberId === this.operatorId)
+      ? body.posture === 'sitting'
+      : (anchor.seat && body.posture !== 'standing');
     const startPt = seated ? { x: anchor.x, z: anchor.z } : resolveObstacleCollisions(anchor.x, anchor.z, { seated: false });
     const beam = this.running ? this._createBeamEffect(startPt.x, startPt.z) : null;
     return {
