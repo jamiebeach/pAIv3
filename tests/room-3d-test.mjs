@@ -353,7 +353,10 @@ test('seated couch neighbors do not walk in place, and classifyAvatarTouchPart m
   const pos = { x: 0, y: 0, z: 0 };
   // Facing +Z (0 rad)
   assert.deepEqual(classifyAvatarTouchPart({ x: 0, y: 1.60, z: 0 }, pos, 0), { part: 'hair', quality: 'brush' });
-  assert.deepEqual(classifyAvatarTouchPart({ x: 0.18, y: 1.32, z: 0 }, pos, 0), { part: 'shoulder', quality: 'tap' });
+  assert.deepEqual(classifyAvatarTouchPart({ x: 0, y: 1.50, z: 0.06 }, pos, 0), { part: 'head', quality: 'gentle' });
+  // High shoulder (even near jaw/neck Y) must classify as shoulder, NOT head!
+  assert.deepEqual(classifyAvatarTouchPart({ x: 0.16, y: 1.40, z: 0 }, pos, 0), { part: 'shoulder', quality: 'gentle' });
+  assert.deepEqual(classifyAvatarTouchPart({ x: 0.18, y: 1.32, z: 0 }, pos, 0), { part: 'shoulder', quality: 'gentle' });
   assert.deepEqual(classifyAvatarTouchPart({ x: 0, y: 1.15, z: -0.12 }, pos, 0), { part: 'back', quality: 'gentle' });
   assert.deepEqual(classifyAvatarTouchPart({ x: 0, y: 0.80, z: -0.12 }, pos, 0), { part: 'glutes', quality: 'gentle' });
   assert.deepEqual(classifyAvatarTouchPart({ x: 0.05, y: 0.08, z: 0.05 }, pos, 0), { part: 'foot', quality: 'tap' });

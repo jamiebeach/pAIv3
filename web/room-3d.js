@@ -648,16 +648,25 @@ export class RoomStage {
       if (hits.length && (!best || hits[0].distance < best.distance)) {
         const pt = hits[0].point;
         const head = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('head');
+        const lSh = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('leftShoulder');
+        const rSh = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('rightShoulder');
         let headY = null;
+        let shoulderY = null;
         if (head) {
           head.getWorldPosition(_tmpV);
           headY = _tmpV.y;
+        }
+        if (lSh || rSh) {
+          let sum = 0, cnt = 0;
+          if (lSh) { lSh.getWorldPosition(_tmpV); sum += _tmpV.y; cnt++; }
+          if (rSh) { rSh.getWorldPosition(_tmpV); sum += _tmpV.y; cnt++; }
+          if (cnt) shoulderY = sum / cnt;
         }
         const cls = classifyAvatarTouchPart(
           pt,
           entry.vrm.scene.position,
           entry.vrm.scene.rotation.y,
-          { seated: entry.seated, headY }
+          { seated: entry.seated, headY, shoulderY }
         );
         best = {
           distance: hits[0].distance,

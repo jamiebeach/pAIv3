@@ -709,10 +709,11 @@ export function computeSystem1WalkStep(cur, target, otherAvatars = [], dt = 0.01
  * and tactile quality for room touch sensing (hair, head, shoulder, back,
  * torso, arm, hand, glutes, hip, leg, foot).
  */
-export function classifyAvatarTouchPart(hitPoint, avatarPos, avatarFacing = 0, { seated = false, headY = null } = {}) {
-  if (!hitPoint || !avatarPos) return { part: 'shoulder', quality: 'tap' };
+export function classifyAvatarTouchPart(hitPoint, avatarPos, avatarFacing = 0, { seated = false, headY = null, shoulderY = null } = {}) {
+  if (!hitPoint || !avatarPos) return { part: 'shoulder', quality: 'gentle' };
   const relY = (hitPoint.y || 0) - (avatarPos.y || 0);
   const hHead = Number.isFinite(headY) ? (headY - (avatarPos.y || 0)) : (seated ? 1.15 : 1.48);
+  const hSh = Number.isFinite(shoulderY) ? (shoulderY - (avatarPos.y || 0)) : (hHead - 0.14);
   const dx = (hitPoint.x || 0) - (avatarPos.x || 0);
   const dz = (hitPoint.z || 0) - (avatarPos.z || 0);
   const fx = Math.sin(avatarFacing || 0);
@@ -722,10 +723,15 @@ export function classifyAvatarTouchPart(hitPoint, avatarPos, avatarFacing = 0, {
   const fwdDot = dx * fx + dz * fz;
   const sideDist = Math.abs(dx * rx + dz * rz);
 
-  if (relY >= hHead + 0.06) return { part: 'hair', quality: 'brush' };
-  if (relY >= hHead - 0.12) return { part: 'head', quality: 'gentle' };
+  if (relY >= hHead + 0.08) return { part: 'hair', quality: 'brush' };
+  // VRM head bone sits at the jaw/neck base, so check lateral shoulder band
+  // before classifying as head (fixes shoulder clicks mislabeling as head).
+  if (sideDist >= 0.09 && relY >= hSh - 0.14 && relY <= hHead + 0.02) {
+    return { part: 'shoulder', quality: 'gentle' };
+  }
+  if (relY >= hHead - 0.02 && sideDist <= 0.14) return { part: 'head', quality: 'gentle' };
   if (relY >= hHead - 0.28) {
-    if (sideDist >= 0.13) return { part: 'shoulder', quality: 'tap' };
+    if (sideDist >= 0.09) return { part: 'shoulder', quality: 'gentle' };
     return { part: fwdDot < -0.02 ? 'back' : 'torso', quality: 'gentle' };
   }
   if (relY >= hHead - 0.58) {

@@ -561,6 +561,18 @@
       (is (equal "visitor" (obj-get (body-now k) "gaze")) "head glances toward who approached")
       (is (> (abs (obj-get (body-now k) "facing")) 2.5d0) "standing torso turns toward approach behind her")
       (let ((p (first (recent-percepts k :receptor "room" :kind "sensed" :limit 1))))
-        (is (equal "approached" (getf p :code)) "closed-token scratch percept recorded in percepts_recent")))))
+        (is (equal "approached" (getf p :code)) "closed-token scratch percept recorded in percepts_recent")))
+    ;; Tactile sensations (touched & bumped) surface in :where-i-am recent_contact with zero ledger writes
+    (clrhash pai-v3.mind::*room-sensations*)
+    (let ((*room-state-fn* (lambda (kk) (declare (ignore kk))
+                             (obj "you_are_here" t "room" "commons" "present" (list) "notes" (list)))))
+      (pai-v3.mind:apply-room-reflex k "sensed" :speaker "operator" :name "Operator" :role "operator"
+                                     :delta "touched" :part "shoulder" :quality "gentle")
+      (pai-v3.mind:apply-room-reflex k "sensed" :speaker "operator" :name "Operator" :role "operator"
+                                     :delta "bumped" :part "front" :quality "bump")
+      (let ((block (render-where-i-am k :audience +shared-room-audience+)))
+        (is (search "recent_contact:" block) "recent_contact line rendered in :where-i-am")
+        (is (search "Operator gently touched your shoulder" block))
+        (is (search "Operator bumped your front" block))))))
 
 (run-suite "mind-space")

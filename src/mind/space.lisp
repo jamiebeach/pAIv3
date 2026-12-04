@@ -356,6 +356,51 @@ ahead, ahead-left, ahead-right, left, right, or behind."
       (when gaze (format o " gaze=~a" gaze))
       (when (plusp (length since)) (format o " | since=~a" since)))))
 
+(defvar *room-sensations-lock* (bt:make-lock "room-sensations"))
+(defvar *room-sensations* (make-hash-table :test #'equal)
+  "Ephemeral per-agent ring of recent room tactile sensations (touched/bumped)
+shown in :where-i-am so residents always see recent contact in their turn
+context even during active conversation or notice cooldown. Zero ledger writes.")
+(defparameter *room-sensation-ttl-seconds* 180)
+(defparameter *room-sensation-max* 6)
+
+(defun %record-room-sensation (kernel delta who part quality)
+  (when (member delta '("touched" "bumped") :test #'equal)
+    (let* ((aid (kernel-agent-id kernel))
+           (now-s (get-universal-time))
+           (entry (list :delta delta :who (or who "someone")
+                        :part (or part "shoulder") :quality (or quality "gentle")
+                        :at now-s)))
+      (bt:with-lock-held (*room-sensations-lock*)
+        (let* ((cur (gethash aid *room-sensations*))
+               (fresh (remove-if (lambda (e) (> (- now-s (getf e :at)) *room-sensation-ttl-seconds*)) cur))
+               (next (cons entry fresh)))
+          (setf (gethash aid *room-sensations*)
+                (subseq next 0 (min (length next) *room-sensation-max*))))))))
+
+(defun %recent-room-sensations (kernel)
+  (let* ((aid (kernel-agent-id kernel))
+         (now-s (get-universal-time))
+         (items (bt:with-lock-held (*room-sensations-lock*)
+                  (let* ((cur (gethash aid *room-sensations*))
+                         (fresh (remove-if (lambda (e) (> (- now-s (getf e :at)) *room-sensation-ttl-seconds*)) cur)))
+                    (setf (gethash aid *room-sensations*) fresh)
+                    fresh))))
+    (loop for e in items
+          for age = (max 0 (- now-s (getf e :at)))
+          for who = (getf e :who)
+          for part = (getf e :part)
+          for qual = (getf e :quality)
+          collect (cond
+                    ((equal (getf e :delta) "bumped")
+                     (format nil "~a bumped your ~a (~ds ago)" who part age))
+                    ((and (equal qual "brush") (equal part "hair"))
+                     (format nil "~a brushed your hair (~ds ago)" who age))
+                    ((equal qual "tap")
+                     (format nil "~a tapped your ~a (~ds ago)" who part age))
+                    (t
+                     (format nil "~a gently touched your ~a (~ds ago)" who part age))))))
+
 (defun render-where-i-am (kernel &key audience)
   "Compact #02 structured 'Where I am' block with as_of stamp.
 At home: shows her own home pose (private-filtered when AUDIENCE is not operator).
@@ -463,6 +508,9 @@ resets her own body back to home cleanly (failure invariant)."
                        (when capped-p
                          (format o "floor_gate: peer-reply cap active (~d/~d in ~dm; listening quietly to peers until window clears — operator still wakes you)~%"
                                  (or used 0) (or limit 0) (max 1 (floor (or window-sec 600) 60))))))
+                   (let ((contacts (%recent-room-sensations kernel)))
+                     (when contacts
+                       (format o "recent_contact: ~{~a~^; ~}~%" contacts)))
                    (when (or (room-audience-p audience) (not (equal audience "operator")))
                      (format o "audience_boundary: You are in a shared room~:[ (operator is not here)~; (operator is present alongside peers)~]. Operator-private details stay private to the operator."
                              operator-present)))))))))))
@@ -565,7 +613,7 @@ Returns NIL when seated, busy, already facing them, or speaker coords unknown."
                 (when (> (abs delta) 0.85d0)
                   want-f)))))))))
 
-(defun apply-room-reflex (kernel kind &key speaker name role wake delta x z)
+(defun apply-room-reflex (kernel kind &key speaker name role wake delta x z part quality)
   "Write small event-driven reflexes (glance, listening posture, Stage 1 orienting)
 to her own body_state while she is in the shared room. Never moves her spot, never
 stands up a seated body, never interrupts active working/unfinished posture, and
@@ -649,6 +697,7 @@ never writes the ledger or calls a model."
              (ignore-errors
                (emit-percept kernel "room" "sensed" delta
                              :subject gaze-target :salience salience))
+             (%record-room-sensation kernel delta (or clean-name clean-speaker "someone") part quality)
              (when (and glance-on (not busy-work))
                (let* ((sx (or (obj-get b "x") 0d0))
                       (sz (or (obj-get b "z") 0d0))

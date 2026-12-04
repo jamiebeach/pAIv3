@@ -253,7 +253,9 @@ and the line reaches her only while her body is in the room."
           (ignore-errors
             (pai-v3.mind:apply-room-reflex kernel "sensed"
                                            :speaker actor :name name :role role
-                                           :delta delta :x x :z z))
+                                           :delta delta :x x :z z
+                                           :part (obj-get parsed "part")
+                                           :quality (obj-get parsed "quality")))
           (when *room-sense-hook*
             (ignore-errors (funcall *room-sense-hook* kernel parsed)))
           (return-from room-heard (if (equal delta "touched") (obj "status" "sensed" "touch" "felt") (obj "status" "sensed")))))
