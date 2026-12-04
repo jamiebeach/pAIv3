@@ -246,6 +246,24 @@ and the line reaches her only while her body is in the room."
         (let ((r (ignore-errors (pai-v3.mind::note-room-render kernel :spot (obj-get parsed "spot")
                                                                        :posture (obj-get parsed "posture")))))
           (return-from room-heard (obj "status" "rendered" "render" (if r (string-downcase (symbol-name r)) "same")))))
+      ;; Piece 2 nearness band transition (geometry only, closed tokens, zero ledger
+      ;; writes, zero thought wakes): record one scratch percept on the "room" receptor.
+      (when (equal kind "nearness")
+        (let* ((band (obj-get parsed "band"))
+               (trans (obj-get parsed "transition"))
+               (code (cond ((member trans '("approaching" "receding") :test #'equal) trans)
+                           ((member band '("reach" "near" "across") :test #'equal) band)
+                           (t nil)))
+               (other (or (obj-get parsed "other") (obj-get parsed "name") "-"))
+               (dist (obj-get parsed "distance_m")))
+          (when code
+            (ignore-errors
+              (pai-v3.mind:emit-percept
+               kernel "room" "nearness" code
+               :subject (pai-v3.mind::%room-token other)
+               :salience 0.35d0
+               :numbers (when (realp dist) (obj "distance_m" dist))))))
+        (return-from room-heard (obj "status" "nearness")))
       ;; Stage 0/1 System-1 structural room delta (v3-byw): never writes the ledger
       ;; and never calls a model. Updates physical orienting reflex + :scratch percept,
       ;; then hands off to *room-sense-hook* (Stage b/c) if bound.

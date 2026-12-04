@@ -630,7 +630,8 @@
                       "present" (list (obj "member" self-id "name" "Self" "role" "peer"
                                            "spot" "worktable" "x" -0.78d0 "z" 0.75d0 "facing" 1.57d0)
                                       (obj "member" "p-aria" "name" "Aria" "role" "peer"
-                                           "spot" "worktable" "x" 0.78d0 "z" 0.75d0 "facing" -1.57d0))
+                                           "spot" "worktable" "x" 0.78d0 "z" 0.75d0 "facing" -1.57d0
+                                           "facing_toward" (list "Self" "Angel")))
                       "notes" (list)))))
         (let ((ep1 (pai-v3.mind::%record-room-sensation k "bumped" "Aria" "back" "bump")))
           (is (equal "e1" ep1) "assigns stable episode id")
@@ -639,7 +640,11 @@
             (is (search "open_question: e1 contact-intent decision=observe-or-resume status=open" block)
                 "renders focused open_question line")
             (is (search "dist=1.6m" block)
-                "uses rendered positions for shared-spot separation instead of dist=0.0m"))
+                "uses rendered positions for shared-spot separation instead of dist=0.0m")
+            (is (search "band=near" block)
+                "renders deterministic distance band in :where-i-am")
+            (is (search "facing_toward=Angel" block)
+                "renders pairwise facing toward peers while avoiding duplicate self"))
           ;; Speech from Aria resolves the scratch open question without a model call
           (record-room-heard k :room "commons" :kind "said" :speaker "p-aria" :role "peer"
                                :name "Aria" :text "Sorry, clipped your chair!")

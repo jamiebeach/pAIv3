@@ -71,6 +71,7 @@
   :sense "hearing"
   :kinds (("heard" "said" "arrived" "left")
           ("sensed" "approached" "faced-me" "sat-beside" "pin-added" "touched" "bumped")
+          ("nearness" "reach" "near" "across" "approaching" "receding")
           ("quiet" "stayed-quiet" "listened-quietly" "peer-cap-reached"))
   :retention-seconds 3600)
 
@@ -320,7 +321,7 @@ ahead, ahead-left, ahead-right, left, right, or behind."
         ((equal posture "away") nil)
         (t "floor")))
 
-(defun %format-present-line (kernel self-x self-z self-facing entry)
+(defun %format-present-line (kernel self-x self-z self-facing entry &optional self-name)
   (let* ((name (or (obj-get entry "name") (obj-get entry "member") "Someone"))
          (role (%member-role entry))
          (spot (obj-get entry "spot"))
@@ -329,6 +330,10 @@ ahead, ahead-left, ahead-right, left, right, or behind."
          (dist-num (when (and (realp ex) (realp ez))
                      (%distance-2d self-x self-z ex ez)))
          (dist (when dist-num (format nil "~,1fm" dist-num)))
+         (band (when dist-num
+                 (cond ((<= dist-num 1.10d0) "reach")
+                       ((<= dist-num 2.20d0) "near")
+                       (t "across"))))
          (in-view (when (and (realp ex) (realp ez))
                     (%relative-bearing-label self-x self-z self-facing ex ez)))
          (within-reach (and dist-num (<= dist-num 1.1d0)))
@@ -337,6 +342,13 @@ ahead, ahead-left, ahead-right, left, right, or behind."
                        ((realp raw-facing) (%heading-label raw-facing))
                        (t nil)))
          (facing-you (%facing-toward-p ex ez raw-facing self-x self-z))
+         (facing-others (let ((ft (obj-get entry "facing_toward")))
+                          (when (listp ft)
+                            (remove-if (lambda (n)
+                                         (or (not (stringp n))
+                                             (zerop (length n))
+                                             (and (stringp self-name) (string-equal n self-name))))
+                                       ft))))
          (posture (let ((p (obj-get entry "posture"))) (and (stringp p) p)))
          (wearing (let ((w (obj-get entry "wearing"))) (and (stringp w) (plusp (length w)) w)))
          (gaze (let ((g (obj-get entry "gaze"))) (and (stringp g) g)))
@@ -348,8 +360,10 @@ ahead, ahead-left, ahead-right, left, right, or behind."
       (when (stringp spot) (format o " spot=~a" spot))
       (when in-view (format o " view=~a" in-view))
       (when dist (format o " dist=~a" dist))
+      (when band (format o " band=~a" band))
       (when within-reach (write-string " within_reach" o))
       (when facing-you (write-string " facing_you" o))
+      (when facing-others (format o " facing_toward=~{~a~^,~}" facing-others))
       (when facing (format o " facing=~a" facing))
       (when posture (format o " posture=~a" posture))
       (when wearing (format o " wearing=[~a]" wearing))
@@ -701,10 +715,10 @@ resets her own body back to home cleanly (failure invariant)."
                      (format o "audience_boundary: You are in a shared room~:[ (operator is not here)~; (operator is present alongside peers)~]. Operator-private details stay private to the operator.~%"
                              operator-present))
                    (if others
-                       (progn
+                       (let ((self-name (and self-entry (obj-get self-entry "name"))))
                          (write-line "present:" o)
                          (dolist (e others)
-                           (write-line (%format-present-line kernel sx sz sf e) o)))
+                           (write-line (%format-present-line kernel sx sz sf e self-name) o)))
                        (write-line "present: (alone)" o))
                    (when notes
                      (write-line "notes:" o)

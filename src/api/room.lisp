@@ -108,6 +108,19 @@
 (defvar *room-rendered-bodies* (make-hash-table :test #'equal)
   "Ephemeral RAM cache of what the 3D room view actually drew per present resident:
 member -> hash-table of spot, posture, x, z, facing, at. Zero ledger writes.")
+(defvar *room-nearness-lock* (bt:make-lock "room-nearness"))
+(defvar *room-nearness-state* (make-hash-table :test #'equal)
+  "Ephemeral RAM cache of last nearness band per ordered pair (observer . other) -> band string.")
+
+(defun %room-clear-nearness (member)
+  (bt:with-lock-held (*room-nearness-lock*)
+    (let ((drop '()))
+      (maphash (lambda (k v)
+                 (declare (ignore v))
+                 (when (and (consp k) (or (equal (car k) member) (equal (cdr k) member)))
+                   (push k drop)))
+               *room-nearness-state*)
+      (dolist (k drop) (remhash k *room-nearness-state*)))))
 (defvar *room-operator-body-lock* (bt:make-lock "room-operator-body"))
 (defvar *room-operator-body* nil
   "Plist (:spot :x :z :facing :posture :gaze) for the operator's live room pose.")
@@ -135,6 +148,7 @@ member -> hash-table of spot, posture, x, z, facing, at. Zero ledger writes.")
         (progn
           (bt:with-lock-held (*room-member-bodies-lock*) (remhash member *room-member-bodies*))
           (bt:with-lock-held (*room-rendered-bodies-lock*) (remhash member *room-rendered-bodies*))))
+    (%room-clear-nearness member)
     (append! kernel "room.left" (obj "member" member "why" why))
     (%room-arrival kernel member "left"))
   (obj "status" "left"))
@@ -153,6 +167,7 @@ kernel that stopped answering leaves no frozen body behind."
       (dolist (row (sql-rows (kernel-db kernel) "SELECT member FROM room_presence WHERE seen_at<?1 LIMIT 50" cutoff))
         (bt:with-lock-held (*room-member-bodies-lock*) (remhash (first row) *room-member-bodies*))
         (bt:with-lock-held (*room-rendered-bodies-lock*) (remhash (first row) *room-rendered-bodies*))
+        (%room-clear-nearness (first row))
         (append! kernel "room.left" (obj "member" (first row) "why" "gone"))
         (%room-arrival kernel (first row) "left")))))
 
@@ -512,32 +527,131 @@ where, not what it says. Reading one is a deliberate act (read_note)."
        (obj "object" obj-low "action" act-low "status" "ok"
             "text" (format nil "Interacted with ~a (~a)." obj-low act-low))))))
 
-(defun %room-present-entry (r)
-  (let* ((member (first r))
-         (entry (obj "member" member "name" (second r) "since" (third r)))
-         (body (if (equal member +room-operator+)
-                   (%room-operator-body-obj)
-                   (bt:with-lock-held (*room-member-bodies-lock*)
-                     (gethash member *room-member-bodies*))))
-         (rendered (unless (equal member +room-operator+)
-                     (bt:with-lock-held (*room-rendered-bodies-lock*)
-                       (gethash member *room-rendered-bodies*)))))
-    (when (hash-table-p body)
-      (dolist (k '("spot" "x" "z" "facing" "posture"))
-        (let ((v (obj-get body k)))
-          (when v (setf (gethash k entry) v)))))
-    ;; Prefer rendered world (x, z, facing) from the 3D view when available so
-    ;; residents sharing a spot (e.g. worktable/couch) have true separation
-    ;; instead of collapsing to dist=0.0m on the spot base point (Honest Rendering).
-    (when (hash-table-p rendered)
-      (dolist (k '("x" "z" "facing"))
-        (let ((v (obj-get rendered k)))
-          (when (realp v) (setf (gethash k entry) v))))
-      (let ((rs (obj-get rendered "spot"))
-            (rp (obj-get rendered "posture")))
-        (when (stringp rs) (setf (gethash "rendered_spot" entry) rs))
-        (when (stringp rp) (setf (gethash "rendered_posture" entry) rp))))
-    entry))
+(defparameter +room-worktable-seats+
+  '((0.0d0 1.18d0 3.141592653589793d0)
+    (0.0d0 -0.38d0 0.0d0)
+    (-0.88d0 0.40d0 1.5707963267948966d0)
+    (0.88d0 0.40d0 -1.5707963267948966d0))
+  "Deterministic 4-chair worktable anchors matching web/room-3d-core.js COMMONS_SPOTS.")
+
+(defun %room-spread-pose (spot occupants member body)
+  "Deterministic eye-independent floor coordinates matching resolveSpotAnchor in
+web/room-3d-core.js so residents sharing a spot (worktable/couch/centre) never
+collapse to dist=0.0m even when no 3D browser view is open."
+  (let* ((key (and (stringp spot) (string-downcase spot)))
+         (sorted (sort (copy-list occupants) #'string<))
+         (cnt (max 1 (length sorted)))
+         (idx (or (position member sorted :test #'equal) 0))
+         (posture (and (hash-table-p body) (obj-get body "posture")))
+         (standing-explicit (equal posture "standing"))
+         (bf (and (hash-table-p body) (obj-get body "facing")))
+         (bx (and (hash-table-p body) (obj-get body "x")))
+         (bz (and (hash-table-p body) (obj-get body "z")))
+         (spot-row (and key (assoc key (cdr (assoc "commons" pai-v3.mind:*places* :test #'equal)) :test #'string-equal))))
+    (cond
+      ((equal key "worktable")
+       (let ((seat (nth (mod idx (length +room-worktable-seats+)) +room-worktable-seats+)))
+         (values (first seat) (second seat)
+                 (if (and standing-explicit (realp bf)) bf (third seat)))))
+      ((equal key "couch")
+       (let* ((base-x -1.60d0)
+              (base-z -0.85d0)
+              (offset (if (> cnt 1)
+                          (* (- (/ (float idx 1d0) (1- cnt)) 0.5d0)
+                             (min 1.0d0 (* (1- cnt) 0.50d0)))
+                          0.0d0)))
+         (values base-x (+ base-z offset)
+                 (if (and standing-explicit (realp bf)) bf (/ pi 2)))))
+      ((and spot-row (> cnt 1))
+       (let* ((sx (coerce (second spot-row) 'double-float))
+              (sz (coerce (third spot-row) 'double-float))
+              (r (if (equal key "centre") 0.45d0 0.65d0))
+              (ang (* (/ (float idx 1d0) cnt) (* 2 pi)))
+              (px (+ sx (* (sin ang) r)))
+              (pz (+ sz (* (cos ang) r))))
+         (values px pz (if (realp bf) bf (atan (- sx px) (- sz pz))))))
+      (t
+       (values (if (realp bx) bx (and spot-row (coerce (second spot-row) 'double-float)))
+               (if (realp bz) bz (and spot-row (coerce (third spot-row) 'double-float)))
+               bf)))))
+
+(defun %room-effective-poses (kernel)
+  "Compute effective (x, z, facing) for every present member: operator live pose,
+browser-reported rendered pose when cached, else deterministic server-side spot
+spread (eye-independent). Returns list of plists."
+  (let* ((rows (room-present kernel))
+         (bodies (make-hash-table :test #'equal))
+         (rendered (make-hash-table :test #'equal))
+         (spot-groups (make-hash-table :test #'equal)))
+    (dolist (r rows)
+      (let ((m (first r)))
+        (if (equal m +room-operator+)
+            (setf (gethash m bodies) (%room-operator-body-obj))
+            (let ((b (bt:with-lock-held (*room-member-bodies-lock*) (gethash m *room-member-bodies*)))
+                  (rd (bt:with-lock-held (*room-rendered-bodies-lock*) (gethash m *room-rendered-bodies*))))
+              (when (hash-table-p b)
+                (setf (gethash m bodies) b)
+                (let ((sp (obj-get b "spot")))
+                  (when (stringp sp)
+                    (push m (gethash (string-downcase sp) spot-groups)))))
+              (when (hash-table-p rd)
+                (setf (gethash m rendered) rd))))))
+    (loop for r in rows
+          for m = (first r)
+          for name = (second r)
+          for since = (third r)
+          for b = (gethash m bodies)
+          for rd = (gethash m rendered)
+          for spot = (and (hash-table-p b) (obj-get b "spot"))
+          for posture = (and (hash-table-p b) (obj-get b "posture"))
+          collect (multiple-value-bind (ex ez ef)
+                      (cond
+                        ((equal m +room-operator+)
+                         (values (and b (obj-get b "x")) (and b (obj-get b "z")) (and b (obj-get b "facing"))))
+                        ((hash-table-p rd)
+                         (values (obj-get rd "x") (obj-get rd "z") (obj-get rd "facing")))
+                        ((hash-table-p b)
+                         (%room-spread-pose spot
+                                            (or (and (stringp spot) (gethash (string-downcase spot) spot-groups)) (list m))
+                                            m b))
+                        (t (values nil nil nil)))
+                    (list :member m :name name :since since
+                          :role (if (equal m +room-operator+) "operator" "peer")
+                          :spot spot :posture posture
+                          :x ex :z ez :facing ef
+                          :rendered-spot (and (hash-table-p rd) (obj-get rd "spot"))
+                          :rendered-posture (and (hash-table-p rd) (obj-get rd "posture")))))))
+
+(defun %room-facing-pair-p (ax az af bx bz)
+  "True when A at (AX,AZ) with facing AF points within ~40 deg of B at (BX,BZ)."
+  (when (and (realp ax) (realp az) (realp af) (realp bx) (realp bz))
+    (let ((d (sqrt (+ (expt (- bx ax) 2) (expt (- bz az) 2)))))
+      (and (>= d 0.05d0)
+           (>= (%room-facing-cosine ax az af bx bz) 0.76d0)))))
+
+(defun %room-present-entries (kernel)
+  "Build room-state present entries with rendered/spread world coords and
+pairwise facing_toward (who each member is facing, geometry only)."
+  (let ((poses (%room-effective-poses kernel)))
+    (loop for p in poses
+          for m = (getf p :member)
+          for entry = (obj "member" m "name" (getf p :name) "since" (getf p :since))
+          do (when (getf p :spot) (setf (gethash "spot" entry) (getf p :spot)))
+             (when (getf p :posture) (setf (gethash "posture" entry) (getf p :posture)))
+             (when (realp (getf p :x)) (setf (gethash "x" entry) (%round2 (getf p :x))))
+             (when (realp (getf p :z)) (setf (gethash "z" entry) (%round2 (getf p :z))))
+             (when (realp (getf p :facing)) (setf (gethash "facing" entry) (%round2 (getf p :facing))))
+             (when (stringp (getf p :rendered-spot)) (setf (gethash "rendered_spot" entry) (getf p :rendered-spot)))
+             (when (stringp (getf p :rendered-posture)) (setf (gethash "rendered_posture" entry) (getf p :rendered-posture)))
+             (let ((facing-who
+                     (loop for q in poses
+                           unless (equal m (getf q :member))
+                             when (%room-facing-pair-p (getf p :x) (getf p :z) (getf p :facing)
+                                                       (getf q :x) (getf q :z))
+                               collect (getf q :name))))
+               (when facing-who
+                 (setf (gethash "facing_toward" entry) facing-who)))
+          collect entry)))
 
 (defun room-state (kernel member)
   "What MEMBER finds: the room's name, who is present (with live coordinates when
@@ -549,7 +663,7 @@ light/weather, and passive radio headline metadata. Never anything that was said
                     "you_are_here" (if (room-present-p kernel member) t :false)
                     "light" light
                     "atmosphere" atmo
-                    "present" (mapcar #'%room-present-entry (room-present kernel))
+                    "present" (%room-present-entries kernel)
                     "notes" (room-notes kernel)
                     "pins" (room-pins kernel))))
       (when (hash-table-p radio)
@@ -804,6 +918,7 @@ objects for any bumps detected. Ephemeral RAM only; zero ledger writes."
       (let* ((next-obj (%room-operator-body-obj))
              (contacts (%room-check-movement-deltas kernel +room-operator+ (%room-member-name kernel +room-operator+)
                                                     "operator" prev-obj next-obj)))
+        (%room-check-nearness-transitions kernel)
         (when contacts
           (setf (gethash "contacts" next-obj) contacts))
         next-obj))))
@@ -940,7 +1055,67 @@ to each resident whose drawn pose changed beyond threshold."
                       "posture" clean-posture
                       "x" rx "z" rz "facing" rf
                       "at" at))))))))
+    (when updated
+      (%room-check-nearness-transitions kernel))
     (obj "status" "ok" "updated" (nreverse updated))))
+
+(defun %room-nearness-band (distance-m)
+  "Pure geometry distance band (Piece 2): reach (<=1.1m), near (<=2.2m), across (>2.2m)."
+  (cond ((<= distance-m 1.10d0) "reach")
+        ((<= distance-m 2.20d0) "near")
+        (t "across")))
+
+(defun %room-nearness-rank (band)
+  (cond ((equal band "reach") 0)
+        ((equal band "near") 1)
+        (t 2)))
+
+(defun %room-check-nearness-transitions (kernel)
+  "Compute pairwise distance bands (reach/near/across) from effective rendered
+or deterministically spread positions and push kind=\"nearness\" ONLY on band
+transitions (approaching / receding as pure band transition, zero intent, zero
+adverbs, zero ledger writes)."
+  (let ((poses (%room-effective-poses kernel))
+        (room-name (setting kernel "room.name"))
+        (at (now-iso8601))
+        (emitted 0))
+    (dolist (obs poses)
+      (let ((obs-id (getf obs :member))
+            (ox (getf obs :x)) (oz (getf obs :z)) (of (getf obs :facing)))
+        (when (and (not (equal obs-id +room-operator+)) (realp ox) (realp oz))
+          (dolist (other poses)
+            (let ((other-id (getf other :member))
+                  (tx (getf other :x)) (tz (getf other :z)) (tf (getf other :facing)))
+              (when (and (not (equal obs-id other-id)) (realp tx) (realp tz))
+                (let* ((d (sqrt (+ (expt (- tx ox) 2) (expt (- tz oz) 2))))
+                       (band (%room-nearness-band d))
+                       (key (cons obs-id other-id))
+                       (prev (bt:with-lock-held (*room-nearness-lock*)
+                               (let ((old (gethash key *room-nearness-state*)))
+                                 (setf (gethash key *room-nearness-state*) band)
+                                 old))))
+                  (when (and prev (not (equal prev band)))
+                    (let ((transition (if (< (%room-nearness-rank band) (%room-nearness-rank prev))
+                                          "approaching"
+                                          "receding"))
+                          (facing-other (%room-facing-pair-p ox oz of tx tz))
+                          (other-facing-me (%room-facing-pair-p tx tz tf ox oz)))
+                      (incf emitted)
+                      (%room-deliver-logged
+                       *room-deliver* kernel obs-id
+                       (obj "kind" "nearness"
+                            "room" room-name
+                            "other" other-id
+                            "name" (getf other :name)
+                            "role" (getf other :role)
+                            "band" band
+                            "prev_band" prev
+                            "transition" transition
+                            "distance_m" (/ (round (* d 10.0d0)) 10.0d0)
+                            "facing_other" (if facing-other t :false)
+                            "other_facing_me" (if other-facing-me t :false)
+                            "at" at)))))))))))
+    emitted))
 
 (defun %room-operator-asset (file)
   "Strict allowlist for the operator's own room avatar assets: model.vrm and empty wearing.json."
@@ -984,21 +1159,24 @@ the newest LIMIT lines in chronological order."
 (defun room-avatars (kernel)
   "Each present member's public body: agents asked of their own kernels, plus
 the operator's live room pose when operator-avatar.vrm is installed."
-  (loop for (member name) in (room-present kernel)
-        for row = (if (equal member +room-operator+)
-                      (when (%room-operator-avatar-file)
-                        (obj "member" +room-operator+ "name" name "role" "operator"
-                             "body" (%room-operator-body-obj)))
-                      (let* ((peer (fleet-peer kernel member))
-                             (body (and peer (ignore-errors (%fleet-http kernel (third peer) "/room/body" nil
-                                                                         :peer-id member :method :get :read-timeout 10)))))
-                        (when (hash-table-p body)
-                          (let ((prev (bt:with-lock-held (*room-member-bodies-lock*)
-                                        (prog1 (gethash member *room-member-bodies*)
-                                          (setf (gethash member *room-member-bodies*) body)))))
-                            (%room-check-movement-deltas kernel member name "peer" prev body)))
-                        (obj "member" member "name" name "body" (or body :null))))
-        when row collect row))
+  (let ((rows
+          (loop for (member name) in (room-present kernel)
+                for row = (if (equal member +room-operator+)
+                              (when (%room-operator-avatar-file)
+                                (obj "member" +room-operator+ "name" name "role" "operator"
+                                     "body" (%room-operator-body-obj)))
+                              (let* ((peer (fleet-peer kernel member))
+                                     (body (and peer (ignore-errors (%fleet-http kernel (third peer) "/room/body" nil
+                                                                                 :peer-id member :method :get :read-timeout 10)))))
+                                (when (hash-table-p body)
+                                  (let ((prev (bt:with-lock-held (*room-member-bodies-lock*)
+                                                (prog1 (gethash member *room-member-bodies*)
+                                                  (setf (gethash member *room-member-bodies*) body)))))
+                                    (%room-check-movement-deltas kernel member name "peer" prev body)))
+                                (obj "member" member "name" name "body" (or body :null))))
+                when row collect row)))
+    (%room-check-nearness-transitions kernel)
+    rows))
 
 ;;; The operator's own page: present like any member (the operator, 2026-11-27)
 

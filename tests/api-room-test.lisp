@@ -1089,4 +1089,84 @@ for every signed call, which the stub answers."
     (pai-v3.api::room-leave k "alpha")
     (is (null (gethash "alpha" pai-v3.api::*room-rendered-bodies*)))))
 
+(deftest server-side-spread-pairwise-facing-and-nearness-band-transitions
+  ;; Eye-independent spread (Angel's ask) + Piece 2 nearness bands & pairwise facing:
+  ;; 1) Without any browser / rendered reports, residents sharing worktable get
+  ;;    distinct chair coords and pairwise facing_toward in room-state.
+  ;; 2) Nearness bands (reach/near/across) emit ONLY on transitions (approaching/receding).
+  (with-room (k pushed)
+    (clrhash pai-v3.api::*room-rendered-bodies*)
+    (clrhash pai-v3.api::*room-member-bodies*)
+    (clrhash pai-v3.api::*room-nearness-state*)
+    (pai-v3.api::room-join k "alpha")
+    (pai-v3.api::room-join k "beta")
+    ;; Both report worktable base point (0, 0.4) — no operator, no browser open!
+    (setf (gethash "alpha" pai-v3.api::*room-member-bodies*)
+          (obj "spot" "worktable" "x" 0.0d0 "z" 0.4d0 "facing" 0.0d0 "posture" "sitting"))
+    (setf (gethash "beta" pai-v3.api::*room-member-bodies*)
+          (obj "spot" "worktable" "x" 0.0d0 "z" 0.4d0 "facing" 0.0d0 "posture" "sitting"))
+    (let* ((st (pai-v3.api::room-state k "alpha"))
+           (present (obj-get st "present"))
+           (ea (find "alpha" present :key (lambda (e) (obj-get e "member")) :test #'equal))
+           (eb (find "beta" present :key (lambda (e) (obj-get e "member")) :test #'equal))
+           (dist (sqrt (+ (expt (- (obj-get ea "x") (obj-get eb "x")) 2)
+                          (expt (- (obj-get ea "z") (obj-get eb "z")) 2)))))
+      (is (> dist 1.0d0) "eye-independent spread separates worktable occupants without a browser")
+      (is (member "beta" (obj-get ea "facing_toward") :test #'string-equal) "alpha faces beta across the table")
+      (is (member "alpha" (obj-get eb "facing_toward") :test #'string-equal) "beta faces alpha across the table"))
+    ;; Cold nearness check initializes state with zero spurious transitions
+    (setf pushed nil)
+    (setf (gethash "alpha" pai-v3.api::*room-rendered-bodies*)
+          (obj "spot" "doorway" "posture" "standing" "x" 1.6d0 "z" 1.2d0 "facing" -2.2d0))
+    (setf (gethash "beta" pai-v3.api::*room-rendered-bodies*)
+          (obj "spot" "couch" "posture" "sitting" "x" -1.6d0 "z" -0.85d0 "facing" 1.57d0))
+    (is (= 0 (pai-v3.api::%room-check-nearness-transitions k)) "initial cold check emits nothing")
+    (is (null pushed))
+    ;; Staying across (>2.2m) emits nothing
+    (setf (gethash "alpha" pai-v3.api::*room-rendered-bodies*)
+          (obj "spot" "doorway" "posture" "standing" "x" 1.2d0 "z" 0.9d0 "facing" -2.2d0))
+    (is (= 0 (pai-v3.api::%room-check-nearness-transitions k)) "same-band movement emits nothing")
+    ;; Crossing across -> near (dist ~ 1.6m) emits approaching to both
+    (setf (gethash "alpha" pai-v3.api::*room-rendered-bodies*)
+          (obj "spot" "centre" "posture" "standing" "x" 0.0d0 "z" -0.85d0 "facing" -1.57d0))
+    (is (= 2 (pai-v3.api::%room-check-nearness-transitions k)) "band transition emits once per observer")
+    (let ((p-beta (cdr (find "beta" pushed :key #'car :test #'equal))))
+      (is (equal "nearness" (obj-get p-beta "kind")))
+      (is (equal "near" (obj-get p-beta "band")))
+      (is (equal "across" (obj-get p-beta "prev_band")))
+      (is (equal "approaching" (obj-get p-beta "transition"))))
+    ;; Crossing near -> reach (dist ~ 0.8m) emits approaching
+    (setf pushed nil)
+    (setf (gethash "alpha" pai-v3.api::*room-rendered-bodies*)
+          (obj "spot" "coffee_table" "posture" "standing" "x" -0.8d0 "z" -0.85d0 "facing" -1.57d0))
+    (is (= 2 (pai-v3.api::%room-check-nearness-transitions k)))
+    (let ((p-beta (cdr (find "beta" pushed :key #'car :test #'equal))))
+      (is (equal "reach" (obj-get p-beta "band")))
+      (is (equal "approaching" (obj-get p-beta "transition"))))
+    ;; Moving back out reach -> across emits receding
+    (setf pushed nil)
+    (setf (gethash "alpha" pai-v3.api::*room-rendered-bodies*)
+          (obj "spot" "doorway" "posture" "standing" "x" 1.6d0 "z" 1.2d0 "facing" -2.2d0))
+    (is (= 2 (pai-v3.api::%room-check-nearness-transitions k)))
+    (let ((p-beta (cdr (find "beta" pushed :key #'car :test #'equal))))
+      (is (equal "across" (obj-get p-beta "band")))
+      (is (equal "receding" (obj-get p-beta "transition")))))
+  ;; Member room-heard handles kind="nearness" as a pure scratch percept (zero ledger, zero thought)
+  (with-member (k calls)
+    (let ((room (pai-v3.api::fleet-peer k "room-1"))
+          (events-before (sql-value (kernel-db k) "SELECT count(*) FROM pai_events"))
+          (thoughts-before (sql-value (kernel-db k) "SELECT count(*) FROM thoughts")))
+      (let ((res (pai-v3.api::room-heard
+                  k room
+                  (obj "kind" "nearness" "other" "p-beta" "name" "Beta" "role" "peer"
+                       "band" "near" "prev_band" "across" "transition" "approaching"
+                       "distance_m" 1.6d0 "facing_other" t "other_facing_me" t))))
+        (is (equal "nearness" (obj-get res "status")))
+        (is (= events-before (sql-value (kernel-db k) "SELECT count(*) FROM pai_events"))
+            "nearness never writes the ledger")
+        (is (= thoughts-before (sql-value (kernel-db k) "SELECT count(*) FROM thoughts"))
+            "nearness never wakes a thought")
+        (let ((p (first (pai-v3.mind:recent-percepts k :receptor "room" :kind "nearness" :limit 1))))
+          (is (equal "approaching" (getf p :code))))))))
+
 (run-suite "api-room")
