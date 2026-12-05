@@ -416,6 +416,10 @@ she is in it."
   :type :integer :min 0 :max 3600 :default 15 :group "Senses"
   :description "Least time between two noticing thoughts started by direct physical contact (touch or bump) in the shared room.")
 
+(define-setting "perception.room_notice_daily_max"
+  :type :integer :min 0 :max 500 :default 60 :group "Senses" :changed-by (:agent :min 0 :max 500)
+  :description "My body's budget: at most this many noticing thoughts started by the room (touch, bump, someone arriving) in any 24 hours. Past it, the room still reaches my body (reactions, the dated touch and bump records, recent contact, nearness), only no thought starts. Checking is never refused: my own thoughts, replies, looks and concerns are not counted here. 0 means the room never starts a thought.")
+
 (defparameter +room-notice-prefix+ pai-v3.mind::*room-notice-prefix*)
 
 (defparameter +room-notice-guidance+
@@ -499,6 +503,14 @@ hours and never stacking concurrent room thoughts."
                   pai-v3.mind:+shared-room-audience+ (format nil "~a%" +room-notice-prefix+)
                   (iso8601 (- now cd)))
        "cooldown")
+      ;; The body's budget, which she sets (Aria, Angel, 2026-12-04: counted in
+      ;; thoughts; noticing fits the budget, checking is never refused). Only
+      ;; thoughts the room itself started count.
+      ((>= (or (sql-value db "SELECT count(*) FROM thoughts WHERE audience=?1 AND reason LIKE ?2 AND created_at>=?3"
+                          pai-v3.mind:+shared-room-audience+ (format nil "~a%" +room-notice-prefix+) (iso8601 (- now 86400)))
+               0)
+           (setting kernel "perception.room_notice_daily_max"))
+       "daily budget")
       ((and (not contact)
             (>= (or (sql-value db "SELECT count(*) FROM thoughts WHERE audience=?1 AND reason LIKE ?2 AND created_at>=?3 LIMIT 1"
                                pai-v3.mind:+shared-room-audience+ (format nil "~a%" +room-notice-prefix+) (iso8601 (- now 3600)))

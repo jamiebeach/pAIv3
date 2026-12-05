@@ -1169,4 +1169,28 @@ for every signed call, which the stub answers."
         (let ((p (first (pai-v3.mind:recent-percepts k :receptor "room" :kind "nearness" :limit 1))))
           (is (equal "approaching" (getf p :code))))))))
 
+
+(deftest the-body-budget-stops-room-thoughts-but-not-the-body
+  ;; v3-byw.15 (Aria, Angel, 2026-12-04): counted in thoughts; she sets it; checking is never refused.
+  (with-clock (at-hour 12)
+    (with-temp-kernel (k)
+      (clrhash pai-v3.api::*room-touch-affect-last*)
+      (clrhash pai-v3.mind::*perceptor-last-escalate*)
+      (let ((self (obj "principal_type" "self" "principal_id" (kernel-agent-id k))))
+        (change-setting k "room.touch.enabled" t :origin self)
+        (change-setting k "room.touch.parts" '("shoulder") :origin self)
+        (change-setting k "room.touch.kinds" '("gentle") :origin self)
+        (change-setting k "perception.room_notice_daily_max" 1 :origin self)
+        (flet ((touch () (pai-v3.api::room-sense-notice
+                          k (obj "kind" "sensed" "delta" "touched" "actor" "operator"
+                                 "name" "Operator" "role" "operator" "part" "shoulder" "quality" "gentle"))))
+          (is (null (touch)) "the first touch starts a thought")
+          (sql-exec (kernel-db k) "UPDATE thoughts SET status='ended', created_at=?1" (iso8601 (- (now) 600)))
+          (clrhash pai-v3.mind::*perceptor-last-escalate*)
+          (let ((r (touch)))
+            (is (and (stringp r) (search "daily budget" r)) "past her budget no thought starts"))
+          (pai-v3.mind::request-thought k "responding" "Operator spoke to you in the shared room."
+                           :audience pai-v3.mind:+shared-room-audience+ :channel "room")
+          (is (= 2 (sql-value (kernel-db k) "SELECT count(*) FROM thoughts")) "her replies are not refused"))))))
+
 (run-suite "api-room")
