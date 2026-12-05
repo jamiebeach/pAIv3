@@ -101,7 +101,10 @@ read (path, optionally from line and lines, at most 400), search (text of 4 or m
 path narrows). Outline before reading, and search for whole names rather than fragments.
 To change my code, propose a patch on a bead with the beads tool (action patch); I never edit the source here."
   :summary "Read and search my own source code."
-  :available '("operator" "coding-agent")
+  ;; The shared room too (the operator, 2026-12-05: talking code with the crew in
+  ;; the room, none of them could read it). It is my code, read-only, and the
+  ;; repository is public, so nothing operator-private is read out.
+  :available '("operator" "coding-agent" "room:commons")
   :parameters (obj "type" "object"
                    "properties" (obj "action" (obj "type" "string" "enum" (list "list" "outline" "read" "search"))
                                      "path" (obj "type" "string")

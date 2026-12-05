@@ -666,4 +666,14 @@
           (let ((counts (perceptor-decision-counts k :name "tactile")))
             (is (= 1 (obj-get counts "expired")) "records expired on perceptor receptor")))))))
 
+
+(deftest my-source-can-be-read-from-the-room
+  ;; the operator, 2026-12-05: talking code with the crew in the shared room.
+  (with-clock
+    (with-temp-kernel (k)
+      (let* ((tool (gethash "source" pai-v3.mind::*tools*))
+             (tid (request-thought k "responding" "Operator spoke to you in the shared room."
+                                   :audience +shared-room-audience+ :channel "room")))
+        (is (pai-v3.mind::tool-available-p tool (thought-row k tid)) "source is offered in a room thought")))))
+
 (run-suite "mind-space")
