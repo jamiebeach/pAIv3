@@ -667,6 +667,22 @@ surprising, or post-quiet-spell contact."
   :pattern-fn #'%tactile-pattern
   :decide-fn #'%tactile-decide)
 
+(define-event-type "room.contact_no_thought"
+  :schema (("cause" :string) ("delta" :string) ("by" :string) ("part" :string :optional)))
+
+(defun %record-contact-no-thought (kernel parsed cause)
+  "One dated record that a touch or bump reached her body and started no thought,
+and why: the perceptor (a repeat, a habituated pattern), a cooldown, quiet
+hours, a room thought already running, or her daily budget (Angel, 2026-12-04:
+'felt' with nothing behind it cannot be told apart otherwise)."
+  (ignore-errors
+    (append! kernel "room.contact_no_thought"
+             (obj "cause" (subseq cause 0 (min 80 (length cause)))
+                  "delta" (or (obj-get parsed "delta") "contact")
+                  "by" (let ((b (or (obj-get parsed "name") (obj-get parsed "actor") "someone")))
+                         (subseq b 0 (min 40 (length b))))
+                  "part" (let ((v (obj-get parsed "part"))) (and (stringp v) (subseq v 0 (min 20 (length v)))))))))
+
 (defun room-sense-notice (kernel parsed)
   "Start one noticing thought for a room change worth it, or return why not."
   (when (and (equal (obj-get parsed "delta") "touched") (not (room-touch-allowed-p kernel parsed)))
@@ -676,7 +692,12 @@ surprising, or post-quiet-spell contact."
          (contact-p (member delta '("touched" "bumped") :test #'equal)))
     (cond
       ((not (%room-notice-worthy-p parsed)) "not a change for a thought")
-      ((%room-notice-blocked kernel :bypass-quiet contact-p :contact contact-p))
+      ((let ((why (%room-notice-blocked kernel :bypass-quiet contact-p :contact contact-p)))
+         ;; A contact that starts no thought says why on her record (Angel,
+         ;; 2026-12-04: "felt" with nothing behind it cannot be told from a
+         ;; contact the perceptor let pass, or one her budget stopped).
+         (when (and why contact-p) (%record-contact-no-thought kernel parsed why))
+         why))
       (contact-p
        ;; Reusable symbolic perceptor discriminates :somatic-only vs :escalate
        ;; BEFORE any LLM call (habituation, pattern collapse, expectation).
@@ -693,6 +714,7 @@ surprising, or post-quiet-spell contact."
               :emit (not *room-percept-emitted*))
            (if (eq dec :somatic-only)
                (progn
+                 (%record-contact-no-thought kernel parsed (format nil "perceptor: ~a" reason))
                  (ignore-errors
                    (pai-v3.mind::%record-quiet-decision kernel nil pai-v3.mind:+shared-room-audience+
                                                         "perceptor-somatic-only"

@@ -1188,7 +1188,10 @@ for every signed call, which the stub answers."
           (sql-exec (kernel-db k) "UPDATE thoughts SET status='ended', created_at=?1" (iso8601 (- (now) 600)))
           (clrhash pai-v3.mind::*perceptor-last-escalate*)
           (let ((r (touch)))
-            (is (and (stringp r) (search "daily budget" r)) "past her budget no thought starts"))
+            (is (and (stringp r) (search "daily budget" r)) "past her budget no thought starts")
+            (is (equal "daily budget"
+                       (obj-get (event-payload (event-by-id k (first (latest-event-ids k "room.contact_no_thought" 1)))) "cause"))
+                "and her record says why"))
           (pai-v3.mind::request-thought k "responding" "Operator spoke to you in the shared room."
                            :audience pai-v3.mind:+shared-room-audience+ :channel "room")
           (is (= 2 (sql-value (kernel-db k) "SELECT count(*) FROM thoughts")) "her replies are not refused"))))))
