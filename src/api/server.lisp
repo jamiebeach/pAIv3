@@ -394,6 +394,8 @@ listens on localhost by default (AUTH-10)."
           *egress-proxy* (lambda () (setting kernel "net.egress_proxy")))
     (install-activity agent)
     (hunchentoot:start acceptor)
+    ;; The heartbeat first, on a thread of its own: it depends on nothing else.
+    (pai-v3.mind::start-heartbeat kernel (lambda () (agent-running agent)))
     (setf (agent-scheduler agent)
           (bt:make-thread
            (lambda ()
@@ -402,7 +404,8 @@ listens on localhost by default (AUTH-10)."
                    with housekeeping = nil
                    while (agent-running agent)
                    ;; Reminders fire on time even while the scheduler is busy.
-                   do (when (> (get-universal-time) (+ last-due-check 15))
+                   do (setf pai-v3.mind::*scheduler-alive-at* (get-universal-time))
+                      (when (> (get-universal-time) (+ last-due-check 15))
                         (setf last-due-check (get-universal-time))
                         (ignore-errors (pai-v3.mind:run-periodic kernel)))
                       (let ((outcome (handler-case (run-scheduler-step kernel)

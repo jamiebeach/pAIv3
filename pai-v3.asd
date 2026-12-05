@@ -40,6 +40,7 @@
                  (:file "relations")
                  (:file "injection")
                  (:file "schedule")
+                 (:file "heartbeat")
                  (:file "notes")
                  (:file "summary")
                  (:file "scenes")

@@ -232,8 +232,10 @@ the line telling it so (recording the delay once); else NIL."
                        (local-slot (now) zone)
                        (let ((h (mod hour 12))) (if (zerop h) 12 h)) minute (if (< hour 12) "AM" "PM")
                        name)))
-    (let ((all (format nil "~a~@[~%~a~]~%Coming days: ~{~a~^ / ~}" text
+    (let ((all (format nil "~a~@[~%~a~]~@[~%~a~]~%Coming days: ~{~a~^ / ~}" text
                         (ignore-errors (%late-start kernel (getf request :thought-id) zone))
+                        ;; The heartbeat's latest gap (heartbeat.lisp, loaded after this file).
+                        (ignore-errors (funcall 'heartbeat-gap-line kernel zone))
                         (loop for d from 1 to 8
                               collect (destructuring-bind (mi h day mo y wd) (%local (+ (now) (* d 86400)) zone)
                                         (declare (ignore mi h y))
