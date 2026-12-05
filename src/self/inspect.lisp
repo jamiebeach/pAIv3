@@ -113,16 +113,20 @@ than a window that drifts back as failures grow rare."
 ;;; of a type in a span, by one payload field's value. Never the payloads.
 
 (defun %inspect-events (kernel type since by)
-  (let* ((from (if (and (stringp since) (>= (length since) 10)) since (iso8601 (- (now) 86400))))
+  (let* ((given (and (stringp since) (>= (length since) 10)))
+         (from (if given since (iso8601 (- (now) 86400))))
+         ;; Say what the bound is (Angel, 2026-12-05: with no since, the 24-hour
+         ;; lower bound was the only stamp on a "none" line and read as a hit).
+         (span (if given (format nil "since ~a" from) (format nil "in the last 24 hours (since ~a)" from)))
          (sql (format nil "SELECT ~a, count(*) FROM pai_events WHERE agent_id=?1 AND event_type=?2 AND occurred_at>=?3 GROUP BY 1 ORDER BY 2 DESC LIMIT 20"
                       (if by "json_extract(event_json, '$.payload.' || ?4)" "'all'")))
          (rows (if by
                    (sql-rows (kernel-db kernel) sql (kernel-agent-id kernel) type from by)
                    (sql-rows (kernel-db kernel) sql (kernel-agent-id kernel) type from))))
     (if (null rows)
-        (format nil "No ~a events since ~a." type from)
-        (format nil "~a since ~a: ~d~@[, by ~a~]: ~{~{~a ~d~}~^; ~}."
-                type from (reduce #'+ rows :key #'second) by
+        (format nil "None: no ~a events ~a." type span)
+        (format nil "~a ~a: ~d~@[, by ~a~]: ~{~{~a ~d~}~^; ~}."
+                type span (reduce #'+ rows :key #'second) by
                 (mapcar (lambda (r) (list (let ((v (first r))) (if v (%clip-value v) "(none)")) (second r))) rows)))))
 
 ;;; Where my drives were relieved, by path (bead v3-pqo; Alpha, 2026-11-21:
