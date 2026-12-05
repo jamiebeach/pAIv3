@@ -98,4 +98,25 @@ data: {\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{\"tools\":[{\"name\":\"publish_p
            (is (not (own "forgejo_get_file_contents" (obj "owner" "angel" "repo" "w" "path" "x"))) "no known login, no exception"))
       (remhash "forgejo" pai-v3.mind::*connector-tools*))))
 
+
+(deftest a-connector-marked-room-is-offered-in-the-room-and-no-other
+  ;; the operator, 2026-12-05: the Forgejo repositories from the shared room; a business connector stays private.
+  (with-clock
+    (with-temp-kernel (k)
+      (with-fake-mcp (seen)
+        seen
+        (change-setting k "connectors" (list (obj "name" "botblip" "url" "https://botblip.net/mcp" "secret" "botblip"))
+                        :origin *conn-operator*)
+        (pai-v3.mind::refresh-connectors k)
+        (let ((room-thought (thought-row k (request-thought k "responding" "Operator spoke to you in the shared room."
+                                                            :audience +shared-room-audience+ :channel "room")))
+              (op-thought (thought-row k (request-thought k "responding" "The operator spoke."))))
+          (is (pai-v3.mind::tool-available-p (gethash "botblip_publish_page" *tools*) op-thought) "offered to the operator")
+          (is (not (pai-v3.mind::tool-available-p (gethash "botblip_publish_page" *tools*) room-thought)) "not in the room by default")
+          (clrhash pai-v3.mind::*connector-tools*)
+          (change-setting k "connectors" (list (obj "name" "botblip" "url" "https://botblip.net/mcp" "secret" "botblip" "room" t))
+                          :origin *conn-operator*)
+          (pai-v3.mind::refresh-connectors k)
+          (is (pai-v3.mind::tool-available-p (gethash "botblip_publish_page" *tools*) room-thought) "marked room: offered there"))))))
+
 (run-suite "mind-connectors")

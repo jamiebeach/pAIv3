@@ -13,7 +13,7 @@
 
 (define-setting "connectors"
   :type :array :default '() :group "Connectors"
-  :description "MCP servers this agent may use: each {name, url, secret}. name: a short word (letters, digits, -), used as the tools' prefix. url: the server's MCP endpoint (https). secret: the name of a secret on the Secrets page, bound to the server's host, sent as a Bearer token; empty for none.")
+  :description "MCP servers this agent may use: each {name, url, secret}. name: a short word (letters, digits, -), used as the tools' prefix. url: the server's MCP endpoint (https). secret: the name of a secret on the Secrets page, bound to the server's host, sent as a Bearer token; empty for none. room: true also offers its tools in the shared room and to the crew (the operator, 2026-12-05: the Forgejo repositories); absent or false, only in my own and the operator's thoughts.")
 (define-setting "connectors.refresh_minutes"
   :type :integer :min 1 :max 1440 :default 30 :group "Connectors"
   :description "How often a connector's list of tools is read again.")
@@ -104,7 +104,9 @@
                              (or (obj-get spec "title") tname) cname (obj-get connector "url") (obj-get spec "description"))
                 :summary (format nil "~a: ~a" cname (%first-sentence (or (obj-get spec "description") tname)))
                 :parameters (or (obj-get spec "inputSchema") (obj "type" "object" "properties" (obj)))
-                :available :operator-trust
+                ;; Per connector, the operator's choice: a code forge may be used
+                ;; from the room; a business or mail connector stays private.
+                :available (if (eq t (obj-get connector "room")) :crew :operator-trust)
                 :run (lambda (kernel id args)
                        (declare (ignore id))
                        (handler-case
