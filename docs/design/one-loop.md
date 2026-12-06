@@ -485,6 +485,14 @@ anyone outside it can hear.
   for everyone who will hear it now. Otherwise it hands off to a thought
   assembled for those hearers (the existing communication phase is the
   natural home: `private-initiative-p`, the communication-review profile).
+- **One read of the tier per step, for both gates** (Angel, 2026-12-06). The
+  tool gate and the context gate decide from the same hearer tier, read once
+  at the start of each step and used by both, so they can only be wrong
+  together, never out of step (a guest arriving mid-focus cannot leave strict
+  context with private tools in hand, or the reverse). Context assembled per
+  focus is re-filtered on that step's tier when it changes. Today tools are
+  re-read every step and context does not yet follow hearers; stage 4 must
+  keep them on one read.
 - **Fail closed.** An unknown hearer is outside. Presence is read at the
   moment of speaking, not when the thought started.
 - **Today's gaps against this rule:** the room assumes every hearer is
