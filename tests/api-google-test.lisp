@@ -372,4 +372,18 @@
       (is (= 1 (records "google.poll.recovered")) "recovery is recorded")
       (is (null (search "Note: live mail" (mail))) "and the note goes"))))
 
+
+(deftest the-mail-receptor-records-each-new-message-once
+  ;; One-loop stage 1: the first adapter that is not a body. Mail is outside.
+  (with-google (k)
+    (connect k)
+    (pai-v3.api::poll-mail k "home" *mail-now-ms*)
+    (let ((mail (remove-if-not (lambda (p) (equal "mail" (obj-get p "receptor"))) (pai-v3.mind::bus-read k))))
+      (is (= 2 (length mail)) "one percept per new message")
+      (is (equal "outside" (obj-get (first mail) "source_tier")))
+      (is (equal "arrived" (obj-get (first mail) "kind"))))
+    (pai-v3.api::poll-mail k "home" *mail-now-ms*)
+    (is (= 2 (length (remove-if-not (lambda (p) (equal "mail" (obj-get p "receptor"))) (pai-v3.mind::bus-read k))))
+        "seen mail is not perceived again")))
+
 (run-suite "api-google")

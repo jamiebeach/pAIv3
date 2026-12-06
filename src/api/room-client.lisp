@@ -233,6 +233,40 @@ the raw room percept so perceptor-ingest does not double-emit.")
                   "quality" (let ((v (obj-get parsed "quality"))) (and (stringp v) (subseq v 0 (min 20 (length v)))))))
     outcome))
 
+(defun %room-receptor-publish (kernel parsed)
+  "The agent's room receptor (one-loop stage 1): what arrived through the room,
+as a percept on the agent's bus. The room is household-only today (operator and
+crew), so its source tier is household."
+  (let* ((kind (obj-get parsed "kind"))
+         (who (or (obj-get parsed "speaker") (obj-get parsed "actor") (obj-get parsed "member")))
+         (role (if (equal who "operator") "operator" "peer"))
+         (line (obj-get parsed "line_id"))
+         (at (let ((a (obj-get parsed "at"))) (and (stringp a) a))))
+    (cond
+      ((member kind '("said" "arrived" "left") :test #'equal)
+       (pai-v3.mind::bus-publish kernel "room" (if (equal kind "said") "heard" kind)
+                                 :observation-id (if line (format nil "room:line:~a" line) (format nil "room:~a:~a:~a" kind who at))
+                                 :place "room" :source-tier "household" :occurred-at at
+                                 :wants-attention (and (equal kind "said") (equal role "operator"))
+                                 :measurement (obj "from_role" role "from" who)
+                                 :text-ref (and line (format nil "room-line:~a" line))))
+      ((equal kind "sensed")
+       (let ((delta (obj-get parsed "delta")))
+         (pai-v3.mind::bus-publish kernel "room" (or delta "sensed")
+                                   :observation-id (format nil "room:~a:~a:~a" delta who at)
+                                   :place "room" :source-tier "household" :occurred-at at
+                                   :measurement (obj "from_role" role "from" who
+                                                     "part" (obj-get parsed "part") "quality" (obj-get parsed "quality")
+                                                     "self_moved" (if (eq t (obj-get parsed "mover")) t :false)
+                                                     "distance_m" (obj-get parsed "distance_m")))))
+      ((equal kind "nearness")
+       (pai-v3.mind::bus-publish kernel "room" "nearness"
+                                 :observation-id (format nil "room:near:~a:~a:~a" who (obj-get parsed "band") at)
+                                 :place "room" :source-tier "household" :occurred-at at
+                                 :measurement (obj "from" who "band" (obj-get parsed "band")
+                                                   "prev_band" (obj-get parsed "prev_band")
+                                                   "distance_m" (obj-get parsed "distance_m")))))))
+
 (defun room-heard (kernel peer parsed)
   "The room pushed something heard or seen. Only the paired room may push,
 and the line reaches her only while her body is in the room."
@@ -240,6 +274,9 @@ and the line reaches her only while her body is in the room."
     (unless (and room (equal (first room) (first peer)))
       (%room-refuse "Only the shared room pushes to /room/heard."))
     (let* ((kind (obj-get parsed "kind")))
+      ;; Stage 1 of one-loop: the agent's room receptor records what arrived,
+      ;; alongside the paths below, which still decide everything.
+      (ignore-errors (%room-receptor-publish kernel parsed))
       ;; How the room drew her (v3-byw.14): compared with her own state, never
       ;; folded into it; no thought, no model call.
       (when (equal kind "rendered")

@@ -186,6 +186,15 @@ day's allowance. Returns how many were taken."
                            (obj "account" account "message_id" id "from" (%clip (%header-value msg "From") 200)
                                 "subject" (%clip (%header-value msg "Subject") 300) "snippet" (pai-v3.mind::tokenize-links kernel (%clip (obj-get msg "snippet" "") 300))
                                 "date_ms" date "bulk" (if (%bulk-p msg) t :false)))
+                  ;; One-loop stage 1: the mail receptor (the first adapter that
+                  ;; is not a body). Mail comes from outside the household.
+                  (ignore-errors
+                    (pai-v3.mind::bus-publish kernel "mail" "arrived"
+                                              :observation-id (format nil "mail:~a:~a" account id)
+                                              :place "mail" :source-tier "outside"
+                                              :occurred-at (iso8601 (+ (floor date 1000) 2208988800))
+                                              :measurement (obj "account" account "bulk" (if (%bulk-p msg) t :false))
+                                              :text-ref (format nil "mail:~a" id)))
                   (incf taken))))))))
     taken))
 

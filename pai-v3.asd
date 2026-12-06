@@ -41,6 +41,7 @@
                  (:file "injection")
                  (:file "schedule")
                  (:file "heartbeat")
+                 (:file "bus")
                  (:file "notes")
                  (:file "summary")
                  (:file "scenes")

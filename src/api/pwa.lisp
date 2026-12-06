@@ -276,6 +276,10 @@ keeps only calls whose request contains it."
                               "migrated" (if (sql-value db "SELECT 1 FROM fleet_ops WHERE kind=?1 LIMIT 1" "forum-migrated") t :false)
                               "latest" (mapcar (lambda (r) (obj "thread" (first r) "author" (second r) "text" (clip (third r) 80) "thread_id" (fourth r)))
                                                (rows "SELECT t.title,m.author_name,m.text,t.thread_id FROM forum_messages m JOIN forum_threads t ON t.thread_id=m.thread_id WHERE t.status IN (?1,?2) ORDER BY m.ts DESC LIMIT ?3" "open" "resolved" limit)))))
+                  ;; One-loop stage 1: what the agent's receptors put on the bus, newest last.
+                  ((equal what "bus")
+                   (let ((top (or (sql-value db "SELECT max(seq) FROM bus_percepts") 0)))
+                     (pai-v3.mind::bus-read kernel :after (max 0 (- top limit)) :limit limit)))
                   ((equal what "periodic")
                    (mapcar (lambda (id) (let ((e (event-by-id kernel id))) (obj "event_id" id "at" (event-at e) "failure" (event-payload e))))
                            (latest-event-ids kernel "periodic.failed" limit)))
@@ -292,7 +296,7 @@ keeps only calls whose request contains it."
                                             "model_calls" (eighth r) "created_at" (ninth r) "updated_at" (tenth r)))
                            (rows "SELECT id,origin,audience,status,steps,outcome,reason,model_calls,created_at,updated_at FROM thoughts WHERE status IN (?1,?2,?3,?4,?5,?6) ORDER BY id DESC LIMIT ?7"
                                  "queued" "requested" "running" "ended" "failed" "interrupted" limit)))
-                  (t (list "what is dialogue, calls, failures or thoughts"))))
+                  (t (list "what is dialogue, calls, failures, thoughts or bus"))))
       o)))
 
 (defun live-reload ()

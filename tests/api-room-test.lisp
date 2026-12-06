@@ -1196,4 +1196,19 @@ for every signed call, which the stub answers."
                            :audience pai-v3.mind:+shared-room-audience+ :channel "room")
           (is (= 2 (sql-value (kernel-db k) "SELECT count(*) FROM thoughts")) "her replies are not refused"))))))
 
+
+(deftest the-room-receptor-records-what-arrived-through-the-room
+  ;; One-loop stage 1: the agent's receptor records; the room's paths still decide.
+  (with-member (k calls)
+    (let ((room (pai-v3.api::fleet-peer k "room-1")))
+      (pai-v3.api::room-heard k room (obj "kind" "said" "speaker" "operator" "name" "Op" "text" "hello" "line_id" 77
+                                          "at" "2026-12-05T20:00:00Z"))
+      (pai-v3.api::room-heard k room (obj "kind" "said" "speaker" "operator" "name" "Op" "text" "hello" "line_id" 77
+                                          "at" "2026-12-05T20:00:00Z"))
+      (let ((heard (remove-if-not (lambda (p) (equal "heard" (obj-get p "kind"))) (pai-v3.mind::bus-read k))))
+        (is (= 1 (length heard)) "a line delivered twice is one percept")
+        (is (equal "room" (obj-get (first heard) "place")))
+        (is (eq t (obj-get (first heard) "wants_attention")) "the operator speaking wants attention")
+        (is (equal "room-line:77" (obj-get (first heard) "text_ref")))))))
+
 (run-suite "api-room")

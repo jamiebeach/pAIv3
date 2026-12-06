@@ -126,7 +126,17 @@ channel adapter; it is stored, never inferred from TEXT."
                               "semantic_affect" (and semantic t)))))
     (when (and semantic *received-turn-hook*) (funcall *received-turn-hook* kernel event))
     (when (and (equal audience "operator") (equal "operator" (obj-get origin "principal_type")))
-      (dolist (hook *operator-turn-hooks*) (ignore-errors (funcall hook kernel event))))
+      (dolist (hook *operator-turn-hooks*) (ignore-errors (funcall hook kernel event)))
+      ;; One-loop stage 1: the chat receptor records the operator's turn on the
+      ;; agent's bus (bus.lisp, loaded later), beside the path that still answers it.
+      (ignore-errors
+        (funcall 'bus-publish kernel "chat" "heard"
+                 :observation-id (format nil "turn:~a" (event-id event))
+                 :place (or channel "web") :source-tier "household" :wants-attention t
+                 :measurement (obj "from_role" "operator"
+                                   "images" (length (coerce (or images '()) 'list))
+                                   "camera_images" (length (coerce (or camera-images '()) 'list)))
+                 :text-ref (format nil "turn:~a" (event-id event)))))
     event))
 
 ;; Her own past replies carry a trailing local time ("… · Wed 21:01 EST") when
