@@ -396,6 +396,8 @@ listens on localhost by default (AUTH-10)."
     (hunchentoot:start acceptor)
     ;; The heartbeat first, on a thread of its own: it depends on nothing else.
     (pai-v3.mind::start-heartbeat kernel (lambda () (agent-running agent)))
+    ;; The loop (api/loop.lisp, loaded after this file): drains the bus each pass.
+    (funcall 'start-loop kernel (lambda () (agent-running agent)))
     (setf (agent-scheduler agent)
           (bt:make-thread
            (lambda ()

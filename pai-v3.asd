@@ -139,7 +139,8 @@
                  (:file "browser")
                  (:file "continuity")
                  (:file "reading")
-                 (:file "pwa")))
+                 (:file "pwa")
+                 (:file "loop")))
    (:module "src/recall"
     :serial t
     :components ((:file "package")

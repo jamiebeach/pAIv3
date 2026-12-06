@@ -243,19 +243,19 @@ crew), so its source tier is household."
          (line (obj-get parsed "line_id"))
          (at (let ((a (obj-get parsed "at"))) (and (stringp a) a))))
     (cond
-      ((member kind '("said" "arrived" "left") :test #'equal)
-       (pai-v3.mind::bus-publish kernel "room" (if (equal kind "said") "heard" kind)
-                                 :observation-id (if line (format nil "room:line:~a" line) (format nil "room:~a:~a:~a" kind who at))
+      ;; A line is published once it is recorded (%room-receptor-heard), so the
+      ;; percept can point at the words.
+      ((member kind '("arrived" "left") :test #'equal)
+       (pai-v3.mind::bus-publish kernel "room" kind
+                                 :observation-id (format nil "room:~a:~a:~a" kind who at)
                                  :place "room" :source-tier "household" :occurred-at at
-                                 :wants-attention (and (equal kind "said") (equal role "operator"))
-                                 :measurement (obj "from_role" role "from" who)
-                                 :text-ref (and line (format nil "room-line:~a" line))))
+                                 :measurement (obj "from_role" role "from" who "name" (obj-get parsed "name"))))
       ((equal kind "sensed")
        (let ((delta (obj-get parsed "delta")))
          (pai-v3.mind::bus-publish kernel "room" (or delta "sensed")
                                    :observation-id (format nil "room:~a:~a:~a" delta who at)
                                    :place "room" :source-tier "household" :occurred-at at
-                                   :measurement (obj "from_role" role "from" who
+                                   :measurement (obj "from_role" role "from" who "name" (obj-get parsed "name")
                                                      "part" (obj-get parsed "part") "quality" (obj-get parsed "quality")
                                                      "self_moved" (if (eq t (obj-get parsed "mover")) t :false)
                                                      "distance_m" (obj-get parsed "distance_m")))))
@@ -266,6 +266,19 @@ crew), so its source tier is household."
                                  :measurement (obj "from" who "band" (obj-get parsed "band")
                                                    "prev_band" (obj-get parsed "prev_band")
                                                    "distance_m" (obj-get parsed "distance_m")))))))
+
+(defun %room-receptor-heard (kernel parsed heard)
+  "The room receptor's percept for a line, once HEARD (its record) exists."
+  (let* ((who (or (obj-get parsed "speaker") (obj-get parsed "member")))
+         (role (if (equal who "operator") "operator" "peer"))
+         (line (obj-get parsed "line_id")))
+    (pai-v3.mind::bus-publish kernel "room" "heard"
+                              :observation-id (if line (format nil "room:line:~a" line) (format nil "room:heard:~a" (event-id heard)))
+                              :place "room" :source-tier "household"
+                              :occurred-at (let ((a (obj-get parsed "at"))) (and (stringp a) a))
+                              :wants-attention (equal role "operator")
+                              :measurement (obj "from_role" role "from" who "name" (obj-get parsed "name"))
+                              :text-ref (format nil "heard:~a" (event-id heard)))))
 
 (defun room-heard (kernel peer parsed)
   "The room pushed something heard or seen. Only the paired room may push,
@@ -332,7 +345,8 @@ and the line reaches her only while her body is in the room."
                                            :part (obj-get parsed "part")
                                            :quality (obj-get parsed "quality")
                                            :mover (eq t (obj-get parsed "mover"))))
-          (when *room-sense-hook*
+          ;; When the loop owns the room, its pass makes this decision (api/loop.lisp).
+          (when (and *room-sense-hook* (not (ignore-errors (funcall 'loop-owns-p kernel "room"))))
             (let ((*room-percept-emitted* t))
               (ignore-errors (funcall *room-sense-hook* kernel parsed))))
           (return-from room-heard (if (equal delta "touched") (obj "status" "sensed" "touch" "felt") (obj "status" "sensed")))))
@@ -349,7 +363,11 @@ and the line reaches her only while her body is in the room."
       ;; The operator speaking to her in the room starts a reply, as his turn
       ;; on any of his own channels does (the operator, 2026-11-27: he said hello and
       ;; she did not answer). A peer's line goes through the floor gate.
+      (when (and (equal kind "said") heard (ignore-errors (event-id heard)))
+        (ignore-errors (%room-receptor-heard kernel parsed heard)))
       (cond
+        ;; When the loop owns the room, it answers or not on its next pass (api/loop.lisp).
+        ((and (equal kind "said") (ignore-errors (funcall 'loop-owns-p kernel "room"))) nil)
         ((and (equal kind "said") heard (ignore-errors (event-id heard)))
          (if (equal speaker "operator")
              (progn

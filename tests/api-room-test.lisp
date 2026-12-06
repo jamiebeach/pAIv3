@@ -1201,6 +1201,7 @@ for every signed call, which the stub answers."
   ;; One-loop stage 1: the agent's receptor records; the room's paths still decide.
   (with-member (k calls)
     (let ((room (pai-v3.api::fleet-peer k "room-1")))
+      (pai-v3.mind::set-body-pose k :place "commons" :spot "centre" :posture "standing")
       (pai-v3.api::room-heard k room (obj "kind" "said" "speaker" "operator" "name" "Op" "text" "hello" "line_id" 77
                                           "at" "2026-12-05T20:00:00Z"))
       (pai-v3.api::room-heard k room (obj "kind" "said" "speaker" "operator" "name" "Op" "text" "hello" "line_id" 77
@@ -1209,6 +1210,61 @@ for every signed call, which the stub answers."
         (is (= 1 (length heard)) "a line delivered twice is one percept")
         (is (equal "room" (obj-get (first heard) "place")))
         (is (eq t (obj-get (first heard) "wants_attention")) "the operator speaking wants attention")
-        (is (equal "room-line:77" (obj-get (first heard) "text_ref")))))))
+        (is (uiop:string-prefix-p "heard:" (obj-get (first heard) "text_ref")) "it points at the recorded line")))))
+
+
+(deftest with-the-loop-on-the-loop-not-the-room-starts-a-reply
+  ;; One-loop stage 2a: the room's receptor publishes; the loop's pass decides.
+  (with-member (k calls)
+    (let ((room (pai-v3.api::fleet-peer k "room-1"))
+          (op (obj "principal_type" "operator")))
+      (pai-v3.mind::set-body-pose k :place "commons" :spot "centre" :posture "standing")
+      (flet ((thoughts () (sql-value (kernel-db k) "SELECT count(*) FROM thoughts WHERE origin='responding'"))
+             (say (line) (pai-v3.api::room-heard k room (obj "kind" "said" "speaker" "operator" "name" "Sam"
+                                                             "text" "hello" "line_id" line "at" "2026-12-06T12:00:00Z"))))
+        (say 1)
+        (is (= 1 (thoughts)) "loop off: the room starts the reply on arrival, as before")
+        (change-setting k "loop.room" t :origin op)
+        (clrhash pai-v3.api::*loop-cursor*)
+        (pai-v3.api::loop-pass k)                 ; the cursor starts at the present
+        (say 2)
+        (is (= 1 (thoughts)) "loop on: arrival starts nothing")
+        (pai-v3.api::loop-pass k)
+        (is (= 2 (thoughts)) "the loop's next pass starts the reply")
+        (let ((row (sql-row (kernel-db k) "SELECT reason, audience FROM thoughts WHERE origin='responding' ORDER BY id DESC LIMIT 1")))
+          (is (search "Sam spoke to you" (first row)) "with the speaker's name")
+          (is (equal "room:commons" (second row))))
+        (pai-v3.api::loop-pass k)
+        (is (= 2 (thoughts)) "a percept is passed once")
+        (say 2)
+        (pai-v3.api::loop-pass k)
+        (is (= 2 (thoughts)) "a line delivered twice is one percept and one reply")))))
+
+
+(deftest with-the-loop-on-a-touch-is-noticed-on-the-loops-pass
+  ;; One-loop stage 2a: the room's notice decision, called by the loop.
+  (progn
+    (with-member (k calls)
+      (let ((room (pai-v3.api::fleet-peer k "room-1"))
+            (self (obj "principal_type" "self" "principal_id" (kernel-agent-id k))))
+        (at-hour 12)                       ; with-member starts at midnight, in quiet hours
+        (clrhash pai-v3.api::*room-touch-affect-last*)
+        (clrhash pai-v3.mind::*perceptor-last-escalate*)
+        (pai-v3.mind::set-body-pose k :place "commons" :spot "centre" :posture "standing")
+        (change-setting k "room.touch.enabled" t :origin self)
+        (change-setting k "room.touch.parts" '("shoulder") :origin self)
+        (change-setting k "room.touch.kinds" '("gentle") :origin self)
+        (change-setting k "loop.room" t :origin (obj "principal_type" "operator"))
+        (clrhash pai-v3.api::*loop-cursor*)
+        (pai-v3.api::loop-pass k)
+        (flet ((notices () (sql-value (kernel-db k) "SELECT count(*) FROM thoughts WHERE origin='noticing'")))
+          (pai-v3.api::room-heard k room (obj "kind" "sensed" "delta" "touched" "actor" "operator" "name" "Sam"
+                                              "role" "operator" "part" "shoulder" "quality" "gentle"
+                                              "at" "2026-10-12T12:00:00Z"))
+          (is (= 0 (notices)) "arrival starts nothing")
+          (pai-v3.api::loop-pass k)
+          (is (= 1 (notices)) "the loop's pass notices the touch")
+          (is (search "Sam" (sql-value (kernel-db k) "SELECT reason FROM thoughts WHERE origin='noticing' LIMIT 1"))
+              "named"))))))
 
 (run-suite "api-room")

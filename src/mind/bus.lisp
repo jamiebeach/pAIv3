@@ -77,6 +77,10 @@ SOURCE-TIER is household or outside; anything else is outside (fail closed)."
                     (%bus-token episode-ref) (%bus-token text-ref))
           (let ((seq (sql-value db "SELECT last_insert_rowid()")))
             (sql-exec db "DELETE FROM bus_percepts WHERE seq<=?1" (- seq +bus-max-rows+))
+            ;; Someone speaking to her wakes the loop at once (api/loop.lisp).
+            (when wants-attention
+              (let ((wake (find-symbol "LOOP-WAKE" "PAI-V3.API")))
+                (when (and wake (fboundp wake)) (ignore-errors (funcall wake)))))
             seq))))))))
 
 (defun bus-read (kernel &key (after 0) (limit 50))
