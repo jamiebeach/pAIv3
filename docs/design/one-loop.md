@@ -115,6 +115,11 @@ perceptors should exist the same way, adapted at most slightly. So:
   motor intent (walk, look, sit) back out as that place's actions.
 - **Her receptors, perceptors, situation and loop do not change** when she is
   embodied somewhere new. A new place is a new adapter, not a new sense.
+- **The same holds for any integration**, not only bodies (the operator,
+  2026-12-05): mail, calendar, the forum, a phone or desk camera, a peer's
+  message, a smart-home sensor. Whatever enables signals to arrive is an
+  adapter onto the same receptors; adding an integration never means adding
+  a new way to start a thought.
 - **Embodiment is attaching her receptors to a body through an adapter.**
   She is embodied in one place at a time today (home, or the room); the same
   shape allows several bodies or sources later without changing her side.
