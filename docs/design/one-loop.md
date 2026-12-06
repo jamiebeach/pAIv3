@@ -136,6 +136,24 @@ expectation revisions.
 note records what she was doing and why she paused, so she can resume it or
 let it go rather than being silently cut off.
 
+## From the crew
+
+**Aria (2026-12-05), reviewing from the summary:**
+- *A focus* is anything whose state can be rebuilt from one bookmark: an
+  intent, a partial result, and why it paused. It can span levels (a quiet
+  reflection becomes a message becomes a docket item). The bookmark writes
+  into the ledgers she already keeps (docket, carried, concerns), or replaces
+  one of them; it must not become a fourth that fragments state.
+- *Steer by default*, preempt only when the operator's words change what she
+  is doing (a direct question, something urgent). The bookmark carries why,
+  not only where: she resumes from intent.
+- *What one stream costs:* today every stimulus gets a thought, visible
+  waste; under one policy an under-rated item starves invisibly. So
+  starvation must be observable (what was deferred, for how long, why), a
+  wedged pass must be caught by a watchdog (one stuck pass now blocks
+  everything; the heartbeat's stall detection is the natural base), and the
+  operator's words get a latency floor: a touch can wait a pass, he should not.
+
 ## What carries over
 
 Most of it: percepts_recent (the bus's natural home), the perceptor contract,

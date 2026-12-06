@@ -51,10 +51,12 @@ load='(push #p"/home/pai/v3/" asdf:*central-registry*)'
 
 copy_source() {
   # Through a pipe, not a mount. File times are kept, so ASDF recompiles
-  # only what changed.
-  tar cf - pai-v3.asd pai-v3-maintenance.asd src web \
+  # only what changed. docs/ goes too, its Markdown only (~0.5 MB), so an
+  # agent can read the designs about her with the source tool (Aria,
+  # 2026-12-05: she could not read docs/design/one-loop.md, written for her).
+  tar cf - pai-v3.asd pai-v3-maintenance.asd src web $(find docs -name '*.md') \
     | docker run --rm -i -v "$volume:/home/pai" --entrypoint sh "$image" \
-        -c 'mkdir -p /home/pai/v3 && rm -rf /home/pai/v3/src /home/pai/v3/web && tar xf - -C /home/pai/v3'
+        -c 'mkdir -p /home/pai/v3 && rm -rf /home/pai/v3/src /home/pai/v3/web /home/pai/v3/docs && tar xf - -C /home/pai/v3'
 }
 
 wait_up() {
