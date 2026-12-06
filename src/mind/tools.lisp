@@ -108,11 +108,23 @@ context and, when set, its own route (the operator, 2026-12-04)."
         ((private-initiative-p thought) "operator")
         (t (getf thought :audience))))
 
-(defun tool-available-p (tool thought)
+(defun household-only-p (kernel thought)
+  "Whether everyone who can hear THOUGHT's place is household (the operator and
+the crew). Read from the agent's situation (situation.lisp), which fails closed
+to outside when presence is unknown or stale. Without a kernel: no."
+  (and kernel (room-audience-p (getf thought :audience))
+       (let ((h (ignore-errors (funcall 'situation-hearers kernel "room"))))
+         (and (hash-table-p h) (equal "household" (obj-get h "tier"))))))
+
+(defun tool-available-p (tool thought &optional kernel)
+  "Whether TOOL is offered to THOUGHT. The place does not decide this; who can
+hear does (the operator, 2026-12-06): with only household present, a room
+thought has the agent's own tools, as a private one does; with anyone outside
+the household, or presence unknown, only what is offered to that audience."
   (and (private-initiative-p thought)
        (not (tool-publishes tool))
        (let ((available (tool-available tool))
-             (audience (thought-reading-audience thought)))
+             (audience (if (household-only-p kernel thought) "operator" (thought-reading-audience thought))))
          (if (listp available)
              (member audience available :test #'equal)
              (ecase available
@@ -185,15 +197,15 @@ call only brought back her own work (*own-content-call-p*)."
 (defun tool-usable-p (kernel tool thought)
   "TOOL is available to THOUGHT, and, if voice-only, THOUGHT answers a voice
 turn; a code tool, only while THOUGHT has taken in no outside content."
-  (and (tool-available-p tool thought)
+  (and (tool-available-p tool thought kernel)
        (or (not (tool-voice-only tool)) (%voice-turn-p kernel (getf thought :id))
            (and (tool-also-when tool) (ignore-errors (funcall (tool-also-when tool) kernel thought))))
        (not (code-tool-withheld-p kernel tool thought))))
 
-(defun tools-for (thought)
-  "Tools THOUGHT may use, in name order."
+(defun tools-for (thought &optional kernel)
+  "Tools THOUGHT may use, in name order (KERNEL lets who can hear widen a room's set)."
   (sort (loop for tool being the hash-values of *tools*
-              when (tool-available-p tool thought) collect tool)
+              when (tool-available-p tool thought kernel) collect tool)
         #'string< :key #'tool-name))
 
 (defun %core-p (tool origin)

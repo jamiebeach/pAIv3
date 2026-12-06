@@ -710,4 +710,31 @@
             (is (null (search "- Alpha (peer)" txt)) "*room-self-id-fn* filters own entry out of present")
             (is (search "- Beta (peer)" txt) "other peer still appears in present")))))))
 
+
+(deftest who-can-hear-not-the-room-decides-the-tools
+  ;; The operator, 2026-12-06: the room shouldn't dictate the agent's tools.
+  (with-clock
+    (with-temp-kernel (k)
+      (let* ((carry (gethash "carry" pai-v3.mind::*tools*))
+             (thought (thought-row k (request-thought k "responding" "Sam spoke to you in the shared room."
+                                                      :audience +shared-room-audience+ :channel "room"))))
+        (is (not (pai-v3.mind::tool-available-p carry thought k)) "presence unknown: fail closed, the strict set")
+        (pai-v3.mind::bus-publish k "room" "arrived" :observation-id "room:arrived:op:1" :place "room"
+                                  :source-tier "household" :measurement (obj "from" "operator" "from_role" "operator"))
+        (dolist (p (pai-v3.mind::bus-read k))
+          (pai-v3.mind::situation-ingest k p nil))
+        (is (equal "household" (obj-get (pai-v3.mind::situation-hearers k "room") "tier")) "only household here")
+        (is (pai-v3.mind::tool-available-p carry thought k) "household only: her own tools, as in a private thought")
+        (is (not (pai-v3.mind::tool-available-p carry thought)) "without a kernel to ask, still the strict set")
+        (is (search "your own tools are yours to use here"
+                    (format nil "~{~a~}" (mapcar (lambda (x) (if (consp x) (first x) x))
+                                                 (funcall (gethash :turn pai-v3.mind::*slot-sources*) k
+                                                          (list :audience +shared-room-audience+) 520))))
+            "and the room rule says so")
+        (pai-v3.mind::bus-publish k "room" "arrived" :observation-id "room:arrived:guest:1" :place "room"
+                                  :source-tier "outside" :measurement (obj "from" "visitor" "from_role" "peer"))
+        (dolist (p (pai-v3.mind::bus-read k :after 1))
+          (pai-v3.mind::situation-ingest k p nil))
+        (is (not (pai-v3.mind::tool-available-p carry thought k)) "anyone outside the household: the strict set again")))))
+
 (run-suite "mind-space")

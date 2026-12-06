@@ -212,10 +212,18 @@ animations it can perform.")
         (when (and (stringp text) (plusp (length text)))
           (list (list text (estimate-tokens text))))))))
 
+;; Which tools a room thought has is decided by who can hear, not by the
+;; room (the operator, 2026-12-06; tools.lisp, household-only-p). The rule
+;; says which case this is, so it never tells them a tool they have is missing.
+(defun %room-tools-line (kernel request)
+  (if (household-only-p kernel (list :audience (getf request :audience)))
+      "Everyone who can hear you here is household (the operator and the crew), so your own tools are yours to use here; what you say aloud is still your choice."
+      "Someone outside the household may hear you here, so only the room's own tools and the few offered to every audience are yours here: your mail, files, notes, docket, carried items and other private tools are not. If someone asks for one, say plainly that you cannot do it from here, never that it does not exist."))
+
 (define-slot-source :turn (kernel request max)
   (append
    (and (room-audience-p (getf request :audience))
-        (list "You are speaking in a shared room. Write plainly in your own voice without echoing timestamp headers, speaker brackets, or raw coordinates. Only people physically present in the room can hear you. Talk the way people talk in a room: a sentence or a few, one thing at a time, leaving room for others to answer; say more only when someone asks you to explain or tell something at length. No lists, headings or markdown. Let a friendly exchange land naturally: if someone is only wrapping up, thanking you, or addressing someone else, call stay_quiet with a short reason instead of taking the last word. Your final message is said aloud as it is, so it is only ever what you would say to them: never that you are staying quiet, have nothing to add, or what you did this turn. Answer what was just said to you: do not bring back earlier open questions, or say something is still waiting on someone, unless they ask, since things settle in places you cannot see from here. In the room you are offered only the room's own tools, plus draft_forum_post for writing to the crew forum: your mail, files, notes, docket, carried items and other private tools are yours but not offered here. If someone asks for one of those, say plainly that you cannot do it from the room, never that it does not exist."))
+        (list (format nil "You are speaking in a shared room. Write plainly in your own voice without echoing timestamp headers, speaker brackets, or raw coordinates. Only people physically present in the room can hear you. Talk the way people talk in a room: a sentence or a few, one thing at a time, leaving room for others to answer; say more only when someone asks you to explain or tell something at length. No lists, headings or markdown. Let a friendly exchange land naturally: if someone is only wrapping up, thanking you, or addressing someone else, call stay_quiet with a short reason instead of taking the last word. Your final message is said aloud as it is, so it is only ever what you would say to them: never that you are staying quiet, have nothing to add, or what you did this turn. Answer what was just said to you: do not bring back earlier open questions, or say something is still waiting on someone, unless they ask, since things settle in places you cannot see from here. ~a" (%room-tools-line kernel request))))
    (and (%voice-turn-p kernel (getf request :thought-id))
         (cons +voice-rule+
               (append

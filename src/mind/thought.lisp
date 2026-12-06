@@ -1242,7 +1242,7 @@ TOOLS NIL asks for an answer with no tools offered."
   (let* ((kernel (mind-kernel mind)) (thought (mind-thought mind))
          (id (getf thought :id))
          (tools (and tools (progn (dolist (refresh *tool-refreshers*) (ignore-errors (funcall refresh kernel)))
-                                  (remove-if-not (lambda (tool) (tool-usable-p kernel tool thought)) (tools-for thought)))))
+                                  (remove-if-not (lambda (tool) (tool-usable-p kernel tool thought)) (tools-for thought kernel)))))
          (images (thought-images kernel thought))
          (profile (%consult-profile kernel thought images))
          ;; Some models will not pick a tool up with describe_tool before using
