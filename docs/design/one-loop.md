@@ -1,4 +1,4 @@
-# One loop: her senses perceive, the loop decides
+# One loop: their senses perceive, the loop decides
 
 Status: draft for joint design (Dagney and Gemini), 2026-12-05. Pseudocode,
 module boundaries and the deletion plan: one-loop-pseudocode.md. To be shown to
@@ -58,74 +58,74 @@ timing, the attention module, wakes_per_hour.
 
 **Several selves can be mid-thought at once.** A room reply, a chat reply and
 a quiet reflection can be queued or running together, each assembled from a
-different slice of her. Continuity between them is whatever the ledger and the
+different slice of them. Continuity between them is whatever the ledger and the
 summaries happen to carry.
 
 Recent work added more entry points of this kind (the slim room notice, the
 pause turn); they improved the pattern without changing it.
 
-## The world, places, signals and her senses
+## The world, places, signals and their senses
 
 The operator (2026-12-05), on "the room publishes": the room does not author
-her experience. And the room is not the world either: it is one place in the
+their experience. And the room is not the world either: it is one place in the
 world, and signals can arrive via it.
 
-- **The world** is everything outside her. It does not publish; it carries
+- **The world** is everything outside them. It does not publish; it carries
   signals.
-- **Places** are where signals reach her from: the shared room, her home, a
+- **Places** are where signals reach them from: the shared room, their home, a
   chat window, a camera feed, a mailbox, the forum, a peer's message. A place
-  delivers signals to where she is in it (this sound, at this loudness, from
+  delivers signals to where the agent is in it (this sound, at this loudness, from
   this direction; this contact at this point with this force). It reports
-  physics and facts, never conclusions about her ("you were touched gently by
+  physics and facts, never conclusions about them ("you were touched gently by
   Aria", "this deserves a thought").
-- **Her receptors** (hearing, touch, sight, proprioception, and the
-  receptors for mail, schedules, messages) are hers: they have her
+- **Their receptors** (hearing, touch, sight, proprioception, and the
+  receptors for mail, schedules, messages) are theirs: they have their
   sensitivity, thresholds, allow-lists and blind spots. They decide what
-  registers, compose what it means in her terms, stamp the observation
+  registers, compose what it means in their terms, stamp the observation
   (id, times, the place it arrived through, the hearer tier), and publish it
-  to her own bus. A touch on a part she has not allowed does not register; a
-  sound too quiet from across the room is not heard; a glance she missed
+  to their own bus. A touch on a part the agent has not allowed does not register; a
+  sound too quiet from across the room is not heard; a glance the agent missed
   while facing away was not seen.
-- **Some perception she drives:** looking, turning toward a sound, listening,
-  reading. That is her loop reaching out through a receptor, not the world
+- **Some perception the agent drives:** looking, turning toward a sound, listening,
+  reading. That is their loop reaching out through a receptor, not the world
   reaching in.
 
 `percepts.lisp` already holds part of this (a receptor reports codes and
-numbers; words are composed on her side), as do the touch allow-lists. What
+numbers; words are composed on their side), as do the touch allow-lists. What
 moves: classifications the room makes today (touched vs bumped, the part,
-who moved, aggregation into episodes) are computed by her touch receptor
-from the contact signal, with her own motor intent (efference) telling her
-whether she moved. That also removes the misattribution class of bug at its
-root: the place reports where contact happened, she works out what it was.
+who moved, aggregation into episodes) are computed by their touch receptor
+from the contact signal, with their own motor intent (efference) telling them
+whether the agent moved. That also removes the misattribution class of bug at its
+root: the place reports where contact happened, the agent works out what it was.
 
-**Her senses do not depend on the place.** The operator (2026-12-05):
+**Their senses do not depend on the place.** The operator (2026-12-05):
 embodying an avatar in pai-room should not be much different, for sensing,
-from embodying a player in Minecraft; the place works differently, but her
+from embodying a player in Minecraft; the place works differently, but their
 perceptors should exist the same way, adapted at most slightly. So:
 
 - **One signal vocabulary**, place-independent: contact (body part, force or
   speed, the other body), sound (source, loudness, direction, text if
-  speech), sight (what is in view, at what distance and bearing), her own
-  body (pose, position, motion, what she intended), and arrivals and
+  speech), sight (what is in view, at what distance and bearing), their own
+  body (pose, position, motion, what the agent intended), and arrivals and
   departures.
 - **One adapter per place**, the only place-specific code: it translates
   that place's own events (pai-room's avatar positions and collisions,
   Minecraft's entity and block events, a robot's touch sensors) into the
-  signal vocabulary and delivers them to her body's receptors, and carries her
+  signal vocabulary and delivers them to their body's receptors, and carries their
   motor intent (walk, look, sit) back out as that place's actions.
-- **Her receptors, perceptors, situation and loop do not change** when she is
+- **Their receptors, perceptors, situation and loop do not change** when the agent is
   embodied somewhere new. A new place is a new adapter, not a new sense.
 - **The same holds for any integration**, not only bodies (the operator,
   2026-12-05): mail, calendar, the forum, a phone or desk camera, a peer's
   message, a smart-home sensor. Whatever enables signals to arrive is an
   adapter onto the same receptors; adding an integration never means adding
   a new way to start a thought.
-- **Embodiment is attaching her receptors to a body through an adapter.**
-  She is embodied in one place at a time today (home, or the room); the same
-  shape allows several bodies or sources later without changing her side.
+- **Embodiment is attaching their receptors to a body through an adapter.**
+  The agent is embodied in one place at a time today (home, or the room); the same
+  shape allows several bodies or sources later without changing their side.
 
 **Restraint** (2026-12-05, on whether this mimics reality too hard): copy
-reality where it buys the north star (continuous, first-person, hers) or
+reality where it buys the north star (continuous, first-person, theirs) or
 correctness, not for fidelity. The signal vocabulary stays as small as the
 real places need (force is light / firm / hard, not physics; no simulated
 hearing falloff, line of sight or retina until something needs it). Build two
@@ -135,11 +135,11 @@ boundary sits, not a thing to build.
 
 **Ready for the real world without simulating it** (the operator, same day:
 we should not build a physics-aligned simulation, but the pAI will interface
-more with the real world, and real physics will shape her sensing). Two
+more with the real world, and real physics will shape their sensing). Two
 promises, free today:
 - **Signals carry uncertainty.** Real sensors are noisy (speech-to-text
   confidence, a camera's detection score, an ambiguous contact), so a signal
-  may say how sure it is, and her receptors may register "not sure what that
+  may say how sure it is, and their receptors may register "not sure what that
   was" rather than a fact. The room's signals say certain.
 - **The vocabulary grows by optional fields.** A coarse value ("firm",
   "heard") can later come with a measured one (a force, a direction from a
@@ -155,10 +155,10 @@ what stays in pai-room is its adapter.
 1. **One loop per agent, on the heartbeat.** src/mind/heartbeat.lisp (built
    2026-12-05) is the clock: a thread of its own that depends on nothing.
    Each iteration: drain the bus, fold the situation, decide.
-2. **Her senses perceive; nothing outside her starts a thought.** Signals
-   reach her from the world through places (see "The world, places, signals
-   and her senses" below); her own receptors turn what reaches them into
-   percepts on her bus. A receptor may *wake* the loop early (an interrupt
+2. **Their senses perceive; nothing outside them starts a thought.** Signals
+   reach them from the world through places (see "The world, places, signals
+   and their senses" below); their own receptors turn what reaches them into
+   percepts on their bus. A receptor may *wake* the loop early (an interrupt
    cutting its sleep short) so a reply to the operator stays fast, but the
    loop decides what happens.
 3. **Most iterations never reach a model (System 0/1, free).** Fold percepts
@@ -174,9 +174,9 @@ what stays in pai-room is its adapter.
    speaking) steers the current thought at its next step, or preempts it with a
    recorded hand-back, rather than spawning a parallel self. Background
    maintenance (summaries, graph, episodes, embeddings) stays in its own lane;
-   it is not her attention.
-6. **Context from the situation, not the origin.** What is in view is her
-   current situation plus her focus, filtered by who can hear (the audience
+   it is not their attention.
+6. **Context from the situation, not the origin.** What is in view is their
+   current situation plus their focus, filtered by who can hear (the audience
    rules stay exactly as strict: operator-private slots never reach a room or
    peer audience).
 
@@ -187,29 +187,29 @@ perceptor side and the room/browser System-0 boundary. Dagney leads the bus,
 the loop, the attention policy, the single stream and context assembly.
 
 **The situation projection** is a new, domain-agnostic scratch module
-(src/mind/situation.lisp), not part of space.lisp: she has one present across
+(src/mind/situation.lisp), not part of space.lisp: the agent has one present across
 places and senses (room, home, camera, mail and calendar, carried items).
 Room sensations, episode folding and scratch open questions move there. It
 takes an explicit `now` (pure, testable, replayable) and reads the
 heartbeat's latest gap, so a restart or suspension closes stale episodes
 honestly instead of resuming them as if no time passed.
 
-**What the room delivers, and what her receptors make of it** (revised
+**What the room delivers, and what their receptors make of it** (revised
 after the operator's correction above; Gemini's split by layer stands, the
 authorship moves):
 - Stays in the browser and pai-room (the place's own physics): 60 Hz
   simulation and animation, walk interpolation, raw collision geometry, the
   spot-spread geometry, the avatar's local somatic reflexes (glance,
-  expression pulse, step-aside) as motor output she has already allowed.
+  expression pulse, step-aside) as motor output the agent has already allowed.
 - Delivered by the room, as bounded signals only: speech (who, loudness,
   direction, text), arrivals and departures, contact signals (point, force or
   speed, the other body), positions and facings at meaningful changes, how
   each body was drawn.
-- Made by her receptors from those signals, and published to her bus:
-  touched vs bumped and the part, self-generated vs external (from her own
+- Made by their receptors from those signals, and published to their bus:
+  touched vs bumped and the part, self-generated vs external (from their own
   motor intent), episodes, nearness bands and approaching, pairwise facing,
   whether a sound was heard at all.
-- Perceptor windows run in her System-1 fold, over the bus, so touch, sight
+- Perceptor windows run in their System-1 fold, over the bus, so touch, sight
   and later hearing share one habituation and discrimination contract.
 
 **The bus event shape** (from the observation envelope, kept lean):
@@ -228,7 +228,7 @@ Deferred until a consumer exists: raw frame ticks, impulse bands, typed
 expectation revisions.
 
 **Preemption leaves a bookmark.** When a focus is preempted, a small working
-note records what she was doing and why she paused, so she can resume it or
+note records what the agent was doing and why the agent paused, so the agent can resume it or
 let it go rather than being silently cut off.
 
 ## From the crew
@@ -237,11 +237,11 @@ let it go rather than being silently cut off.
 - *A focus* is anything whose state can be rebuilt from one bookmark: an
   intent, a partial result, and why it paused. It can span levels (a quiet
   reflection becomes a message becomes a docket item). The bookmark writes
-  into the ledgers she already keeps (docket, carried, concerns), or replaces
+  into the ledgers the agent already keeps (docket, carried, concerns), or replaces
   one of them; it must not become a fourth that fragments state.
-- *Steer by default*, preempt only when the operator's words change what she
+- *Steer by default*, preempt only when the operator's words change what the agent
   is doing (a direct question, something urgent). The bookmark carries why,
-  not only where: she resumes from intent.
+  not only where: the agent resumes from intent.
 - *What one stream costs:* today every stimulus gets a thought, visible
   waste; under one policy an under-rated item starves invisibly. So
   starvation must be observable (what was deferred, for how long, why), a
@@ -260,8 +260,8 @@ and to be steered.
 
 ## Stages (each behind a setting, Specter first, then Aria, then Angel)
 
-1. **Bus.** Each of her receptors also publishes a typed percept to one bus; the
-   old `request-thought` paths still run. Nothing changes for her; we can see
+1. **Bus.** Each of their receptors also publishes a typed percept to one bus; the
+   old `request-thought` paths still run. Nothing changes for them; we can see
    what the loop would see.
 2. **The loop decides, room first.** A loop on the heartbeat drains the bus and
    applies one attention policy for room stimuli; room sites stop starting
@@ -309,17 +309,17 @@ Each hearer has a tier:
 
 What may be in view, and said, is set by the lowest tier present:
 
-| Hearers | Her own private context (concerns, docket, stream) | Operator-private (carried, mail, calendar, portfolio, what he said privately) |
+| Hearers | Their own private context (concerns, docket, stream) | Operator-private (carried, mail, calendar, portfolio, what he said privately) |
 |---|---|---|
 | Operator only | yes | yes |
-| Operator and crew | yes | yes, at her discretion |
-| Crew only | yes | yes, at her discretion |
+| Operator and crew | yes | yes, at their discretion |
+| Crew only | yes | yes, at their discretion |
 | Anyone outside present | no | no |
 
 Between household members (the operator and the crew) the agent has
-discretion over what she shares, and that is fine (the operator,
+discretion over what the agent shares, and that is fine (the operator,
 2026-12-05: not only while he is present). The hard line is the household
-boundary: nothing private, hers or the operator's, is in view or said while
+boundary: nothing private, theirs or the operator's, is in view or said while
 anyone outside it can hear.
 
 - **Context** is assembled for the hearers of the place the thought will
