@@ -374,6 +374,33 @@ And stage 2a's loop.lisp, which branches on room percept kinds, is a bridge
 that leaks by this test: stage 2b starts by moving those decisions into a room
 integration that submits candidates, so the loop holds no room knowledge.
 
+**What one-loop must preserve: the trajectory** (Kimi, after the operator
+described how the agents stayed themselves across model swaps, and how
+Specter and Aria differ on the same model and shared genesis memories). The
+stack is model (capabilities, priors), history (experiences,
+interpretations, commitments, self-descriptions), relationships (how people
+and peers have responded over time), and enactment (what the agent did, which
+becomes further history). Small differences compound: a different response,
+a different reaction, a different memory, a different basis for the next
+response. "The weights may be replaceable; the lived trajectory is not."
+
+For the design this means:
+- **The substrate is generic; the agents are not generic occupants.** Their
+  identities are never reintroduced as hardcoded personality policies or
+  envelopes; they live in their histories, relationships, concerns, choices
+  and self-interpretations.
+- **Every focus must still be made from that trajectory.** Whatever stage 4
+  does to context recipes, the slots that carry it (about me, recollection,
+  relationships, what I'm working towards, the conversation's own history)
+  reach every focus that speaks or decides, subject only to who can hear. A
+  recipe that drops them to save tokens is a regression, whatever its latency.
+- **Judge each stage the way a model swap should be judged:** not against a
+  fresh model with a short persona, but by whether each agent stays
+  recognisably herself or himself, keeps commitments and relational
+  distinctions, can still revise themselves rather than going rigid, and what
+  happens where history gives little guidance. The agents are the judges of
+  the first three; their before-and-after notes are part of acceptance.
+
 Kimi also notes the off-room plan (private/paiV3-off-room-continuity-and-
 economic-pilot.md) fits under this: its baseline is the comparison one-loop
 needs, its continuity proof becomes a regression suite across the stages, and
