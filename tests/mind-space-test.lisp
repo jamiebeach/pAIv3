@@ -676,4 +676,38 @@
                                    :audience +shared-room-audience+ :channel "room")))
         (is (pai-v3.mind::tool-available-p tool (thought-row k tid)) "source is offered in a room thought")))))
 
+(deftest self-is-filtered-from-present-when-fleet-id-differs-from-kernel-id
+  ;; Regression for Angel's duplicate-self present entry (2026-12-04): when her
+  ;; fleet/room member id differs from kernel-agent-id, render-where-i-am must
+  ;; still filter her out of present: via room-state's "self" or *room-self-id-fn*.
+  (with-clock
+    (with-temp-kernel (k)
+      (set-body-pose k :place +shared-room-place+ :spot "christmas_tree" :posture "standing")
+      (let* ((fleet-id "fleet-uuid-alpha")
+             (state-with-self
+               (obj "room" "the commons"
+                    "self" fleet-id
+                    "you_are_here" t
+                    "present" (list (obj "member" fleet-id "name" "Alpha" "role" "peer"
+                                         "spot" "christmas_tree" "x" 1.4d0 "z" -1.3d0 "facing" 0.0d0)
+                                    (obj "member" "fleet-uuid-beta" "name" "Beta" "role" "peer"
+                                         "spot" "couch" "x" -1.6d0 "z" -0.85d0 "facing" 1.57d0))))
+             (state-no-self
+               (obj "room" "the commons"
+                    "you_are_here" t
+                    "present" (list (obj "member" fleet-id "name" "Alpha" "role" "peer"
+                                         "spot" "christmas_tree" "x" 1.4d0 "z" -1.3d0 "facing" 0.0d0)
+                                    (obj "member" "fleet-uuid-beta" "name" "Beta" "role" "peer"
+                                         "spot" "couch" "x" -1.6d0 "z" -0.85d0 "facing" 1.57d0)))))
+        (let ((*room-state-fn* (lambda (kk) (declare (ignore kk)) state-with-self))
+              (pai-v3.mind::*room-self-id-fn* nil))
+          (let ((txt (render-where-i-am k :audience +shared-room-audience+)))
+            (is (null (search "- Alpha (peer)" txt)) "state.self filters own entry out of present")
+            (is (search "- Beta (peer)" txt) "other peer still appears in present")))
+        (let ((*room-state-fn* (lambda (kk) (declare (ignore kk)) state-no-self))
+              (pai-v3.mind::*room-self-id-fn* (lambda (kk) (declare (ignore kk)) fleet-id)))
+          (let ((txt (render-where-i-am k :audience +shared-room-audience+)))
+            (is (null (search "- Alpha (peer)" txt)) "*room-self-id-fn* filters own entry out of present")
+            (is (search "- Beta (peer)" txt) "other peer still appears in present")))))))
+
 (run-suite "mind-space")

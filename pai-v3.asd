@@ -83,7 +83,8 @@
                  (:file "avatars")
                  (:file "settings-tools")
                  (:file "provenance")
-                 (:file "space")))
+                 (:file "space")
+                 (:file "space-tools")))
    (:module "src/trust"
     :serial t
     :components ((:file "package")

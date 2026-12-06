@@ -631,35 +631,42 @@ spread (eye-independent). Returns list of plists."
 
 (defun %room-present-entries (kernel)
   "Build room-state present entries with rendered/spread world coords and
-pairwise facing_toward (who each member is facing, geometry only)."
-  (let ((poses (%room-effective-poses kernel)))
+pairwise facing_toward (who each member is facing, geometry only). Deduplicated
+by member id so room-state never lists any member twice."
+  (let ((poses (%room-effective-poses kernel))
+        (seen (make-hash-table :test #'equal)))
     (loop for p in poses
           for m = (getf p :member)
-          for entry = (obj "member" m "name" (getf p :name) "since" (getf p :since))
-          do (when (getf p :spot) (setf (gethash "spot" entry) (getf p :spot)))
-             (when (getf p :posture) (setf (gethash "posture" entry) (getf p :posture)))
-             (when (realp (getf p :x)) (setf (gethash "x" entry) (%round2 (getf p :x))))
-             (when (realp (getf p :z)) (setf (gethash "z" entry) (%round2 (getf p :z))))
-             (when (realp (getf p :facing)) (setf (gethash "facing" entry) (%round2 (getf p :facing))))
-             (when (stringp (getf p :rendered-spot)) (setf (gethash "rendered_spot" entry) (getf p :rendered-spot)))
-             (when (stringp (getf p :rendered-posture)) (setf (gethash "rendered_posture" entry) (getf p :rendered-posture)))
-             (let ((facing-who
-                     (loop for q in poses
-                           unless (equal m (getf q :member))
-                             when (%room-facing-pair-p (getf p :x) (getf p :z) (getf p :facing)
-                                                       (getf q :x) (getf q :z))
-                               collect (getf q :name))))
-               (when facing-who
-                 (setf (gethash "facing_toward" entry) facing-who)))
-          collect entry)))
+          unless (gethash m seen)
+            do (setf (gethash m seen) t)
+            and collect
+            (let ((entry (obj "member" m "name" (getf p :name) "since" (getf p :since))))
+              (when (getf p :spot) (setf (gethash "spot" entry) (getf p :spot)))
+              (when (getf p :posture) (setf (gethash "posture" entry) (getf p :posture)))
+              (when (realp (getf p :x)) (setf (gethash "x" entry) (%round2 (getf p :x))))
+              (when (realp (getf p :z)) (setf (gethash "z" entry) (%round2 (getf p :z))))
+              (when (realp (getf p :facing)) (setf (gethash "facing" entry) (%round2 (getf p :facing))))
+              (when (stringp (getf p :rendered-spot)) (setf (gethash "rendered_spot" entry) (getf p :rendered-spot)))
+              (when (stringp (getf p :rendered-posture)) (setf (gethash "rendered_posture" entry) (getf p :rendered-posture)))
+              (let ((facing-who
+                      (loop for q in poses
+                            unless (equal m (getf q :member))
+                              when (%room-facing-pair-p (getf p :x) (getf p :z) (getf p :facing)
+                                                        (getf q :x) (getf q :z))
+                                collect (getf q :name))))
+                (when facing-who
+                  (setf (gethash "facing_toward" entry) facing-who)))
+              entry))))
 
 (defun room-state (kernel member)
-  "What MEMBER finds: the room's name, who is present (with live coordinates when
-known so face/look/FOV can orient accurately), the notes lying about, ambient
-light/weather, and passive radio headline metadata. Never anything that was said."
+  "What MEMBER finds: the room's name, her own member id (\"self\"), who is
+present (with live coordinates when known so face/look/FOV can orient
+accurately), the notes lying about, ambient light/weather, and passive radio
+headline metadata. Never anything that was said."
   (multiple-value-bind (light atmo) (%room-atmosphere kernel)
     (let ((radio (room-radio-summary kernel))
           (res (obj "room" (setting kernel "room.name")
+                    "self" member
                     "you_are_here" (if (room-present-p kernel member) t :false)
                     "light" light
                     "atmosphere" atmo

@@ -1267,4 +1267,19 @@ for every signed call, which the stub answers."
           (is (search "Sam" (sql-value (kernel-db k) "SELECT reason FROM thoughts WHERE origin='noticing' LIMIT 1"))
               "named"))))))
 
+(deftest room-state-names-self-and-never-duplicates-a-member
+  ;; Regression for Angel's duplicate-self present entry (2026-12-04):
+  ;; room-state for member M names "self" = M and contains exactly one entry with member=M.
+  (with-clock
+    (with-room (r delivered)
+      (pai-v3.api::room-join r "p-alpha")
+      (pai-v3.api::room-join r "p-beta")
+      (pai-v3.api::room-join r "p-alpha") ; re-join must be a no-op
+      (let* ((st (pai-v3.api::room-state r "p-alpha"))
+             (present (obj-get st "present"))
+             (alpha-rows (remove-if-not (lambda (e) (equal "p-alpha" (obj-get e "member"))) present)))
+        (is (listp delivered))
+        (is (equal "p-alpha" (obj-get st "self")) "room-state names the caller's member id as self")
+        (is (= 1 (length alpha-rows)) "room-state contains exactly one entry for member M")))))
+
 (run-suite "api-room")

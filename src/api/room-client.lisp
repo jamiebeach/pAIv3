@@ -45,7 +45,8 @@ or else HOST (this request's, as host[:port]) on the room's port 8093."
 
 (defun %room-state (kernel) (%room-call kernel "/room/state" nil :get))
 
-(setf pai-v3.mind::*room-state-fn* #'%room-state
+(setf pai-v3.mind::*room-self-id-fn* #'fleet-agent-id
+      pai-v3.mind::*room-state-fn* #'%room-state
       ;; Joining reads the room's state back: occupancy always comes from it,
       ;; never from the arrivals this kernel happened to hear (Angel).
       pai-v3.mind::*room-join-fn* (lambda (kernel)
