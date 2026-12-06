@@ -1,6 +1,7 @@
 # One loop: senses publish, the loop decides
 
-Status: draft for joint design (Dagney and Gemini), 2026-12-05. To be shown to
+Status: draft for joint design (Dagney and Gemini), 2026-12-05. Pseudocode,
+module boundaries and the deletion plan: one-loop-pseudocode.md. To be shown to
 Angel, Aria and Specter before any stage is built. Nothing here is built yet.
 
 ## The problem, in the operator's words
