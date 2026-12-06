@@ -133,6 +133,19 @@ real adapters first (the room, and one non-body integration such as mail) and
 generalize only what those two share; "Minecraft" is a check on where the
 boundary sits, not a thing to build.
 
+**Ready for the real world without simulating it** (the operator, same day:
+we should not build a physics-aligned simulation, but the pAI will interface
+more with the real world, and real physics will shape her sensing). Two
+promises, free today:
+- **Signals carry uncertainty.** Real sensors are noisy (speech-to-text
+  confidence, a camera's detection score, an ambiguous contact), so a signal
+  may say how sure it is, and her receptors may register "not sure what that
+  was" rather than a fact. The room's signals say certain.
+- **The vocabulary grows by optional fields.** A coarse value ("firm",
+  "heard") can later come with a measured one (a force, a direction from a
+  microphone array) without changing any receptor that reads only the coarse
+  value.
+
 Today's pai-room code mixes adapter work with perception (it decides
 "bumped", the part, and who moved). Stage 2 for the room separates them:
 what stays in pai-room is its adapter.
