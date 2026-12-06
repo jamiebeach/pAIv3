@@ -277,6 +277,67 @@ with two replies, against her seat's pre-switch record of doubles; and peer
 line to receptor record is measured at the switch (Specter's first live
 pairs, 2026-12-06: 1-2 s).
 
+## Kimi's review (2026-12-06), and what it changes
+
+Kimi read the design and pseudocode and judged it a consolidation (it
+replaces the scattered selectors rather than running beside them), with seven
+points to tighten. All are taken:
+
+1. **One stream is not one blocking thread.** The loop never waits on a model
+   or tool step: one focus, at most one execution in flight for it, completion
+   reported back to the loop. Steering lands at step boundaries; preemption is
+   *request cancel, wait for a safe stop or acknowledgement, record the
+   outcome, then release*, never killing a side-effecting tool midway. Every
+   execution carries a focus id and generation, so a late result from a
+   preempted focus is never appended to the one that replaced it. (Stage 2a
+   already holds: the loop queues and returns.)
+2. **Attention has two kinds of feeder.** Present feeders (speech, contact,
+   arrivals, hearer changes, acute signals) come through SITUATION; durable
+   feeders (due concerns, carried items, schedules, docket work, bookmarks,
+   incubation, free time) come from their own ledgers, so durable work never
+   leaves attention because a scratch row decayed. A candidate's identity is
+   the existing id (work_id, concern id), never a new focus record.
+3. **What is replayable, said exactly.** Pure folds are replayable from
+   recorded test envelopes. Focus changes, handoffs, commitments, speech and
+   actions stay in the ledger; an escalated observation keeps a durable
+   evidence reference; ordinary no-op passes are not recorded. The design does
+   not claim full historical reconstruction of the situation from the ledger;
+   the bus is not a second ledger.
+4. **A migration matrix for what origins carry today.** Model route, tools
+   offered, recursion and call limits, cost ceilings, prompt and output
+   constraints, and audience rules move onto focus kinds explicitly, row by
+   row, before stage 4; docket cost accounting follows a focus across steering,
+   preemption, resumption and restart.
+5. **Two cadences.** Ambient folding runs on the loop's beat; an active focus
+   continues when its last step completes, through the existing bounded
+   runner, not on the next beat. A completed focus never starts another just
+   by completing; pacing and budgets govern whether a focus may start, not how
+   fast its permitted steps run.
+6. **Acceptance and deletion are separate steps.** Stage 1's test becomes:
+   every externally stimulated thought has a matching admitted observation;
+   every internally started thought has a traceable durable candidate (no
+   synthetic percepts). Coverage is judged by thought kind and scenario
+   (schedules, incubation, parked work, restarts), not elapsed time. The old
+   paths keep a rollback while the three seats are compared, and are deleted
+   in a separate cleanup step once the rollout has settled (this replaces
+   "deleted once on for all three" in the stages above).
+7. **Admission-time tier is provenance; speech uses live hearers.** A
+   percept's tier at arrival records source sensitivity; the decision to speak
+   uses both that and the hearer set at the moment of speaking (a guest can
+   arrive in between).
+
+**The combined acceptance test** (Kimi): a docket item resumes off-room and
+revises an existing artifact; the operator interrupts with a direct question;
+the focus is steered or safely preempted with a ledgered bookmark; after the
+answer the same work_id, artifact, next step and accumulated cost resume; no
+duplicate thought or artifact appears; and in the same run a habituated
+contact produces no System-2 focus.
+
+Kimi also notes the off-room plan (private/paiV3-off-room-continuity-and-
+economic-pilot.md) fits under this: its baseline is the comparison one-loop
+needs, its continuity proof becomes a regression suite across the stages, and
+the economic pilot stays one bounded docket item, not dependent on stage 4.
+
 ## What carries over
 
 Most of it: percepts_recent (the bus's natural home), the perceptor contract,
