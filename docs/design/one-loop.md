@@ -249,6 +249,24 @@ let it go rather than being silently cut off.
   everything; the heartbeat's stall detection is the natural base), and the
   operator's words get a latency floor: a touch can wait a pass, he should not.
 
+**Angel (2026-12-05), reading the text; open points and the answers taken:**
+1. *What makes the stream steerable* is what the step is doing, not who is
+   speaking: at a step boundary a note costs nothing (steer); in the middle of
+   a streaming reply, only an urgent operator turn preempts, and the cut reply
+   is marked as interrupted.
+2. *The bookmark lives in the ledger* (a thought.paused record with intent,
+   partial result and why), not in RAM, so a restart keeps the why.
+3. *Incubation is System-2 work, not maintenance*: it is an attention
+   candidate like quiet time, with an age-based floor so a long focus cannot
+   starve it.
+4. *Context is assembled per focus, not per pass*, so the provider's cached
+   prefix holds; what changes during a focus arrives as step notes.
+Stage-2 tests from her seat: the hearer set changing mid-focus (a page opening
+in company mode is a presence percept, and the next step sees the new
+hearers), and a spoken turn split at a pause stays one answer (the hearing
+receptor joins a continuation within a short window; today's
+%continue-voice-turn).
+
 ## What carries over
 
 Most of it: percepts_recent (the bus's natural home), the perceptor contract,
