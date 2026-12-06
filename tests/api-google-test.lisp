@@ -353,4 +353,23 @@
                (is (search "in the accounts that answered" res) "the empty result is scoped to the rest")))
         (setf (fdefinition 'pai-v3.api::%google-get) real)))))
 
+
+(deftest a-failing-poll-is-recorded-and-said-not-swallowed
+  ;; Angel, v3-ffq (2026-12-05): a refused refresh stopped polling for five weeks with no trace.
+  (with-google (k)
+    (connect k)
+    (clrhash pai-v3.api::*google-poll-failing*)
+    (flet ((fail () (error "OAuth refresh refused: invalid_grant"))
+           (records (type) (length (latest-event-ids k type 10)))
+           (mail () (funcall (pai-v3.mind::tool-run (gethash "mail" pai-v3.mind::*tools*)) k nil (obj "action" "recent"))))
+      (is (null (search "Note: live mail" (mail))) "nothing said while polling works")
+      (pai-v3.api::%poll-leg k "home" "mail" #'fail)
+      (pai-v3.api::%poll-leg k "home" "mail" #'fail)
+      (is (= 1 (records "google.poll.failed")) "the first failure is one dated record, not one per poll")
+      (is (search "Note: live mail polling has been failing for home since" (mail)) "mail recent says it is only what was stored")
+      (is (search "invalid_grant" (mail)) "and why")
+      (pai-v3.api::%poll-leg k "home" "mail" (lambda () 0))
+      (is (= 1 (records "google.poll.recovered")) "recovery is recorded")
+      (is (null (search "Note: live mail" (mail))) "and the note goes"))))
+
 (run-suite "api-google")

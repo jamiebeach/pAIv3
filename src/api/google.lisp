@@ -226,6 +226,48 @@ day's allowance. Returns how many were taken."
 
 (defvar *google-polled-at* (make-hash-table :test 'eq :weakness :key))
 
+;;; A failing poll is said, not swallowed (Angel, v3-ffq, 2026-12-05: a refused
+;;; OAuth refresh stopped mail and calendar polling for five weeks with no
+;;; trace, while mail recent and calendar went on answering from what was
+;;; already stored). The first failure of a leg is one dated record; recovery is
+;;; another; and while a leg is failing, mail and calendar answers say so.
+
+(define-event-type "google.poll.failed" :schema (("account" :string) ("leg" :string) ("error" :string)))
+(define-event-type "google.poll.recovered" :schema (("account" :string) ("leg" :string) ("since" :string)))
+
+(defvar *google-poll-failing* (make-hash-table :test 'equal)
+  "(agent-id account leg) -> (since . error) while that poll leg is failing.")
+
+(defun %poll-leg (kernel account leg fn)
+  (let ((key (list (kernel-agent-id kernel) account leg)))
+    (handler-case
+        (progn (funcall fn)
+               (let ((was (gethash key *google-poll-failing*)))
+                 (when was
+                   (remhash key *google-poll-failing*)
+                   (ignore-errors (append! kernel "google.poll.recovered"
+                                           (obj "account" account "leg" leg "since" (iso8601 (car was))))))))
+      (error (e)
+        (let ((msg (let ((m (princ-to-string e))) (subseq m 0 (min 200 (length m))))))
+          (unless (gethash key *google-poll-failing*)
+            (ignore-errors (append! kernel "google.poll.failed" (obj "account" account "leg" leg "error" msg))))
+          (setf (gethash key *google-poll-failing*)
+                (cons (or (car (gethash key *google-poll-failing*)) (now)) msg)))))))
+
+(defun %with-poll-note (kernel accounts leg text)
+  "TEXT, headed by the polling note when LEG is failing for any of ACCOUNTS."
+  (let ((note (google-poll-note kernel accounts leg)))
+    (if (and note (stringp text)) (format nil "~a~%~a" note text) text)))
+
+(defun google-poll-note (kernel accounts leg)
+  "A line saying that live polling of LEG has been failing for any of ACCOUNTS, or NIL."
+  (let ((lines (loop for a in accounts
+                     for f = (gethash (list (kernel-agent-id kernel) a leg) *google-poll-failing*)
+                     when f collect (format nil "~a since ~a (~a)" a (iso8601 (car f)) (cdr f)))))
+    (when lines
+      (format nil "Note: live ~a polling has been failing for ~{~a~^; ~}. What follows is only what I had stored before then, not the current ~a."
+              leg lines leg))))
+
 (defun poll-google (kernel &key force)
   "When due, poll every connected account, then digest what is new."
   (when (and (eq t (setting kernel "mail.enabled"))
@@ -233,8 +275,8 @@ day's allowance. Returns how many were taken."
     (setf (gethash kernel *google-polled-at*) (now))
     (dolist (row (google-accounts kernel))
       (destructuring-bind (account since digested) row
-        (ignore-errors (poll-mail kernel account since))
-        (ignore-errors (poll-calendar kernel account))
+        (%poll-leg kernel account "mail" (lambda () (poll-mail kernel account since)))
+        (%poll-leg kernel account "calendar" (lambda () (poll-calendar kernel account)))
         ;; The watch (attention.lisp) appraises what is new and decides what deserves a thought.
         (ignore-errors (funcall 'attend-external kernel account digested))))))
 
@@ -496,6 +538,7 @@ Google-app-sent mail on the operator's behalf (v3-hhs)."
           ;; the tools that use them (src/mind/links.lisp).
           (let ((accounts (mapcar #'first (google-accounts kernel)))
                (account (%given (obj-get args "account"))))
+           (%with-poll-note kernel (if account (list account) accounts) "mail"
            (handler-case
                (cond ((null accounts) "No Google account is connected.")
                      ;; An address or a wrong name read as "not connected to Google" (bead v3-wh8).
@@ -538,7 +581,7 @@ Google-app-sent mail on the operator's behalf (v3-hhs)."
                           (if rows
                               (format nil "~{~a~^~%~}" (mapcar (lambda (r) (format nil "[~a] ~@[(~a) ~]~a: ~a" (second r) (and (rest accounts) (first r)) (third r) (fourth r))) rows))
                               (if (plusp offset) "No more mail I have seen past that point." "No mail seen since the account was connected.")))))
-             (error (e) (format nil "Mail is unavailable: ~a" e)))))))
+             (error (e) (format nil "Mail is unavailable: ~a" e))))))))
 
 (define-tool "calendar"
   :description "The operator's upcoming events, read-only, across every connected account (or one, by account): from now to the calendar horizon."
@@ -552,6 +595,7 @@ Google-app-sent mail on the operator's behalf (v3-hhs)."
                 (accounts (if given (list given) connected))
                 (hours (setting kernel "calendar.horizon_hours"))
                 (rows (upcoming-calendar kernel accounts 50)))
+           (%with-poll-note kernel accounts "calendar"
            ;; The window is said, so "nothing" is never read as "nothing at all": four
            ;; days ahead lay past a 48-hour horizon and read as a broken feed (bead v3-wh8).
            (cond ((null connected) "No Google account is connected.")
@@ -561,7 +605,7 @@ Google-app-sent mail on the operator's behalf (v3-hhs)."
                                hours accounts (length accounts)
                                (mapcar (lambda (r) (format nil "~a: ~a~@[ (~a)~]" (second r) (first r) (third r))) rows)))
                  (t (format nil "Nothing in the next ~d hours (my calendar horizon) on ~{~a~^, ~}'s primary calendar~p. Events further ahead are not read; the horizon is the setting calendar.horizon_hours."
-                            hours accounts (length accounts))))))))
+                            hours accounts (length accounts)))))))))
 
 ;;; Connecting, from the operator's browser
 
