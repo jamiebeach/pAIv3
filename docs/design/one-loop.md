@@ -124,6 +124,15 @@ perceptors should exist the same way, adapted at most slightly. So:
   She is embodied in one place at a time today (home, or the room); the same
   shape allows several bodies or sources later without changing her side.
 
+**Restraint** (2026-12-05, on whether this mimics reality too hard): copy
+reality where it buys the north star (continuous, first-person, hers) or
+correctness, not for fidelity. The signal vocabulary stays as small as the
+real places need (force is light / firm / hard, not physics; no simulated
+hearing falloff, line of sight or retina until something needs it). Build two
+real adapters first (the room, and one non-body integration such as mail) and
+generalize only what those two share; "Minecraft" is a check on where the
+boundary sits, not a thing to build.
+
 Today's pai-room code mixes adapter work with perception (it decides
 "bumped", the part, and who moved). Stage 2 for the room separates them:
 what stays in pai-room is its adapter.
