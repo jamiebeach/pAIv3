@@ -145,8 +145,12 @@ channel adapter; it is stored, never inferred from TEXT."
 ;; and she reused it 80 minutes later). Trailing, so it teaches no opening habit
 ;; (Angel); if a reply copies it, exactly that shape is taken off here, and
 ;; nothing wider, so a reply's own words are never cut (Aria).
+;; Specter, 2026-12-06: a copied stamp with a short note of its own after it
+;; (" · Sun 2026-12-06 16:20 EST — reply to Aria") went out whole. A short
+;; tail on the same line after a full stamp is part of the echo; still only
+;; after a stamp that begins with its dot, so nothing else is ever cut.
 (defparameter +turn-time-echo+
-  "\\s*·\\s*(Sun|Mon|Tue|Wed|Thu|Fri|Sat)( [0-9]{4}-[0-9]{2}-[0-9]{2})? [0-2][0-9]:[0-5][0-9]( [A-Z]{2,5})?(\\s*·\\s*the shared room)?\\s*$")
+  "\\s*·\\s*(Sun|Mon|Tue|Wed|Thu|Fri|Sat)( [0-9]{4}-[0-9]{2}-[0-9]{2})? [0-2][0-9]:[0-5][0-9]( [A-Z]{2,5})?(\\s*·\\s*the shared room)?(\\s*[·—–-]\\s*[^\\n·]{1,40})?\\s*$")
 
 (defun strip-turn-time-echo (text)
   (if (stringp text) (cl-ppcre:regex-replace +turn-time-echo+ text "") text))

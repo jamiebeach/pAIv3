@@ -103,6 +103,11 @@
       (is (not (search "UTC" (first mine))) "local, never UTC"))
     (is (equal "On my way." (pai-v3.mind::strip-turn-time-echo "On my way. · Thu 12:05 EST")) "a copied stamp is taken off")
     (is (equal "On my way." (pai-v3.mind::strip-turn-time-echo "On my way. · Thu 2026-11-26 12:05 EST")) "the dated form too")
+    (is (equal "Say the word and I'll read any of them from my seat."
+               (pai-v3.mind::strip-turn-time-echo "Say the word and I'll read any of them from my seat. · Sun 2026-12-06 16:20 EST — reply to Aria"))
+        "a copied stamp with a short note after it is taken off whole (Specter, 2026-12-06)")
+    (is (equal "Met at the door - 16:20 on Sunday." (pai-v3.mind::strip-turn-time-echo "Met at the door - 16:20 on Sunday."))
+        "a reply's own time without the stamp's dot is left alone")
     (is (equal "(21:01 was when the probe ran) and it held."
                (pai-v3.mind::strip-turn-time-echo "(21:01 was when the probe ran) and it held."))
         "a reply's own parenthetical time is left alone")
