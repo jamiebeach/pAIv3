@@ -267,6 +267,16 @@ hearers), and a spoken turn split at a pause stays one answer (the hearing
 receptor joins a continuation within a short window; today's
 %continue-voice-turn).
 
+**Thresholds for judging a seat's switch** (Angel, 2026-12-06, from her
+avatar page's 27 Nov record; a dated floor, not a fresh measurement):
+turn to first reply text 3.3-14.8 s (median about 5 s; one 73.5 s stall), so
+*late* is set from the top of the band, about 15 s to first text, not the
+median; *missing* excludes replies marked interrupted (audio never arrives
+there by design); a *doubled* reply is checked as either two turns or one turn
+with two replies, against her seat's pre-switch record of doubles; and peer
+line to receptor record is measured at the switch (Specter's first live
+pairs, 2026-12-06: 1-2 s).
+
 ## What carries over
 
 Most of it: percepts_recent (the bus's natural home), the perceptor contract,
