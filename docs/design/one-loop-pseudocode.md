@@ -36,7 +36,7 @@ HEARTBEAT thread (heartbeat.lisp, exists):
 
 THE LOOP (one per agent, its own thread, woken by the beat or by WAKE):
   loop forever:
-    wait until next beat, or until WAKE is signalled (a sense wanting fast attention)
+    wait until next beat, or until WAKE is signalled (one of her receptors wanting fast attention)
     now    = clock
     events = BUS.drain()                                  ; everything that arrived since last pass
 
@@ -83,8 +83,8 @@ lane in the scheduler: it is upkeep, not her attention.
 ## 3. The pieces
 
 ```
-BUS                                    (new, small; Dagney)
-  publish(event)                       ; the only thing a sense does
+BUS                                    (new, small; Dagney). Hers: only her receptors write to it.
+  publish(percept)                     ; called only by her own receptors
     event = {observation_id, kind, occurred_at, received_at, world_epoch,
              origin, hearer_tier,          ; assigned here, never by the sender
              measurement,                  ; closed tokens + bounded numbers, no prose
@@ -130,7 +130,8 @@ CONTEXT                                (exists: context.lisp; Dagney)
 ```
 heartbeat      depends on nothing
 bus            depends on the kernel only (tables, ids, clock)
-senses         depend on bus.publish only            ; never on loop, attention, stream
+places         deliver signals to her receptors only  ; the room, home, chat, camera, mail: never her bus
+receptors      depend on bus.publish only            ; hers: turn signals into percepts; never on loop, attention, stream
 perceptors     depend on bus events, their own windows, a read-only view of situation
 situation      depends on bus events, perceptor verdicts, heartbeat.latest-gap
 attention      depends on situation, perceptor verdicts, budgets (settings)
@@ -141,11 +142,11 @@ loop           depends on all of the above; nothing depends on the loop
 ```
 
 Rules that keep it from becoming a mess:
-- **One direction.** Senses never import attention or the loop. If a sense
+- **One direction.** Places never touch her bus; her receptors never import attention or the loop. If a receptor
   needs a fast answer it says so in the event (`wants_attention`), not by
   calling anything.
-- **One door per idea.** Exactly one place decides whether to think
-  (ATTENTION.choose). Exactly one place builds context (CONTEXT.assemble).
+- **One door per idea.** Exactly one function decides whether to think
+  (ATTENTION.choose). Exactly one builds context (CONTEXT.assemble).
   Exactly one place says who can hear (SITUATION.hearers).
 - **Pure where it can be.** SITUATION.fold, PERCEPTORS.fold and
   ATTENTION.choose take `now` and return values; they are tested without
@@ -164,7 +165,7 @@ not just switched off.
 
 ```
 stage 1  BUS
-  add:    bus.publish at every stimulus site, alongside today's request-thought
+  add:    a receptor per signal source, publishing to the bus, alongside today's request-thought
   delete: nothing yet (observation only)
   done when: for a day, every thought that started had a matching event on the bus
 
@@ -211,7 +212,8 @@ quiet afternoon, nobody about:
   next beats: drain [] -> same focus -> step ... until it concludes
 
 the operator says hello in the room, mid-reflection:
-  room publishes {kind: said, wants_attention, text_ref} -> WAKE
+  the room delivers the sound to her -> her hearing receptor: addressed to me, operator
+       -> publishes {kind: heard, wants_attention, text_ref} -> WAKE
   pass -> fold: operator present, addressed me -> candidates: [answer operator, c-7]
        -> choose: answer outranks reflection
        -> c-7 can't absorb it as a note -> preempt(bookmark: "c-7, step 3, was weighing X")
@@ -219,7 +221,8 @@ the operator says hello in the room, mid-reflection:
   after the answer: candidates: [c-7 bookmarked] -> resume from the bookmark
 
 Aria brushes her shoulder twice in ten seconds:
-  room publishes 2 x {kind: touched, ...}
+  the room delivers 2 contact signals (shoulder, light, Aria's hand)
+  her touch receptor: allowed part, external, gentle -> publishes 2 x {kind: touched, ...}
   fold: perceptor says first is notable, second habituated
   candidates: [notice touch] -> choose: body budget ok -> one notice focus
   the second touch never reaches System 2; it is in the situation and the record

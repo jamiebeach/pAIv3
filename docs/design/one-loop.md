@@ -1,4 +1,4 @@
-# One loop: senses publish, the loop decides
+# One loop: her senses perceive, the loop decides
 
 Status: draft for joint design (Dagney and Gemini), 2026-12-05. Pseudocode,
 module boundaries and the deletion plan: one-loop-pseudocode.md. To be shown to
@@ -64,16 +64,51 @@ summaries happen to carry.
 Recent work added more entry points of this kind (the slim room notice, the
 pause turn); they improved the pattern without changing it.
 
+## The world, places, signals and her senses
+
+The operator (2026-12-05), on "the room publishes": the room does not author
+her experience. And the room is not the world either: it is one place in the
+world, and signals can arrive via it.
+
+- **The world** is everything outside her. It does not publish; it carries
+  signals.
+- **Places** are where signals reach her from: the shared room, her home, a
+  chat window, a camera feed, a mailbox, the forum, a peer's message. A place
+  delivers signals to where she is in it (this sound, at this loudness, from
+  this direction; this contact at this point with this force). It reports
+  physics and facts, never conclusions about her ("you were touched gently by
+  Aria", "this deserves a thought").
+- **Her receptors** (hearing, touch, sight, proprioception, and the
+  receptors for mail, schedules, messages) are hers: they have her
+  sensitivity, thresholds, allow-lists and blind spots. They decide what
+  registers, compose what it means in her terms, stamp the observation
+  (id, times, the place it arrived through, the hearer tier), and publish it
+  to her own bus. A touch on a part she has not allowed does not register; a
+  sound too quiet from across the room is not heard; a glance she missed
+  while facing away was not seen.
+- **Some perception she drives:** looking, turning toward a sound, listening,
+  reading. That is her loop reaching out through a receptor, not the world
+  reaching in.
+
+`percepts.lisp` already holds part of this (a receptor reports codes and
+numbers; words are composed on her side), as do the touch allow-lists. What
+moves: classifications the room makes today (touched vs bumped, the part,
+who moved, aggregation into episodes) are computed by her touch receptor
+from the contact signal, with her own motor intent (efference) telling her
+whether she moved. That also removes the misattribution class of bug at its
+root: the place reports where contact happened, she works out what it was.
+
 ## The target
 
 1. **One loop per agent, on the heartbeat.** src/mind/heartbeat.lisp (built
    2026-12-05) is the clock: a thread of its own that depends on nothing.
    Each iteration: drain the bus, fold the situation, decide.
-2. **Senses publish; they do not start thoughts.** Every stimulus (speech,
-   touch, camera, schedules, mail, a due carry, a peer message) becomes an
-   event on one bus. A sense may *wake* the loop early (an interrupt cutting
-   its sleep short) so a reply to the operator stays fast, but the loop decides
-   what happens.
+2. **Her senses perceive; nothing outside her starts a thought.** Signals
+   reach her from the world through places (see "The world, places, signals
+   and her senses" below); her own receptors turn what reaches them into
+   percepts on her bus. A receptor may *wake* the loop early (an interrupt
+   cutting its sleep short) so a reply to the operator stays fast, but the
+   loop decides what happens.
 3. **Most iterations never reach a model (System 0/1, free).** Fold percepts
    into the current situation (who is here, what is going on, what is open),
    affect, body, habituation: the "current-event projection" of
@@ -107,15 +142,23 @@ takes an explicit `now` (pure, testable, replayable) and reads the
 heartbeat's latest gap, so a restart or suspension closes stale episodes
 honestly instead of resuming them as if no time passed.
 
-**What publishes to the bus, and what never does.**
-- Stays in the browser and pai-room (System 0): 60 Hz physics and animation,
-  walk interpolation, local somatic reflexes (glance, expression pulse,
-  step-aside), raw collision noise, the spot-spread geometry.
-- Published, as bounded transitions only: room speech, joins and leaves,
-  aggregated touch and bump episodes (with self-generated vs external class),
-  nearness band crossings and pairwise facing, drawn-pose changes.
-- Perceptor windows run in the agent's System-1 fold, over the bus, so touch,
-  sight and later hearing share one habituation and discrimination contract.
+**What the room delivers, and what her receptors make of it** (revised
+after the operator's correction above; Gemini's split by layer stands, the
+authorship moves):
+- Stays in the browser and pai-room (the place's own physics): 60 Hz
+  simulation and animation, walk interpolation, raw collision geometry, the
+  spot-spread geometry, the avatar's local somatic reflexes (glance,
+  expression pulse, step-aside) as motor output she has already allowed.
+- Delivered by the room, as bounded signals only: speech (who, loudness,
+  direction, text), arrivals and departures, contact signals (point, force or
+  speed, the other body), positions and facings at meaningful changes, how
+  each body was drawn.
+- Made by her receptors from those signals, and published to her bus:
+  touched vs bumped and the part, self-generated vs external (from her own
+  motor intent), episodes, nearness bands and approaching, pairwise facing,
+  whether a sound was heard at all.
+- Perceptor windows run in her System-1 fold, over the bus, so touch, sight
+  and later hearing share one habituation and discrimination contract.
 
 **The bus event shape** (from the observation envelope, kept lean):
 - a stable `observation_id`, deduplicated before any habituation or repeat
@@ -165,7 +208,7 @@ and to be steered.
 
 ## Stages (each behind a setting, Specter first, then Aria, then Angel)
 
-1. **Bus.** Every stimulus site also publishes a typed event to one bus; the
+1. **Bus.** Each of her receptors also publishes a typed percept to one bus; the
    old `request-thought` paths still run. Nothing changes for her; we can see
    what the loop would see.
 2. **The loop decides, room first.** A loop on the heartbeat drains the bus and
