@@ -61,6 +61,16 @@ stage() { # env file, stage name
 # soaked STAGE ENV: stop unless STAGE has run this commit SOAK minutes with no new failures.
 soaked() {
   since=$(grep "\"agent\":\"$1\",\"commit\":\"$commit\"" "$state" 2>/dev/null | tail -1 | sed 's/.*"at":\([0-9]*\).*/\1/')
+  if [ -z "$since" ]; then
+    # A newer commit that changes no code (docs only) does not restart the
+    # soak: the soak counts from when STAGE took the commit it is running, if
+    # nothing under src, web or the .asd files differs from HEAD.
+    on=$(grep "\"agent\":\"$1\"," "$state" 2>/dev/null | grep '"note":"deployed"' | tail -1 | sed 's/.*"commit":"\([0-9a-f]*\)".*/\1/')
+    if [ -n "$on" ] && git diff --quiet "$on" HEAD -- src web pai-v3.asd pai-v3-maintenance.asd 2>/dev/null; then
+      since=$(grep "\"agent\":\"$1\",\"commit\":\"$on\"" "$state" | tail -1 | sed 's/.*"at":\([0-9]*\).*/\1/')
+      echo "$1 runs $on; $commit differs from it in docs only, so its soak counts."
+    fi
+  fi
   if [ -z "$since" ]; then echo "STOP: $1 is not on $commit yet."; exit 1; fi
   waited=$(( ($(date +%s) - since) / 60 ))
   if [ "$waited" -lt "$soak_minutes" ]; then
