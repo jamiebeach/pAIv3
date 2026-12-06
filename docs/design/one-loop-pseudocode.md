@@ -43,8 +43,12 @@ THE LOOP (one per agent, its own thread, woken by the beat or by WAKE):
     ; ---- System 0/1: free, every pass --------------------------------------
     for event in events:
       if BUS.seen(event.observation_id): skip              ; dedup before any counting
-      SITUATION.fold(event, now)                          ; who is here, what is going on, what is open
-      PERCEPTORS.fold(event, now)                         ; habituation, patterns: notable or not
+      verdict   = PERCEPTORS.fold(event, situation, now)  ; reads (never writes) the situation for expectation:
+                                                           ;   was the actor in view, in front, expected?
+                                                           ;   -> somatic-only | escalate, + pattern, origin class
+      situation = SITUATION.fold(situation, event, verdict, now)
+                                                           ; who is here, what is going on, what is open;
+                                                           ;   an open question only on escalate
     SITUATION.decay(now, heartbeat.latest-gap)            ; episodes end; a gap closes stale ones
     affect.drift(now); body.settle(now)
 
@@ -93,13 +97,15 @@ BUS                                    (new, small; Dagney)
   seen(id) -> bool
 
 SITUATION                              (new: situation.lisp; Gemini)
-  fold(event, now)                     ; pure: (state, event, now) -> state
+  fold(state, event, verdict, now) -> state   ; pure; no network, no I/O
   decay(now, gap)
-  hearers(place) -> set with tiers     ; household | outside, fail closed
+  hearers(place) -> set with tiers     ; household | outside, fail closed. Pure: presence,
+                                       ;   joins, leaves and guest tier arrive as bus events;
+                                       ;   a disconnect or gap falls back to outside / home
   render(focus, hearers) -> text       ; what "where I am / what's going on" says
 
 PERCEPTORS                             (exists: percepts.lisp; Gemini)
-  fold(event, now) -> notable? + reason
+  fold(event, situation, now) -> verdict (somatic-only | escalate) + pattern + reason
 
 ATTENTION                              (new policy; Dagney. absorbs today's gates)
   candidates(situation, now) -> list of focus candidates
@@ -125,8 +131,8 @@ CONTEXT                                (exists: context.lisp; Dagney)
 heartbeat      depends on nothing
 bus            depends on the kernel only (tables, ids, clock)
 senses         depend on bus.publish only            ; never on loop, attention, stream
-perceptors     depend on bus events + their own windows
-situation      depends on bus events, heartbeat.latest-gap
+perceptors     depend on bus events, their own windows, a read-only view of situation
+situation      depends on bus events, perceptor verdicts, heartbeat.latest-gap
 attention      depends on situation, perceptor verdicts, budgets (settings)
 stream         depends on the thought runner, context
 context        depends on situation (for hearers and the present), the slots
@@ -168,6 +174,11 @@ stage 2  THE LOOP DECIDES (room, then chat, then the rest)
   delete, per area, once on for all three:
     room:  room-heard's request-thought calls, room-sense-notice, %room-notice-blocked,
            %room-sense-judge gate, floor-claim thought starts
+    room, stays: apply-room-reflex on arrival (System 0/1: glance, listening posture,
+           tactile affect, the room.touched record), reporting what it did in the event's
+           local_response. *room-sensations*, episodes and open questions move from
+           space.lisp to situation.lisp; space.lisp keeps the room tools and a thin
+           where-i-am that delegates to SITUATION.render
     chat:  the request-thought in the chat routes (server.lisp, pwa.lisp),
            chat-pause-tick, pause-thought-p (the lull becomes an ATTENTION candidate)
     quiet: quiet-tick's selection (concerns become candidates), wakes_per_hour gate
