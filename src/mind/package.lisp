@@ -42,6 +42,10 @@
    ;; percepts & neuro-symbolic perceptors (percepts.lisp)
    #:define-receptor #:emit-percept #:recent-percepts #:habituated-salience #:percept-token-p
    #:define-perceptor #:register-perceptor #:perceptor-ingest #:perceptor-decision-counts
+   ;; current-situation projection (situation.lisp, one-loop stage 2)
+   #:make-empty-situation #:situation-fold #:situation-decay
+   #:situation-ingest #:situation-tick #:situation-pending
+   #:situation-hearers #:situation-mark-taken #:situation-render
    ;; body state (body.lisp)
    #:*places* #:make-body-anchor #:body-at #:body-anchor-of #:body-now #:note-body #:set-body-pose #:body-words
    #:filter-private-wearing #:public-body-state

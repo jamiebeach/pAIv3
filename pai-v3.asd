@@ -42,6 +42,7 @@
                  (:file "schedule")
                  (:file "heartbeat")
                  (:file "bus")
+                 (:file "situation")
                  (:file "notes")
                  (:file "summary")
                  (:file "scenes")
