@@ -333,6 +333,47 @@ answer the same work_id, artifact, next step and accumulated cost resume; no
 duplicate thought or artifact appears; and in the same run a habituated
 contact produces no System-2 focus.
 
+**Follow-up: one decision point, many declarative policies** (Kimi, same
+day). The substrate enforces an execution envelope; it does not know why a
+focus exists. No `if origin == docket` / `if focus == room` in loop, attention,
+stream or the core context assembler.
+
+- A **candidate** carries only generic attributes: candidate_id, an opaque
+  resume_ref, a policy_ref, not_before, deadline, submitted_at,
+  interruptibility, audience_ref, evidence_refs.
+- The **policy** resolves to an execution envelope: model_route,
+  allowed_capabilities, context_recipe_ref, max_model_calls,
+  max_recursion_depth, cost_limit, wall_clock_limit, preemption_policy, and an
+  opaque cost_account_ref.
+- **Use-case knowledge lives at the edges.** A concerns integration turns a
+  ripe concern into a candidate with its policy and resume reference; a docket
+  integration does the same and points cost at its work item; a conversation
+  integration supplies its latency, recipe, capabilities and interruption
+  policy; a place adapter supplies signals. The substrate offers registration
+  and composition, and does not enumerate integrations.
+- **Context** works the same way: slot providers register renderers, a
+  recipe requests slot kinds, audience filters apply uniformly, situation
+  supplies present-state slots, and the integration that owns a focus supplies
+  its own. **Tools** are granted by the envelope, never inferred from an origin.
+- **Substrate tests use synthetic policies** (candidate A with policy P1,
+  opaque resume R, capability C, account X) to prove generic properties: the
+  stricter cost ceiling wins; an expired candidate is not started; a
+  non-interruptible execution is not preempted; a late completion cannot
+  touch a newer focus; an outside hearer never receives restricted slots;
+  costs accrue to the supplied account; a resumed candidate keeps its
+  envelope. Separate paiV3 integration tests check that concerns, docket,
+  conversation and the room request the intended envelopes.
+- **Litmus test:** a new use case is added by supplying a candidate source, a
+  resume/handoff, any slot providers it needs, and policy configuration. If it
+  needs an edit to loop, attention, stream or the core context assembler, the
+  boundary has leaked.
+
+So stage 4 does not delete differentiated behaviour; it moves domain dispatch
+out of the substrate into configuration and integration-owned components.
+And stage 2a's loop.lisp, which branches on room percept kinds, is a bridge
+that leaks by this test: stage 2b starts by moving those decisions into a room
+integration that submits candidates, so the loop holds no room knowledge.
+
 Kimi also notes the off-room plan (private/paiV3-off-room-continuity-and-
 economic-pilot.md) fits under this: its baseline is the comparison one-loop
 needs, its continuity proof becomes a regression suite across the stages, and
