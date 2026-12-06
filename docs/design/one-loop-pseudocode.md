@@ -147,7 +147,7 @@ Rules that keep it from becoming a mess:
   calling anything.
 - **One door per idea.** Exactly one function decides whether to think
   (ATTENTION.choose). Exactly one builds context (CONTEXT.assemble).
-  Exactly one place says who can hear (SITUATION.hearers).
+  Exactly one says who can hear (SITUATION.hearers).
 - **Pure where it can be.** SITUATION.fold, PERCEPTORS.fold and
   ATTENTION.choose take `now` and return values; they are tested without
   threads or a model, and can be replayed from the ledger.

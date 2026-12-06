@@ -98,6 +98,31 @@ from the contact signal, with her own motor intent (efference) telling her
 whether she moved. That also removes the misattribution class of bug at its
 root: the place reports where contact happened, she works out what it was.
 
+**Her senses do not depend on the place.** The operator (2026-12-05):
+embodying an avatar in pai-room should not be much different, for sensing,
+from embodying a player in Minecraft; the place works differently, but her
+perceptors should exist the same way, adapted at most slightly. So:
+
+- **One signal vocabulary**, place-independent: contact (body part, force or
+  speed, the other body), sound (source, loudness, direction, text if
+  speech), sight (what is in view, at what distance and bearing), her own
+  body (pose, position, motion, what she intended), and arrivals and
+  departures.
+- **One adapter per place**, the only place-specific code: it translates
+  that place's own events (pai-room's avatar positions and collisions,
+  Minecraft's entity and block events, a robot's touch sensors) into the
+  signal vocabulary and delivers them to her body's receptors, and carries her
+  motor intent (walk, look, sit) back out as that place's actions.
+- **Her receptors, perceptors, situation and loop do not change** when she is
+  embodied somewhere new. A new place is a new adapter, not a new sense.
+- **Embodiment is attaching her receptors to a body through an adapter.**
+  She is embodied in one place at a time today (home, or the room); the same
+  shape allows several bodies or sources later without changing her side.
+
+Today's pai-room code mixes adapter work with perception (it decides
+"bumped", the part, and who moved). Stage 2 for the room separates them:
+what stays in pai-room is its adapter.
+
 ## The target
 
 1. **One loop per agent, on the heartbeat.** src/mind/heartbeat.lisp (built
