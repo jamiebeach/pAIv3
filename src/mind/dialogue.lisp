@@ -152,8 +152,22 @@ channel adapter; it is stored, never inferred from TEXT."
 (defparameter +turn-time-echo+
   "\\s*·\\s*(Sun|Mon|Tue|Wed|Thu|Fri|Sat)( [0-9]{4}-[0-9]{2}-[0-9]{2})? [0-2][0-9]:[0-5][0-9]( [A-Z]{2,5})?(\\s*·\\s*the shared room)?(\\s*[·—–-]\\s*[^\\n·]{1,40})?\\s*$")
 
+;; Aria, 2026-12-06: '... checking. · Sun 2026-16... (message truncated) · Sun
+;; 2026-12-06 18:57 EST': a cut-off stamp, an invented truncation note and a
+;; real stamp, one after another. A trailing segment that starts like a stamp
+;; (a dot, a weekday, a digit) to the line's end is taken off, repeatedly.
+(defparameter +turn-time-echo-fragment+
+  "\\s*·\\s*(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\\s+[0-9][^\\n]{0,60}$")
+
 (defun strip-turn-time-echo (text)
-  (if (stringp text) (cl-ppcre:regex-replace +turn-time-echo+ text "") text))
+  "TEXT without copied stamps at its end, however many and however mangled."
+  (if (not (stringp text))
+      text
+      (loop for before = text then after
+            for after = (cl-ppcre:regex-replace +turn-time-echo-fragment+
+                                                (cl-ppcre:regex-replace +turn-time-echo+ before "") "")
+            until (equal after before)
+            finally (return after))))
 
 (defun turn-time (kernel iso)
   "ISO as the operator-local stamp her turns carry, the same form as the

@@ -624,9 +624,6 @@ a verified timestamp, room name, speaker name and structural role (operator|peer
            (who (or (and (stringp name) (plusp (length name)) name)
                     (and (stringp speaker) speaker) "Someone"))
            (clean-role (if (equal role "operator") "operator" "peer"))
-           (stamp (or (and (stringp at) (ignore-errors (local-stamp kernel at)))
-                      (ignore-errors (local-stamp kernel (iso8601 (now))))
-                      (or at (iso8601 (now)))))
            ;; The room is a fleet peer: who it says spoke is its claim, never an
            ;; operator credential (trust is structural; spec 16.5).
            (origin (obj "principal_type" "peer"
@@ -638,10 +635,12 @@ a verified timestamp, room name, speaker name and structural role (operator|peer
       (cond
         ((equal kind "said")
          (when (and (stringp text) (plusp (length (string-trim '(#\Space #\Newline #\Tab) text))))
-           (let ((stamped (format nil "[~a · ~a · ~a (~a)~@[, facing ~a~]]: ~a"
-                                  stamp room-label who clean-role
-                                  (and (stringp facing) (plusp (length facing)) facing)
-                                  text)))
+           ;; The turn's own rendering already says when, where and who
+           ;; ("[time room] Name: "); the line carries only what that does not:
+           ;; the speaker's standing and whom they faced (2026-12-06: a second
+           ;; "[time · room · Name (peer)]:" header doubled every peer line).
+           (let ((stamped (format nil "[~a~@[, facing ~a~]] ~a"
+                                  clean-role (and (stringp facing) (plusp (length facing)) facing) text)))
              (%visit-note-participant kernel +shared-room-place+ who :spoken t)
              (%resolve-room-questions kernel :who who :speaker speaker)
              (emit-percept kernel "room" "heard" "said" :subject (%room-token (or speaker who)) :salience 0.7d0)
@@ -650,8 +649,8 @@ a verified timestamp, room name, speaker name and structural role (operator|peer
         ((member kind '("arrived" "left") :test #'equal)
          (when (equal kind "arrived")
            (%visit-note-participant kernel +shared-room-place+ who :spoken nil))
-         (let ((line (format nil "[~a · Space]: ~a (~a) ~a ~a."
-                             stamp who clean-role
+         (let ((line (format nil "~a (~a) ~a ~a."
+                             who clean-role
                              (if (equal kind "arrived") "entered" "left")
                              room-label)))
            (emit-percept kernel "room" "heard" kind :subject (%room-token (or speaker who)) :salience 0.5d0)

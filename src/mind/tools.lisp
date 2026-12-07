@@ -90,6 +90,20 @@ by default in outside-content-p and %screened-source-p."
 (defparameter *room-notice-prefix* "Senses (room):"
   "How a noticing thought started by a room change begins its reason.")
 
+(defparameter *room-contact-mark* "contact —"
+  "Follows the room-notice prefix in a notice started by contact (a touch or a bump).")
+
+(defun room-contact-notice-p (thought)
+  "A room notice started by contact: the only notice answered from the slim
+room-noticing context. An arrival, approach or facing usually opens a
+conversation, so it is answered from the full room context, which carries her
+history (the operator, 2026-12-06: a greeting from the slim context made up
+'the tree is nearly done' from a spot name)."
+  (and (room-notice-thought-p thought)
+       (let ((r (getf thought :reason)) (start (1+ (length *room-notice-prefix*))))
+         (and (> (length r) (+ start (length *room-contact-mark*)))
+              (string= *room-contact-mark* r :start2 start :end2 (+ start (length *room-contact-mark*)))))))
+
 (defun room-notice-thought-p (thought)
   "Whether THOUGHT is a noticing thought started by a room change (a touch, a
 bump, someone arriving): a perception, answered with the slim room-noticing

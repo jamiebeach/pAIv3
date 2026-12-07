@@ -250,7 +250,8 @@
       (let ((rows (recent-dialogue k +shared-room-audience+ :token-budget 2000)))
         (is (= 2 (length rows)))
         (is (search "Sam (operator) entered the shared room" (dialogue-row-text (first rows))))
-        (is (search "Beta (peer), facing Gamma]: Gamma, check the lamp?" (dialogue-row-text (second rows)))))
+        (is (search "Beta: [peer, facing Gamma] Gamma, check the lamp?" (dialogue-row-text (second rows))))
+        (is (not (search "(peer)]:" (dialogue-row-text (second rows)))) "one header, not two (2026-12-06)"))
       ;; stay_quiet records reason + live snapshot and suppresses deliver-room-speech
       (let* ((spoken '())
              (*room-state-fn* (lambda (kk) (declare (ignore kk)) (%synthetic-room-state :operator-present t)))
@@ -736,5 +737,18 @@
         (dolist (p (pai-v3.mind::bus-read k :after 1))
           (pai-v3.mind::situation-ingest k p nil))
         (is (not (pai-v3.mind::tool-available-p carry thought k)) "anyone outside the household: the strict set again")))))
+
+
+(deftest only-a-contact-notice-gets-the-slim-context
+  ;; The operator, 2026-12-06: a greeting from the slim context made up a claim
+  ;; from a spot name; arrivals and approaches get the full room context.
+  (with-clock
+    (with-temp-kernel (k)
+      (flet ((notice (reason) (thought-row k (request-thought k "noticing" reason :audience +shared-room-audience+ :channel "room"))))
+        (let ((touch (notice "Senses (room): contact — Sam brushed your shoulder"))
+              (near (notice "Senses (room): Sam came up close to you (about 1.4 m away).")))
+          (is (pai-v3.mind::room-contact-notice-p touch) "a touch is a contact notice")
+          (is (not (pai-v3.mind::room-contact-notice-p near)) "an approach is not")
+          (is (pai-v3.mind::room-notice-thought-p near) "both are still room notices (route, budget, cooldown)"))))))
 
 (run-suite "mind-space")

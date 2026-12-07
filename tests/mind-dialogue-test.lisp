@@ -108,6 +108,11 @@
         "a copied stamp with a short note after it is taken off whole (Specter, 2026-12-06)")
     (is (equal "Met at the door - 16:20 on Sunday." (pai-v3.mind::strip-turn-time-echo "Met at the door - 16:20 on Sunday."))
         "a reply's own time without the stamp's dot is left alone")
+    (is (equal "claims propagating faster than checking."
+               (pai-v3.mind::strip-turn-time-echo "claims propagating faster than checking. · Sun 2026-16... (message truncated) · Sun 2026-12-06 18:57 EST"))
+        "a cut-off stamp, an invented note and a real stamp all go (Aria, 2026-12-06)")
+    (is (equal "Sunday works; Mon too." (pai-v3.mind::strip-turn-time-echo "Sunday works; Mon too."))
+        "a weekday in the reply's own words stays")
     (is (equal "(21:01 was when the probe ran) and it held."
                (pai-v3.mind::strip-turn-time-echo "(21:01 was when the probe ran) and it held."))
         "a reply's own parenthetical time is left alone")

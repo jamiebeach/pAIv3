@@ -604,7 +604,7 @@ for every step of one thought, so the task does not change under it.")
                                  (dialogue-turn-text kernel (getf thought :source-event-id)))))
         (assemble-context kernel
                           (cond ((getf thought :communicating) "communication-review")
-                                ((room-notice-thought-p thought) "room-noticing")
+                                ((room-contact-notice-p thought) "room-noticing")
                                 ((room-audience-p reading) "room-turn")
                                 (responding "operator-turn")
                                 (t "private-cognition"))
