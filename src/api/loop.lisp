@@ -102,6 +102,15 @@ refers to (text_ref heard:<event id>)."
   (let* ((after (%loop-cursor kernel))
          (percepts (pai-v3.mind::bus-read kernel :after after :limit 200)))
     (dolist (p percepts)
+      ;; One room reply in flight at a time (the operator, 2026-12-06: two of
+      ;; his lines 25 s apart started two of Aria's thoughts at once, and the
+      ;; second, not seeing the first's reply, answered the same thing again).
+      ;; A line arriving meanwhile is not passed yet: the cursor stays before it,
+      ;; so the next pass takes it up once the reply has gone, and its thought
+      ;; sees that reply.
+      (when (and (equal (obj-get p "place") "room") (loop-owns-p kernel "room")
+                 (equal (obj-get p "kind") "heard") (%room-reply-pending-p kernel))
+        (return))
       (setf (gethash (kernel-agent-id kernel) *loop-cursor*) (obj-get p "seq"))
       ;; Her situation takes in everything she perceives (Gemini's half).
       (when (fboundp 'pai-v3.mind::situation-ingest)

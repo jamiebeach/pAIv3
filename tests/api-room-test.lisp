@@ -1224,6 +1224,7 @@ for every signed call, which the stub answers."
                                                              "text" "hello" "line_id" line "at" "2026-12-06T12:00:00Z"))))
         (say 1)
         (is (= 1 (thoughts)) "loop off: the room starts the reply on arrival, as before")
+        (sql-exec (kernel-db k) "UPDATE thoughts SET status='ended'")   ; that reply has gone
         (change-setting k "loop.room" t :origin op)
         (clrhash pai-v3.api::*loop-cursor*)
         (pai-v3.api::loop-pass k)                 ; the cursor starts at the present
@@ -1281,5 +1282,29 @@ for every signed call, which the stub answers."
         (is (listp delivered))
         (is (equal "p-alpha" (obj-get st "self")) "room-state names the caller's member id as self")
         (is (= 1 (length alpha-rows)) "room-state contains exactly one entry for member M")))))
+
+
+(deftest with-the-loop-on-a-line-waits-while-a-room-reply-is-in-flight
+  ;; The operator, 2026-12-06: two lines 25 s apart started two replies at once.
+  (with-member (k calls)
+    (let ((room (pai-v3.api::fleet-peer k "room-1")))
+      (pai-v3.mind::set-body-pose k :place "commons" :spot "centre" :posture "standing")
+      (change-setting k "loop.room" t :origin (obj "principal_type" "operator"))
+      (clrhash pai-v3.api::*loop-cursor*)
+      (pai-v3.api::loop-pass k)
+      (flet ((thoughts () (sql-value (kernel-db k) "SELECT count(*) FROM thoughts WHERE origin='responding'"))
+             (say (line text) (pai-v3.api::room-heard k room (obj "kind" "said" "speaker" "operator" "name" "Sam"
+                                                                  "text" text "line_id" line "at" "2026-12-06T12:00:00Z"))))
+        (say 101 "Dagney is making small tweaks to the room.")
+        (pai-v3.api::loop-pass k)
+        (is (= 1 (thoughts)) "the first line starts a reply")
+        (say 102 "Hey Aria, I see you're in your comfy outfit now.")
+        (pai-v3.api::loop-pass k)
+        (is (= 1 (thoughts)) "the second waits while the first is in flight")
+        (sql-exec (kernel-db k) "UPDATE thoughts SET status='ended'")
+        (pai-v3.api::loop-pass k)
+        (is (= 2 (thoughts)) "and starts once it has gone")
+        (pai-v3.api::loop-pass k)
+        (is (= 2 (thoughts)) "once")))))
 
 (run-suite "api-room")

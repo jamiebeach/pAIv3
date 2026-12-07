@@ -751,4 +751,20 @@
           (is (not (pai-v3.mind::room-contact-notice-p near)) "an approach is not")
           (is (pai-v3.mind::room-notice-thought-p near) "both are still room notices (route, budget, cooldown)"))))))
 
+
+(deftest a-room-reply-that-repeats-a-line-just-said-is-sent-back
+  ;; The operator, 2026-12-06: Specter said Angel's line back nearly word for word.
+  (with-clock
+    (with-temp-kernel (k)
+      (set-body-pose k :place "commons" :spot "centre")
+      (record-room-heard k :room "the shared room" :kind "said" :speaker "angel" :role "peer" :name "Angel"
+                           :text "Good, that's the right fix, and it lands on exactly what today exposed: we had nothing new to process and kept restating.")
+      (is (pai-v3.mind::room-echo-p k +shared-room-audience+
+                                    "Good, that's the right fix, and it lands on exactly what today exposed: we had nothing new to process and kept restating because the window handed it back.")
+          "a near copy of a line just said is an echo")
+      (is (not (pai-v3.mind::room-echo-p k +shared-room-audience+
+                                         "I'd rather we looked at the tree together before anyone says more about it tonight."))
+          "something new is not")
+      (is (not (pai-v3.mind::room-echo-p k +shared-room-audience+ "Good, the right fix.")) "a short reply is never judged"))))
+
 (run-suite "mind-space")

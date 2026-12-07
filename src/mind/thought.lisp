@@ -433,7 +433,7 @@ returns true, or returns NIL to let the thought go on (fastpath.lisp).")
                         (when said (%record-text (mind-kernel mind) (getf (mind-thought mind) :id) "said_note" +already-said-note+))
                         (recur mind (append messages (list reply) results
                                             (and said (list (obj "role" "user" "content" +already-said-note+))))))))
-                   (t (let* ((problem (or (%room-too-long mind reply) (%room-self-report mind reply) (%reply-problem mind reply)))
+                   (t (let* ((problem (or (%room-too-long mind reply) (%room-echo mind reply) (%room-self-report mind reply) (%reply-problem mind reply)))
                              (thought (mind-thought mind))
                              ;; What it read, checked or saw, set against its own records, once.
                              (sources (and (null problem) *provenance-hook* (direct-reply-p thought)
@@ -449,7 +449,7 @@ returns true, or returns NIL to let the thought go on (fastpath.lisp).")
                             (answer mind reply))
                           (t
                             (let* ((kernel (mind-kernel mind)) (thought (mind-thought mind))
-                                   (nudge (case problem (:room-long +room-long-nudge+) (:room-self-report +room-self-report-nudge+) (:announces +announce-nudge+) (:false-receipt +receipt-nudge+) (:repeats +repeat-nudge+) (:absent +absence-nudge+) (:uncarried +commit-nudge+) (t +grounding-nudge+))))
+                                   (nudge (case problem (:room-long +room-long-nudge+) (:room-echo +room-echo-nudge+) (:room-self-report +room-self-report-nudge+) (:announces +announce-nudge+) (:false-receipt +receipt-nudge+) (:repeats +repeat-nudge+) (:absent +absence-nudge+) (:uncarried +commit-nudge+) (t +grounding-nudge+))))
                               ;; A reply that only says what it is about to do
                               ;; is said as status and the thought goes on; one
                               ;; that states the operator's state unsupported
@@ -578,6 +578,39 @@ own turn instead of speaking to the room, and this thought has not been sent bac
 ;; written while the room went on no longer needs a second model call to
 ;; decide whether it is still worth saying; that round-trip was what made
 ;; an addressed reply slow.
+
+(defparameter +room-echo-nudge+
+  "That repeats what was just said in the room, by you or someone else. It has not been said. Add something that is new, or call stay_quiet with a short reason. Do not mention the change.")
+
+(defun %words (text)
+  (remove-duplicates
+   (remove-if (lambda (w) (< (length w) 3))
+              (cl-ppcre:all-matches-as-strings "[a-z0-9']+" (string-downcase (or text ""))))
+   :test #'string=))
+
+(defun %room-echo (mind reply)
+  "(:room-echo) when REPLY, a final reply in the shared room, mostly repeats a
+line said there in the last few turns, by anyone (the operator, 2026-12-06:
+Specter said Angel's line back nearly word for word, and Aria said hers twice).
+Word overlap only, no model call; once per thought."
+  (let* ((kernel (mind-kernel mind)) (thought (mind-thought mind)))
+    (and (room-audience-p (getf thought :audience))
+         (not (%nudged-p kernel (getf thought :id)))
+         (room-echo-p kernel (getf thought :audience) (obj-get reply "content" ""))
+         :room-echo)))
+
+(defun room-echo-p (kernel audience text)
+  "Whether TEXT (eight words or more) mostly repeats one of the last six lines
+said in AUDIENCE's room: 70% of its words in that line."
+  (let ((mine (%words text)))
+    (and (>= (length mine) 8)
+         (some (lambda (row)
+                 (let ((theirs (%words (first row))))
+                   (>= (/ (count-if (lambda (w) (member w theirs :test #'string=)) mine) (length mine)) 0.7)))
+               (sql-rows (kernel-db kernel)
+                         "SELECT rendered FROM working_dialogue WHERE audience=?1 ORDER BY event_id DESC LIMIT 6"
+                         audience))
+         t)))
 
 (defun %room-too-long (mind reply)
   "(:room-long) when REPLY, a final reply in the shared room, is longer than
