@@ -359,7 +359,7 @@ ahead, ahead-left, ahead-right, left, right, or behind."
       (format o "- ~a (~a)" name role)
       (when (or (stringp spot) dist in-view facing posture wearing gaze)
         (write-string " |" o))
-      (when (stringp spot) (format o " spot=~a" spot))
+      (when (stringp spot) (format o " near=~a" spot))
       (when in-view (format o " view=~a" in-view))
       (when dist (format o " dist=~a" dist))
       (when band (format o " band=~a" band))
@@ -539,6 +539,7 @@ resets her own body back to home cleanly (failure invariant)."
                    (when (or (room-audience-p audience) (not (equal audience "operator")))
                      (format o "audience_boundary: You are in a shared room~:[ (operator is not here)~; (operator is present alongside peers)~]. Operator-private details stay private to the operator.~%"
                              operator-present))
+                   (write-line "room_grounding: near=<place> labels are floor positions only (not object state); what peers say is their own words, not what you saw — call look before repeating claims about the room." o)
                    (if others
                        (let ((self-name (and self-entry (obj-get self-entry "name"))))
                          (write-line "present:" o)
