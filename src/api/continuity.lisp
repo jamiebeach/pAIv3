@@ -115,6 +115,11 @@ plugin (its build line when it has one, else its source digest), the avatar file
                   (%tree-digest dir)
                   "present"))))
     (obj "source" (or (%tree-digest (asdf:system-relative-pathname "pai-v3" "src/")) "unknown")
+         ;; The git commit this copy was deployed from, as the deploy stamped it
+         ;; (tools/dev-agent.sh), so a receipt can be matched to a commit (Angel).
+         "commit" (or (ignore-errors (let ((line (uiop:read-file-line (asdf:system-relative-pathname "pai-v3" "COMMIT"))))
+                                       (and (plusp (length line)) line)))
+                      :null)
          "system" (or (%file-digest "/var/lib/dpkg/status") "unknown")
          "plugins" plugins
          "avatar_model" (or (%file-digest (merge-pathnames "avatar-model.vrm" (user-homedir-pathname))) :null)
@@ -125,6 +130,7 @@ plugin (its build line when it has one, else its source digest), the avatar file
   (let ((out '()))
     (flet ((note (what a b) (unless (equal (json-encode a) (json-encode b)) (push (format nil "~a ~a -> ~a" what (or a "none") (or b "none")) out))))
       (when (hash-table-p old)
+        (note "my commit" (obj-get old "commit") (obj-get new "commit"))
         (note "my source" (obj-get old "source") (obj-get new "source"))
         (note "the container's system" (obj-get old "system") (obj-get new "system"))
         (note "my avatar model" (obj-get old "avatar_model") (obj-get new "avatar_model"))

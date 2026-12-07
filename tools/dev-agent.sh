@@ -57,9 +57,14 @@ copy_source() {
   # tests/ goes as code only (~1.3 MB; no fixtures), so an agent can read the
   # test a claim rests on (Angel, 2026-12-06: she could not find the test a fix
   # was pinned by).
-  tar cf - pai-v3.asd pai-v3-maintenance.asd src web $(find docs -name '*.md') $(find tests -maxdepth 1 -name '*.lisp' -o -maxdepth 1 -name '*.mjs') \
+  # COMMIT: the git commit this copy is, for the restart receipt (Angel,
+  # 2026-12-06: her receipt's source hash could not be matched to a commit).
+  stamp=$(mktemp -d)
+  { git rev-parse --short=12 HEAD; git diff --quiet HEAD -- src web || echo dirty; } | paste -sd' ' > "$stamp/COMMIT"
+  tar cf - pai-v3.asd pai-v3-maintenance.asd src web $(find docs -name '*.md') $(find tests -maxdepth 1 -name '*.lisp' -o -maxdepth 1 -name '*.mjs') -C "$stamp" COMMIT \
     | docker run --rm -i -v "$volume:/home/pai" --entrypoint sh "$image" \
         -c 'mkdir -p /home/pai/v3 && rm -rf /home/pai/v3/src /home/pai/v3/web /home/pai/v3/docs /home/pai/v3/tests && tar xf - -C /home/pai/v3'
+  rm -rf "$stamp"
 }
 
 wait_up() {
