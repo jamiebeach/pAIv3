@@ -43,6 +43,7 @@
                  (:file "heartbeat")
                  (:file "bus")
                  (:file "situation")
+                 (:file "loop-attention")
                  (:file "notes")
                  (:file "summary")
                  (:file "scenes")

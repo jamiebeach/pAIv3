@@ -2,7 +2,8 @@
 
 ;;; Current-situation projection (docs/design/one-loop.md, stage 2; Gemini, 2026-12-06).
 ;;;
-;;; Domain-agnostic System-1 working projection over bus percepts:
+;;; Domain-agnostic System-1 working projection over recorded bus envelopes
+;;; (present-only; replayable from recorded bus envelopes, not from the ledger):
 ;;; - Pure core: (situation-fold state percept verdict now) and
 ;;;   (situation-decay state now gap) take explicit NOW and never mutate STATE,
 ;;;   never perform network I/O, and never touch the ledger.

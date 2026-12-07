@@ -832,3 +832,137 @@ hours, a room thought already running, or her daily budget (Angel, 2026-12-04:
             nil)))))))
 
 (setf *room-sense-hook* #'room-sense-notice)
+
+;;; One-loop Stage 2b room integration (docs/design/one-loop.md).
+;;; All room-specific thought policies and candidate production live here at the
+;;; edge; src/api/loop.lisp and src/mind/loop-attention.lisp hold zero room code.
+
+(defun %room-title (token)
+  (if (and (stringp token) (plusp (length token))) (string-capitalize token) "Someone"))
+
+(defun %room-exec-heard (kernel p)
+  "Execute a winning room-reply candidate from bus percept P.
+The utterance text stays in the heard record (text_ref heard:<event id>)."
+  (let* ((m (obj-get p "measurement"))
+         (role (obj-get m "from_role"))
+         (name (%room-title (obj-get m "name")))
+         (ref (obj-get p "text_ref"))
+         (heard-id (and (stringp ref) (uiop:string-prefix-p "heard:" ref)
+                        (ignore-errors (parse-integer ref :start 6))))
+         (heard (and heard-id (ignore-errors (event-by-id kernel heard-id))))
+         (text (and heard (obj-get (event-payload heard) "text"))))
+    (when heard-id
+      (if (equal role "operator")
+          (progn
+            (ignore-errors (pai-v3.mind:apply-room-reflex kernel "said" :speaker "operator" :name name :role role :wake t))
+            (request-thought kernel "responding" (format nil "~a spoke to you in the shared room." name)
+                             :audience pai-v3.mind:+shared-room-audience+ :channel "room" :source-event-id heard-id))
+          (multiple-value-bind (wake reason snapshot capped) (room-gate kernel name (or text ""))
+            (ignore-errors (pai-v3.mind:apply-room-reflex kernel "said" :speaker (obj-get m "from") :name name :role role :wake wake))
+            (if wake
+                (request-thought kernel "responding" (format nil "~a spoke in the shared room, and it may be for you." name)
+                                 :audience pai-v3.mind:+shared-room-audience+ :channel "room" :source-event-id heard-id)
+                (ignore-errors (pai-v3.mind::%record-quiet-decision kernel nil pai-v3.mind:+shared-room-audience+
+                                                                     (if capped "peer-cap-reached" "listened-quietly")
+                                                                     reason snapshot))))))))
+
+(defun %room-exec-sensed (kernel p)
+  "Execute a winning room-contact-notice or room-arrival-notice candidate from bus percept P."
+  (let ((m (obj-get p "measurement")))
+    (when *room-sense-hook*
+      ;; The room reflex already emitted this percept on arrival.
+      (let ((*room-percept-emitted* t))
+        (funcall *room-sense-hook* kernel
+                 (obj "kind" "sensed" "delta" (obj-get p "kind")
+                      "actor" (obj-get m "from") "name" (%room-title (obj-get m "name"))
+                      "role" (if (equal (obj-get m "from_role") "operator") "operator" "peer")
+                      "part" (obj-get m "part") "quality" (obj-get m "quality")
+                      "mover" (if (eq t (obj-get m "self_moved")) t :false)
+                      "distance_m" (obj-get m "distance_m")))))))
+
+(defparameter +room-notice-arrival-kinds+
+  '("approached" "faced-me" "sat-beside" "pin-added")
+  "Bus arrival/delta percept kinds that warrant a room notice decision.")
+
+(pai-v3.mind:define-focus-policy "room-reply"
+  :priority 90
+  :concurrency-group "room:reply"
+  :max-concurrent 1
+  :in-flight-fn #'%room-reply-pending-p
+  :context-recipe "room-turn"
+  :preemption-policy :allow)
+
+(pai-v3.mind:define-focus-policy "room-contact-notice"
+  :priority 70
+  :concurrency-group "room:notice"
+  :max-concurrent 1
+  :context-recipe "room-noticing"
+  :preemption-policy :allow)
+
+(pai-v3.mind:define-focus-policy "room-arrival-notice"
+  :priority 60
+  :concurrency-group "room:notice"
+  :max-concurrent 1
+  :context-recipe "room-turn"
+  :preemption-policy :allow)
+
+(pai-v3.mind:define-candidate-source "room" (kernel now)
+  (when (and (fboundp 'loop-owns-p) (funcall 'loop-owns-p kernel "room"))
+    (let ((items (pai-v3.mind:situation-pending kernel :place "room" :now now))
+          (out '()))
+      (dolist (item items)
+        (let* ((ref (obj-get item "ref"))
+               (kind (obj-get item "kind"))
+               (salience (coerce (or (obj-get item "salience") 0.5d0) 'double-float))
+               (since-str (obj-get item "since"))
+               (sub-at (or (and (stringp since-str) (ignore-errors (parse-iso8601 since-str))) now))
+               (percept (and (stringp ref) (pai-v3.mind:bus-by-observation-id kernel ref))))
+          (when percept
+            (cond
+              ((member kind '("addressed" "spoken-near") :test #'equal)
+               (let ((r ref) (p percept))
+                 (push (pai-v3.mind:make-focus-candidate
+                        :id r
+                        :policy-ref "room-reply"
+                        :priority (if (equal kind "addressed") 20 10)
+                        :salience salience
+                        :submitted-at sub-at
+                        :audience-ref pai-v3.mind:+shared-room-audience+
+                        :evidence-refs (list r)
+                        :execute-fn (lambda (k cand)
+                                      (declare (ignore cand))
+                                      (pai-v3.mind:situation-mark-taken k r)
+                                      (%room-exec-heard k p)))
+                       out)))
+              ((equal kind "contact")
+               (let ((r ref) (p percept))
+                 (push (pai-v3.mind:make-focus-candidate
+                        :id r
+                        :policy-ref "room-contact-notice"
+                        :priority (if (equal (obj-get item "verdict") "escalate") 15 5)
+                        :salience salience
+                        :submitted-at sub-at
+                        :audience-ref pai-v3.mind:+shared-room-audience+
+                        :evidence-refs (list r)
+                        :execute-fn (lambda (k cand)
+                                      (declare (ignore cand))
+                                      (pai-v3.mind:situation-mark-taken k r)
+                                      (%room-exec-sensed k p)))
+                       out)))
+              ((and (equal kind "arrival")
+                    (member (obj-get percept "kind") +room-notice-arrival-kinds+ :test #'equal))
+               (let ((r ref) (p percept))
+                 (push (pai-v3.mind:make-focus-candidate
+                        :id r
+                        :policy-ref "room-arrival-notice"
+                        :priority 10
+                        :salience salience
+                        :submitted-at sub-at
+                        :audience-ref pai-v3.mind:+shared-room-audience+
+                        :evidence-refs (list r)
+                        :execute-fn (lambda (k cand)
+                                      (declare (ignore cand))
+                                      (pai-v3.mind:situation-mark-taken k r)
+                                      (%room-exec-sensed k p)))
+                       out)))))))
+      (nreverse out))))

@@ -96,3 +96,18 @@ SOURCE-TIER is household or outside; anything else is outside (fail closed)."
           (sql-rows (kernel-db kernel)
                     "SELECT seq,observation_id,receptor,kind,place,source_tier,wants_attention,occurred_at,received_at,world_epoch,confidence,measurement,local_response,episode_ref,text_ref FROM bus_percepts WHERE seq>?1 ORDER BY seq LIMIT ?2"
                     after (max 1 (min 500 limit)))))
+
+(defun bus-by-observation-id (kernel observation-id)
+  "Look up one recorded bus percept by its unique OBSERVATION-ID, or NIL."
+  (when (and (stringp observation-id) (plusp (length observation-id)))
+    (let ((r (sql-row (kernel-db kernel)
+                      "SELECT seq,observation_id,receptor,kind,place,source_tier,wants_attention,occurred_at,received_at,world_epoch,confidence,measurement,local_response,episode_ref,text_ref FROM bus_percepts WHERE observation_id=?1 LIMIT 1"
+                      observation-id)))
+      (when r
+        (destructuring-bind (seq oid receptor kind place tier wants occ rec epoch conf m lr ep tr) r
+          (obj "seq" seq "observation_id" oid "receptor" receptor "kind" kind "place" place
+               "source_tier" tier "wants_attention" (if (eql wants 1) t :false)
+               "occurred_at" occ "received_at" rec "world_epoch" epoch "confidence" conf
+               "measurement" (or (ignore-errors (json-parse m)) (obj))
+               "local_response" (and lr (ignore-errors (json-parse lr)))
+               "episode_ref" ep "text_ref" tr))))))

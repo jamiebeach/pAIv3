@@ -46,6 +46,14 @@
    #:make-empty-situation #:situation-fold #:situation-decay
    #:situation-ingest #:situation-tick #:situation-pending
    #:situation-hearers #:situation-mark-taken #:situation-render
+   ;; bus lookup (bus.lisp)
+   #:bus-publish #:bus-read #:bus-by-observation-id
+   ;; declarative attention substrate (loop-attention.lisp, one-loop stage 2b)
+   #:focus-policy #:make-focus-policy #:focus-policy-name #:register-focus-policy #:define-focus-policy #:find-focus-policy
+   #:focus-candidate #:make-focus-candidate #:focus-candidate-id #:focus-candidate-policy-ref
+   #:focus-candidate-resume-ref #:focus-candidate-execute-fn
+   #:register-candidate-source #:unregister-candidate-source #:define-candidate-source
+   #:collect-focus-candidates #:attention-choose #:record-attention-deferred #:attention-deferred-report
    ;; body state (body.lisp)
    #:*places* #:make-body-anchor #:body-at #:body-anchor-of #:body-now #:note-body #:set-body-pose #:body-words
    #:filter-private-wearing #:public-body-state
