@@ -1301,6 +1301,12 @@ for every signed call, which the stub answers."
         (say 102 "Hey Aria, I see you're in your comfy outfit now.")
         (pai-v3.api::loop-pass k)
         (is (= 1 (thoughts)) "the second waits while the first is in flight")
+        ;; The reply in flight lands in the dialogue before its thought ends
+        ;; (inline projection; answer delivers, then concludes), so the held
+        ;; line's turn and gate see it (Angel, 2026-12-06).
+        (pai-v3.mind::deliver-reply k :channel "room" :audience pai-v3.mind:+shared-room-audience+ :text "Thanks for the heads-up.")
+        (is (some (lambda (l) (search "Thanks for the heads-up." l)) (pai-v3.api::%room-recent-lines k))
+            "the reply is in the room's recent lines before the held line is passed")
         (sql-exec (kernel-db k) "UPDATE thoughts SET status='ended'")
         (pai-v3.api::loop-pass k)
         (is (= 2 (thoughts)) "and starts once it has gone")
