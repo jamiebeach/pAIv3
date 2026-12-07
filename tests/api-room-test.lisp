@@ -1313,4 +1313,62 @@ for every signed call, which the stub answers."
         (pai-v3.api::loop-pass k)
         (is (= 2 (thoughts)) "once")))))
 
+(deftest room-poses-keep-stable-slots-and-report-pose-source
+  ;; Regression for Angel's v3-k0o (2026-12-07):
+  ;; 1. Every present entry names its pose_source ("operator", "drawn", "spot-spread").
+  ;; 2. A peer arriving at the same spot does not shift an existing occupant's
+  ;;    coordinates even when the newcomer sorts earlier alphabetically.
+  ;; 3. Moving to a new spot invalidates stale rendered cache from the old spot.
+  (with-clock
+    (with-room (r delivered)
+      (is (listp delivered))
+      (bt:with-lock-held (pai-v3.api::*room-spot-slots-lock*)
+        (clrhash pai-v3.api::*room-spot-slots*))
+      (bt:with-lock-held (pai-v3.api::*room-member-bodies-lock*)
+        (clrhash pai-v3.api::*room-member-bodies*))
+      (bt:with-lock-held (pai-v3.api::*room-rendered-bodies-lock*)
+        (clrhash pai-v3.api::*room-rendered-bodies*))
+      (pai-v3.api::room-join r "p-beta")
+      (pai-v3.api::room-join r "p-alpha")
+      (pai-v3.api::room-join r pai-v3.api::+room-operator+)
+      ;; p-beta alone at bookshelf gets slot 0
+      (bt:with-lock-held (pai-v3.api::*room-member-bodies-lock*)
+        (setf (gethash "p-beta" pai-v3.api::*room-member-bodies*)
+              (obj "spot" "bookshelf" "x" 0.2d0 "z" -1.22d0 "facing" 3.14d0 "posture" "standing")))
+      (let* ((st1 (pai-v3.api::room-state r "p-beta"))
+             (b1 (find "p-beta" (obj-get st1 "present") :key (lambda (e) (obj-get e "member")) :test #'equal))
+             (op1 (find pai-v3.api::+room-operator+ (obj-get st1 "present") :key (lambda (e) (obj-get e "member")) :test #'equal))
+             (bx1 (obj-get b1 "x"))
+             (bz1 (obj-get b1 "z")))
+        (is (equal "spot-spread" (obj-get b1 "pose_source")) "spread pose names its source")
+        (is (equal "operator" (obj-get op1 "pose_source")) "operator pose names its source")
+        ;; p-alpha (alphabetically earlier!) joins bookshelf -> p-beta MUST NOT move!
+        (bt:with-lock-held (pai-v3.api::*room-member-bodies-lock*)
+          (setf (gethash "p-alpha" pai-v3.api::*room-member-bodies*)
+                (obj "spot" "bookshelf" "x" 0.2d0 "z" -1.22d0 "facing" 3.14d0 "posture" "standing")))
+        (let* ((st2 (pai-v3.api::room-state r "p-beta"))
+               (b2 (find "p-beta" (obj-get st2 "present") :key (lambda (e) (obj-get e "member")) :test #'equal))
+               (a2 (find "p-alpha" (obj-get st2 "present") :key (lambda (e) (obj-get e "member")) :test #'equal)))
+          (is (= bx1 (obj-get b2 "x")) "p-beta x unchanged when alphabetically earlier peer arrives")
+          (is (= bz1 (obj-get b2 "z")) "p-beta z unchanged when alphabetically earlier peer arrives")
+          (is (> (sqrt (+ (expt (- (obj-get a2 "x") bx1) 2) (expt (- (obj-get a2 "z") bz1) 2))) 0.3d0)
+              "p-alpha takes a distinct non-overlapping slot"))
+        ;; Browser reports drawn pose for p-beta at bookshelf -> pose_source becomes "drawn"
+        (pai-v3.api::room-report-rendered r (list (obj "member" "p-beta" "spot" "bookshelf"
+                                                       "posture" "standing" "x" 0.25d0 "z" -1.20d0 "facing" 3.14d0)))
+        (let* ((st3 (pai-v3.api::room-state r "p-beta"))
+               (b3 (find "p-beta" (obj-get st3 "present") :key (lambda (e) (obj-get e "member")) :test #'equal)))
+          (is (equal "drawn" (obj-get b3 "pose_source")) "rendered cache names drawn source")
+          (is (= 0.25d0 (obj-get b3 "x"))))
+        ;; Leaving releases slot and clears rendered cache cleanly
+        (pai-v3.api::room-leave r "p-beta")
+        (pai-v3.api::room-join r "p-beta")
+        (bt:with-lock-held (pai-v3.api::*room-member-bodies-lock*)
+          (setf (gethash "p-beta" pai-v3.api::*room-member-bodies*)
+                (obj "spot" "window" "x" -1.4d0 "z" 0.8d0 "facing" 1.1d0 "posture" "standing")))
+        (let* ((st4 (pai-v3.api::room-state r "p-beta"))
+               (b4 (find "p-beta" (obj-get st4 "present") :key (lambda (e) (obj-get e "member")) :test #'equal)))
+          (is (equal "spot-spread" (obj-get b4 "pose_source")) "fresh join at window uses spot-spread")
+          (is (= -1.4d0 (obj-get b4 "x"))))))))
+
 (run-suite "api-room")

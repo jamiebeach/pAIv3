@@ -449,3 +449,35 @@ test('thought bubble appears only for thinking residents and constant head namep
   assert.ok(js.includes('r3d-thought') && html.includes('.r3d-thought'), 'room UI defines and renders thought bubble');
   assert.ok(!js.includes('r3d-badge'), 'constant head nameplate badges removed from room-3d.js');
 });
+
+test('v3-k0o floor-plan invariant: every non-seat spot clears padded obstacles and matches body.lisp', () => {
+  for (const [name, spot] of Object.entries(COMMONS_SPOTS)) {
+    if (spot.seat) continue;
+    const resolved = resolveObstacleCollisions(spot.x, spot.z, { seated: false, pad: 0.24 });
+    assert.ok(
+      Math.hypot(resolved.x - spot.x, resolved.z - spot.z) < 1e-6,
+      `non-seat spot ${name} (${spot.x}, ${spot.z}) overlaps a padded obstacle (pushed to ${resolved.x.toFixed(3)}, ${resolved.z.toFixed(3)})`
+    );
+  }
+
+  // Verify src/mind/body.lisp *places* "commons" matches COMMONS_SPOTS (single source of truth).
+  const bodyLisp = fs.readFileSync(path.join(rootDir, 'src', 'mind', 'body.lisp'), 'utf8');
+  const commonsMatch = bodyLisp.match(/\("commons"\s*\.\s*\(([\s\S]*?)\)\)\)/);
+  assert.ok(commonsMatch, 'found commons spots in src/mind/body.lisp');
+  const re = /\("([a-z_]+)"\s+(-?[0-9.]+)d0\s+(-?[0-9.]+)d0/g;
+  let m;
+  let checked = 0;
+  while ((m = re.exec(commonsMatch[1])) !== null) {
+    const [, spotName, lx, lz] = m;
+    const jsSpot = COMMONS_SPOTS[spotName];
+    assert.ok(jsSpot, `COMMONS_SPOTS has ${spotName}`);
+    const refX = jsSpot.singleOffset ? jsSpot.x + jsSpot.singleOffset.x : jsSpot.x;
+    const refZ = jsSpot.singleOffset ? jsSpot.z + jsSpot.singleOffset.z : jsSpot.z;
+    assert.ok(
+      Math.hypot(Number(lx) - refX, Number(lz) - refZ) < 0.01,
+      `spot ${spotName} disagrees between body.lisp (${lx},${lz}) and room-3d-core.js (${refX},${refZ})`
+    );
+    checked += 1;
+  }
+  assert.ok(checked >= 8, `checked ${checked} commons spots against body.lisp`);
+});

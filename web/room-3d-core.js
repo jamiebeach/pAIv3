@@ -2,7 +2,7 @@
 // Imported by web/room-3d.js in the browser and directly by Node unit tests.
 
 export const COMMONS_SPOTS = Object.freeze({
-  centre:    { x: 0.0,  z: -0.95, facing: 0.0,            radius: 0.45, seat: false },
+  centre:    { x: 0.0,  z: -1.05, facing: 0.0,            radius: 0.45, seat: false },
   // Table sits at (0, 0.4) width 1.35 x depth 0.78 with 4 exact chairs matching room-3d-scene.js.
   worktable: {
     x: 0.0, z: 0.4, facing: Math.PI, radius: 0.78, seat: true,
@@ -15,13 +15,13 @@ export const COMMONS_SPOTS = Object.freeze({
     ],
   },
   window:    { x: -1.4, z: 0.8,   facing: 1.1,            radius: 0.65, seat: false },
-  bookshelf: { x: 0.2,  z: -1.45, facing: 0.0,            radius: 0.72, seat: false },
+  bookshelf: { x: 0.2,  z: -1.22, facing: Math.PI,        radius: 0.55, seat: false },
   // Couch sits against west wall (backrest at x=-2.05, cushion x in [-2.1,-1.35], z in [-1.6,-0.1]):
   // seated occupants sit along the linear bench at x=-1.60 facing +X (Math.PI/2) out into the room.
   couch:          { x: -1.60,z: -0.85, facing: Math.PI / 2,    radius: 0.78, seat: true, bench: { axis: 'z', spacing: 0.50, maxSpan: 1.0 } },
-  coffee_table:   { x: -0.95,z: -0.85, facing: -Math.PI / 2,   radius: 0.65, seat: false },
-  bulletin_board: { x: -1.05,z: -1.62, facing: Math.PI,        radius: 0.50, seat: false },
-  christmas_tree: { x: 1.35, z: -1.25, facing: -2.4,           radius: 0.65, seat: false },
+  coffee_table:   { x: -0.35,z: -1.00, facing: -Math.PI / 2,   radius: 0.50, seat: false },
+  bulletin_board: { x: -0.95,z: -1.78, facing: Math.PI,        radius: 0.45, seat: false },
+  christmas_tree: { x: 1.05, z: -0.78, facing: 2.43,           radius: 0.55, seat: false },
   doorway:        { x: 1.6,  z: 1.2,   facing: -2.2,           radius: 0.65, seat: false },
 });
 

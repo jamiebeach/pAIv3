@@ -24,10 +24,10 @@
 (defparameter *places*
   '(("home" . (("centre" 0.0d0 0.0d0) ("window" -1.2d0 -0.6d0) ("desk" 1.1d0 -0.4d0)
                ("chair" 0.9d0 0.6d0 :seat) ("shelf" -0.9d0 0.8d0)))
-    ("commons" . (("centre" 0.0d0 -0.95d0) ("worktable" 0.0d0 1.18d0 :seat)
-                  ("window" -1.4d0 0.8d0) ("bookshelf" 0.2d0 -1.45d0)
-                  ("couch" -1.60d0 -0.85d0 :seat) ("coffee_table" -0.95d0 -0.85d0)
-                  ("bulletin_board" -1.28d0 -1.55d0) ("christmas_tree" 1.35d0 -1.25d0)
+    ("commons" . (("centre" 0.0d0 -1.05d0) ("worktable" 0.0d0 1.18d0 :seat)
+                  ("window" -1.4d0 0.8d0) ("bookshelf" 0.2d0 -1.22d0)
+                  ("couch" -1.60d0 -0.85d0 :seat) ("coffee_table" -0.35d0 -1.00d0)
+                  ("bulletin_board" -0.95d0 -1.78d0) ("christmas_tree" 1.05d0 -0.78d0)
                   ("doorway" 1.6d0 1.2d0))))
   "Each place's named spots: (name x z [:seat]), metres on its floor.")
 
