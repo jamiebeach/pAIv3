@@ -29,6 +29,7 @@ import {
   findRoomPath,
   classifyAvatarTouchPart,
   diffRenderedStates,
+  isAvatarThinking,
 } from '../web/room-3d-core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -434,4 +435,17 @@ test('diffRenderedStates emits only on thresholded change (honest rendering, nev
 
   const html = fs.readFileSync(path.join(rootDir, 'web', 'room.html'), 'utf8');
   assert.ok(html.includes("call('rendered'"), 'room.html posts rendered pose updates to /api/room/rendered');
+});
+
+test('thought bubble appears only for thinking residents and constant head nameplates are removed', () => {
+  assert.equal(isAvatarThinking('aria', { thinking: true, activity: 'talking', posture: 'standing' }), true);
+  assert.equal(isAvatarThinking('aria', { thinking: false, activity: 'working', posture: 'reading' }), true);
+  assert.equal(isAvatarThinking('aria', { thinking: false, activity: 'idle', posture: 'thinking' }), true);
+  assert.equal(isAvatarThinking('aria', { thinking: false, activity: 'idle', posture: 'standing' }), false);
+  assert.equal(isAvatarThinking('operator', { thinking: true, activity: 'working' }), false, 'operator never shows thought bubble');
+
+  const js = fs.readFileSync(path.join(rootDir, 'web', 'room-3d.js'), 'utf8');
+  const html = fs.readFileSync(path.join(rootDir, 'web', 'room.html'), 'utf8');
+  assert.ok(js.includes('r3d-thought') && html.includes('.r3d-thought'), 'room UI defines and renders thought bubble');
+  assert.ok(!js.includes('r3d-badge'), 'constant head nameplate badges removed from room-3d.js');
 });

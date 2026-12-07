@@ -327,9 +327,14 @@ with private-tagged pieces stripped from wearing on this kernel's side."
                         (if (and (stringp w) (plusp (length w)))
                             w
                             (or (ignore-errors (setting kernel "avatar.wearing")) ""))))
-         (clean-wearing (filter-private-wearing kernel raw-wearing)))
+         (clean-wearing (filter-private-wearing kernel raw-wearing))
+         (thinking (and (ignore-errors
+                          (sql-value (kernel-db kernel)
+                                     "SELECT 1 FROM thoughts WHERE status IN ('queued','running') LIMIT 1"))
+                        t)))
     (obj "activity" (obj-get b "activity")
          "detail" (obj-get b "detail")
+         "thinking" (if thinking t :false)
          "place" (obj-get b "place")
          "spot" (obj-get b "spot")
          "x" (obj-get b "x")

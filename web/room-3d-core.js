@@ -904,3 +904,18 @@ export function diffRenderedStates(prevMap, currentList, { posThreshold = 0.08, 
   }
   return { changes, nextMap };
 }
+
+/**
+ * True when a resident avatar should display a floating thought bubble beside
+ * her head (never shown for the operator). Honors explicit body.thinking first,
+ * and falls back to working/unfinished activity or thinking/reading/writing
+ * posture so it works immediately before agent kernels restart.
+ */
+export function isAvatarThinking(memberId, body, operatorId = 'operator') {
+  if (!body || memberId === operatorId) return false;
+  if (body.thinking === true) return true;
+  const act = typeof body.activity === 'string' ? body.activity : '';
+  const pos = typeof body.posture === 'string' ? body.posture : '';
+  return act === 'working' || act === 'unfinished'
+    || pos === 'thinking' || pos === 'reading' || pos === 'writing';
+}

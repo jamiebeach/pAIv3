@@ -48,15 +48,35 @@
   .stage-wrap.hidden { display: none; }
   #room-canvas { width: 100%; height: 100%; display: block; touch-action: none; }
   #room-labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-  .r3d-badge {
+  .r3d-thought {
     position: absolute; left: 0; top: 0;
-    padding: 2px 9px; border-radius: 999px;
-    background: rgba(16, 20, 30, 0.84);
-    border: 1px solid rgba(148, 163, 184, 0.35);
-    color: #eef2f8; font-size: 12px; font-weight: 600; white-space: nowrap;
-    transition: border-color .2s, box-shadow .2s;
+    display: none; align-items: center; gap: 4px;
+    padding: 6px 11px; border-radius: 999px;
+    background: rgba(246, 248, 255, 0.92);
+    border: 1px solid rgba(148, 163, 184, 0.45);
+    box-shadow: 0 4px 14px rgba(10, 14, 24, 0.32);
+    pointer-events: none;
   }
-  .r3d-badge.speaking { border-color: var(--accent); box-shadow: 0 0 12px rgba(122, 162, 255, 0.55); }
+  .r3d-thought::before,
+  .r3d-thought::after {
+    content: ''; position: absolute; border-radius: 50%;
+    background: rgba(246, 248, 255, 0.90);
+    border: 1px solid rgba(148, 163, 184, 0.42);
+    box-shadow: 0 2px 6px rgba(10, 14, 24, 0.22);
+  }
+  .r3d-thought::before { width: 8px; height: 8px; left: 3px; bottom: -7px; }
+  .r3d-thought::after { width: 5px; height: 5px; left: -3px; bottom: -13px; }
+  .r3d-thought span {
+    width: 5px; height: 5px; border-radius: 50%;
+    background: #475569; display: block;
+    animation: r3d-think-dot 1.35s ease-in-out infinite;
+  }
+  .r3d-thought span:nth-child(2) { animation-delay: 0.2s; }
+  .r3d-thought span:nth-child(3) { animation-delay: 0.4s; }
+  @keyframes r3d-think-dot {
+    0%, 60%, 100% { opacity: 0.32; transform: translateY(0); }
+    30% { opacity: 1; transform: translateY(-2px); }
+  }
 
   /* Floating transparent top bar (also hosts app-shell.js menu button in .btns) */
   #room-topbar {

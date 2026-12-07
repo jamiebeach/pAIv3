@@ -34,6 +34,7 @@ import {
   findRoomPath,
   classifyAvatarTouchPart,
   diffRenderedStates,
+  isAvatarThinking,
 } from './room-3d-core.js';
 
 const IDLE_CLIPS = [
@@ -906,7 +907,8 @@ export class RoomStage {
         entry.faceName = typeof body.face === 'string' ? body.face : 'neutral';
         entry.faceStrength = Number.isFinite(body.strength) ? body.strength : 0;
         entry.gazeTarget = typeof body.gaze === 'string' ? body.gaze : null;
-        if (entry.badgeEl) entry.badgeEl.textContent = entry.name;
+        entry.thinking = isAvatarThinking(id, body, this.operatorId);
+        if (entry.thoughtEl) entry.thoughtEl.setAttribute('aria-label', `${entry.name} is thinking`);
       }
 
       // Refresh live wearing.json + perform_n without rejoin (~1s live outfit update).
@@ -921,12 +923,13 @@ export class RoomStage {
   }
 
   _createEntry(memberId, name, anchor, body) {
-    let badgeEl = null;
-    if (this.labelsEl && typeof document !== 'undefined') {
-      badgeEl = document.createElement('div');
-      badgeEl.className = 'r3d-badge';
-      badgeEl.textContent = name;
-      this.labelsEl.appendChild(badgeEl);
+    let thoughtEl = null;
+    if (this.labelsEl && typeof document !== 'undefined' && memberId !== this.operatorId) {
+      thoughtEl = document.createElement('div');
+      thoughtEl.className = 'r3d-thought';
+      thoughtEl.setAttribute('aria-label', `${name} is thinking`);
+      thoughtEl.innerHTML = '<span></span><span></span><span></span>';
+      this.labelsEl.appendChild(thoughtEl);
     }
     const seated = (memberId === this.operatorId)
       ? body.posture === 'sitting'
@@ -973,7 +976,8 @@ export class RoomStage {
       blinkUntil: 0,
       speakUntil: 0,
       mouth: 0,
-      badgeEl,
+      thinking: isAvatarThinking(memberId, body, this.operatorId),
+      thoughtEl,
       // Wardrobe atomic-swap state
       wearingInitialized: false,
       wearingFetching: false,
@@ -1354,14 +1358,6 @@ export class RoomStage {
     if (!entry) return;
     const ms = Math.max(1400, Math.min(8000, (String(text).length || 20) * 55));
     entry.speakUntil = performance.now() + ms;
-    if (entry.badgeEl) {
-      entry.badgeEl.classList.add('speaking');
-      setTimeout(() => {
-        if (entry.badgeEl && performance.now() >= entry.speakUntil - 50) {
-          entry.badgeEl.classList.remove('speaking');
-        }
-      }, ms);
-    }
   }
 
   focusAvatar(memberId) {
@@ -1550,8 +1546,8 @@ export class RoomStage {
     if (entry.vrm && entry.vrm.scene) {
       this.scene.remove(entry.vrm.scene);
     }
-    if (entry.badgeEl && entry.badgeEl.parentNode) {
-      entry.badgeEl.parentNode.removeChild(entry.badgeEl);
+    if (entry.thoughtEl && entry.thoughtEl.parentNode) {
+      entry.thoughtEl.parentNode.removeChild(entry.thoughtEl);
     }
     this.avatars.delete(memberId);
     this._lastRenderedStates.delete(memberId);
@@ -1663,7 +1659,7 @@ export class RoomStage {
       this.camera.fov = 66;
       this.camera.updateProjectionMatrix();
       if (entry.vrm && entry.vrm.scene) entry.vrm.scene.visible = false;
-      if (entry.badgeEl) entry.badgeEl.style.display = 'none';
+      if (entry.thoughtEl) entry.thoughtEl.style.display = 'none';
       if (this._walkMarker) this._walkMarker.visible = false;
     } else {
       this.firstPerson = false;
@@ -1928,23 +1924,24 @@ export class RoomStage {
 
       entry.vrm.update(dt);
 
-      // Project floating name badge above avatar's head (hidden for self in 1st-person)
-      if (entry.badgeEl && rect.width > 0 && rect.height > 0) {
-        if (this.firstPerson && entry.memberId === this.operatorId) {
-          entry.badgeEl.style.display = 'none';
+      // Project floating thought bubble beside/above head ONLY while thinking
+      // (no constant nameplate over heads).
+      if (entry.thoughtEl && rect.width > 0 && rect.height > 0) {
+        if (!entry.thinking || (this.firstPerson && entry.memberId === this.operatorId)) {
+          entry.thoughtEl.style.display = 'none';
         } else {
           const head = entry.vrm.humanoid && entry.vrm.humanoid.getNormalizedBoneNode('head');
           if (head) head.getWorldPosition(_tmpV);
           else _tmpV.set(root.position.x, root.position.y + 1.65, root.position.z);
-          _tmpV.y += 0.26;
+          _tmpV.y += 0.24;
           _tmpV.project(this.camera);
           if (_tmpV.z < 1) {
             const sx = (_tmpV.x * 0.5 + 0.5) * rect.width;
             const sy = (-_tmpV.y * 0.5 + 0.5) * rect.height;
-            entry.badgeEl.style.display = 'block';
-            entry.badgeEl.style.transform = `translate(${Math.round(sx)}px, ${Math.round(sy)}px) translate(-50%, -100%)`;
+            entry.thoughtEl.style.display = 'inline-flex';
+            entry.thoughtEl.style.transform = `translate(${Math.round(sx + 18)}px, ${Math.round(sy - 8)}px) translate(0, -100%)`;
           } else {
-            entry.badgeEl.style.display = 'none';
+            entry.thoughtEl.style.display = 'none';
           }
         }
       }
