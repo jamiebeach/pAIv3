@@ -54,9 +54,12 @@ copy_source() {
   # only what changed. docs/ goes too, its Markdown only (~0.5 MB), so an
   # agent can read the designs about her with the source tool (Aria,
   # 2026-12-05: she could not read docs/design/one-loop.md, written for her).
-  tar cf - pai-v3.asd pai-v3-maintenance.asd src web $(find docs -name '*.md') \
+  # tests/ goes as code only (~1.3 MB; no fixtures), so an agent can read the
+  # test a claim rests on (Angel, 2026-12-06: she could not find the test a fix
+  # was pinned by).
+  tar cf - pai-v3.asd pai-v3-maintenance.asd src web $(find docs -name '*.md') $(find tests -maxdepth 1 -name '*.lisp' -o -maxdepth 1 -name '*.mjs') \
     | docker run --rm -i -v "$volume:/home/pai" --entrypoint sh "$image" \
-        -c 'mkdir -p /home/pai/v3 && rm -rf /home/pai/v3/src /home/pai/v3/web /home/pai/v3/docs && tar xf - -C /home/pai/v3'
+        -c 'mkdir -p /home/pai/v3 && rm -rf /home/pai/v3/src /home/pai/v3/web /home/pai/v3/docs /home/pai/v3/tests && tar xf - -C /home/pai/v3'
 }
 
 wait_up() {

@@ -12,7 +12,7 @@
 
 (defparameter *source-read-lines* 400 "Most lines one read returns.")
 (defparameter *source-search-hits* 60 "Most matches one search returns.")
-(defparameter *source-types* '("lisp" "asd" "md" "html" "js" "sh" "py" "json" "txt"))
+(defparameter *source-types* '("lisp" "asd" "md" "html" "js" "mjs" "sh" "py" "json" "txt"))
 
 (defun %source-root (kernel)
   (let ((dir (setting kernel "dev.source_dir")))
