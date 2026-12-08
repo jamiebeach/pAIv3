@@ -144,7 +144,8 @@
                  (:file "continuity")
                  (:file "reading")
                  (:file "pwa")
-                 (:file "loop")))
+                 (:file "loop")
+                 (:file "loop-feeders")))
    (:module "src/recall"
     :serial t
     :components ((:file "package")

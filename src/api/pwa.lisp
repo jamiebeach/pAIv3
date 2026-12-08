@@ -1268,8 +1268,9 @@ check ran can be read from inside."
                                                                             origin)))
                                        (merged (and (equal "voice" (obj-get b "mode")) (null images)
                                                     (ignore-errors (%continue-voice-turn agent k))))
-                                       (thought (request-thought k "responding" "The operator spoke."
-                                                                 :channel "web" :source-event-id (event-id turn)))
+                                       (thought (unless (and (fboundp 'loop-owns-p) (funcall 'loop-owns-p k "chat"))
+                                                  (request-thought k "responding" "The operator spoke."
+                                                                   :channel "web" :source-event-id (event-id turn))))
                                        (acute (when urgent
                                                 (pai-v3.mind::raise-acute
                                                  k "operator_urgent"

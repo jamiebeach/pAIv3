@@ -237,8 +237,9 @@ for native clients that send it as a bearer token."
                     (turn (receive-turn k :channel channel :audience "operator" :speaker (setting k "operator.name")
                                           :text (obj-get b "text" "")
                                           :origin (progn (setf (gethash "channel" origin) channel) origin)))
-                    (thought (request-thought k "responding" "The operator spoke."
-                                              :channel channel :source-event-id (event-id turn))))
+                    (thought (unless (and (fboundp 'loop-owns-p) (funcall 'loop-owns-p k "chat"))
+                               (request-thought k "responding" "The operator spoke."
+                                                :channel channel :source-event-id (event-id turn)))))
                (reply 202 (obj "turn_id" (event-id turn) "thought_id" thought)))))
 
           ((and (eq method :post) (search "/v1/thoughts/" path) (search "/interrupt" path))

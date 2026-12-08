@@ -618,6 +618,8 @@ comes first, then, with none of those, rumination. Returns the thought id, or NI
   (%park-spent-work kernel)
   (%rotate kernel)
   (ignore-errors (%close-orphans kernel))
+  (when (eq t (ignore-errors (setting kernel "loop.quiet")))
+    (return-from quiet-tick (values nil "owned-by-loop")))
   (let ((db (kernel-db kernel)))
     (flet ((no (why) (return-from quiet-tick (values nil why))))
       (unless (eq t (setting kernel "quiet.enabled")) (no "off"))
