@@ -811,7 +811,7 @@ never writes the ledger or calls a model."
 ;; quiet — a thank-you needs no reply" was said aloud, several times). Only
 ;; that opening, so a reply that merely mentions quiet is still said.
 (defparameter +quiet-narration+
-  "^\\W*(i'?m |i am |i'?ll |i will |choosing to |i'?d rather )?(stay(ing)? quiet|keep(ing)? quiet|stay(ing)? silent)\\b\\W*")
+  "^\\W*((i'?m |i am |i'?ll |i will |choosing to |i'?d rather )?(stay(ing)? quiet|keep(ing)? quiet|stay(ing)? silent)\\b|(quiet|silent)\\s*[:—–-])\\W*")
 
 (defun %quiet-narration (text)
   "The reason, or \"\", when TEXT only says it is staying quiet; else NIL."
