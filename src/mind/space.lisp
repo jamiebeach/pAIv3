@@ -844,13 +844,22 @@ If stay_quiet was called on this thought, suppresses speech and returns
 records reply.delivered under the room audience."
   (let* ((tid (getf thought :id))
          (trimmed (string-trim '(#\Space #\Newline #\Tab) (strip-turn-time-echo (or text ""))))
-         (quiet (and (plusp (length trimmed)) (%quiet-narration trimmed))))
+         (struct-silent (multiple-value-list (parse-structured-silence trimmed)))
+         (quiet (and (not (first struct-silent))
+                     (plusp (length trimmed))
+                     (%quiet-narration trimmed))))
     (cond
       ((room-quiet-p kernel tid) "stayed-quiet")
       ((zerop (length trimmed)) "concluded")
       ;; Already said with say_in_room: the final text is its wrap-up, not more
       ;; speech (Specter said the same thing twice in one thought, 2026-11-28).
       ((%said-in-room-p kernel tid) "concluded")
+      ;; Structured silence sentinel [[SILENT: reason]] (bead v3-tbj):
+      ((first struct-silent)
+       (let ((why (second struct-silent)))
+         (%record-quiet-decision kernel tid (getf thought :audience) "stayed-quiet"
+                                 (if (plusp (length why)) why "chose not to speak") nil)
+         "stayed-quiet"))
       (quiet
        (%record-quiet-decision kernel tid (getf thought :audience) "stayed-quiet"
                                (if (plusp (length quiet)) quiet "chose not to speak") nil)

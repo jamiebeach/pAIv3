@@ -113,7 +113,9 @@ For an operator need worth returning to, use carry (what it is, why it matters, 
 
 (defun pause-quiet-p (text)
   (let ((s (string-trim '(#\Space #\Newline #\Tab #\. #\") (or text ""))))
-    (or (zerop (length s)) (string-equal s +pause-quiet+))))
+    (or (zerop (length s))
+        (string-equal s +pause-quiet+)
+        (and (parse-structured-silence text) t))))
 
 (defun %pause-seconds (kernel reply-id)
   "The pause before speaking first after reply REPLY-ID: fixed per reply."

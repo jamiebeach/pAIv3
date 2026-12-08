@@ -6,7 +6,7 @@
    ;; tokens
    #:estimate-tokens #:*chars-per-token*
    ;; dialogue
-   #:receive-turn #:deliver-reply #:post-notice #:recent-dialogue
+   #:receive-turn #:deliver-reply #:post-notice #:recent-dialogue #:parse-structured-silence
    #:dialogue-row-text #:dialogue-row-tokens #:dialogue-row-event-id
    #:dialogue-row-speaker #:dialogue-row-channel
    ;; provider

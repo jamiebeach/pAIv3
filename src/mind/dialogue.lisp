@@ -159,6 +159,28 @@ channel adapter; it is stored, never inferred from TEXT."
 (defparameter +turn-time-echo-fragment+
   "\\s*·\\s*(Sun|Mon|Tue|Wed|Thu|Fri|Sat)\\s+[0-9][^\\n]{0,60}$")
 
+(defparameter +structured-silence-scanner+
+  (cl-ppcre:create-scanner "^\\s*\\[\\[(?:SILENT|QUIET)(?:\\s*:\\s*([^\\]]*))?\\]\\]\\s*"
+                           :case-insensitive-mode t)
+  "Place-agnostic structured silence sentinel: [[SILENT]] or [[SILENT: reason]]
+(also accepts [[QUIET]] / [[QUIET: reason]]). Bead v3-tbj.")
+
+(defun parse-structured-silence (text)
+  "Return (values T reason) when TEXT opens with the structured silence sentinel
+[[SILENT]] / [[SILENT: reason]]; otherwise (values NIL NIL). Never matches
+ordinary prose."
+  (when (stringp text)
+    (multiple-value-bind (start end reg-starts reg-ends)
+        (cl-ppcre:scan +structured-silence-scanner+ text)
+      (declare (ignore end))
+      (when start
+        (let* ((rs (and (plusp (length reg-starts)) (aref reg-starts 0)))
+               (re (and (plusp (length reg-ends)) (aref reg-ends 0)))
+               (reason (if (and rs re)
+                           (string-trim '(#\Space #\Newline #\Tab) (subseq text rs re))
+                           "")))
+          (values t reason))))))
+
 (defun strip-turn-time-echo (text)
   "TEXT without copied stamps at its end, however many and however mangled."
   (if (not (stringp text))

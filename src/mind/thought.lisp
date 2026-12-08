@@ -1169,8 +1169,11 @@ called when a responding room-audience thought finishes answering (space.lisp)."
                (equal "responding" (getf thought :origin))
                *room-answer-hook*)
       (setf room-outcome (funcall *room-answer-hook* kernel thought text)))
-    ;; A pause turn that chose silence says nothing (initiative.lisp, v3-zh8).
-    (when (and (direct-reply-p thought) (pause-thought-p thought) (pause-quiet-p text))
+    ;; A pause turn that chose silence, or any reply opening with [[SILENT...]],
+    ;; says nothing aloud across any place (bead v3-tbj).
+    (when (and (direct-reply-p thought)
+               (or (and (pause-thought-p thought) (pause-quiet-p text))
+                   (parse-structured-silence text)))
       (setf room-outcome "stayed-quiet"))
     ;; Words already said with a tool call are not said again as the answer.
     (when (and (direct-reply-p thought) (not (equal room-outcome "stayed-quiet"))
