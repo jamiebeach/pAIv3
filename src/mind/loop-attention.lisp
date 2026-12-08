@@ -68,30 +68,35 @@
   "Agent id -> hash-table (coalesce-key -> universal time last settled). Bounded.")
 (defparameter +attention-settled-max+ 64)
 
-(defun record-attention-settled (kernel key &key (now (now)))
-  "Record that a turn for COALESCE-KEY settled at NOW (bounded RAM scratch)."
+(defun record-attention-settled (kernel key &key (now (now)) watermark)
+  "Record that a turn for COALESCE-KEY settled at NOW, having already seen
+candidates up through WATERMARK (defaults to NIL; bounded RAM scratch)."
   (when (and kernel (stringp key) (plusp (length key)))
     (let ((aid (kernel-agent-id kernel)))
       (bt:with-lock-held (*attention-settled-lock*)
         (let ((ht (or (gethash aid *attention-settled*)
                       (setf (gethash aid *attention-settled*) (make-hash-table :test #'equal)))))
-          (setf (gethash key ht) now)
+          (setf (gethash key ht) (cons now watermark))
           (when (> (hash-table-count ht) +attention-settled-max+)
             (let ((oldest-k nil) (oldest-t nil))
               (maphash (lambda (k v)
-                         (when (or (null oldest-t) (< v oldest-t))
-                           (setf oldest-k k oldest-t v)))
+                         (let ((ts (if (consp v) (car v) v)))
+                           (when (or (null oldest-t) (< ts oldest-t))
+                             (setf oldest-k k oldest-t ts))))
                        ht)
               (when oldest-k (remhash oldest-k ht)))))))))
 
 (defun attention-last-settled (kernel key &optional settled-map)
-  "Return the universal time COALESCE-KEY last settled, or NIL."
+  "Return (values settled-at watermark) for COALESCE-KEY, or (values NIL NIL)."
   (when (and (stringp key) (plusp (length key)))
-    (or (and (hash-table-p settled-map) (gethash key settled-map))
-        (when kernel
-          (bt:with-lock-held (*attention-settled-lock*)
-            (let ((ht (gethash (kernel-agent-id kernel) *attention-settled*)))
-              (and ht (gethash key ht))))))))
+    (let ((raw (or (and (hash-table-p settled-map) (gethash key settled-map))
+                   (when kernel
+                     (bt:with-lock-held (*attention-settled-lock*)
+                       (let ((ht (gethash (kernel-agent-id kernel) *attention-settled*)))
+                         (and ht (gethash key ht))))))))
+      (cond ((consp raw) (values (car raw) (cdr raw)))
+            ((integerp raw) (values raw nil))
+            (t (values nil nil))))))
 
 (defun attention-reset-settled (kernel)
   "Clear settle timestamps for KERNEL (tests)."
@@ -257,22 +262,31 @@ one representative per key, attaching absorbed siblings to the representative."
              groups)
     (nconc ungrouped out)))
 
-(defun attention-absorb-siblings (kernel winner)
-  "Invoke on-absorb-fn for every candidate coalesced into WINNER."
-  (when (focus-candidate-p winner)
-    (dolist (sib (focus-candidate-absorbed winner))
+(defun attention-absorb-list (kernel candidates)
+  "Invoke on-absorb-fn for every focus-candidate in CANDIDATES."
+  (dolist (sib candidates)
+    (when (focus-candidate-p sib)
       (let ((fn (focus-candidate-on-absorb-fn sib)))
         (when fn
           (ignore-errors (funcall fn kernel sib)))))))
 
+(defun attention-absorb-siblings (kernel winner)
+  "Invoke on-absorb-fn for every candidate coalesced into WINNER."
+  (when (focus-candidate-p winner)
+    (attention-absorb-list kernel (focus-candidate-absorbed winner))))
+
 (defun attention-choose (candidates now &key (policies *focus-policies*) in-flight-groups settled-map kernel)
   "Pure single decision point over generic focus-candidates.
 Enforces deadlines, not-before, concurrency groups, settle cooldowns,
-per-key coalescing, and declarative policy budgets without any domain knowledge.
-Returns (values chosen deferred-list) where CHOSEN is the winning focus-candidate
-(or NIL) and DEFERRED-LIST is a list of plists (:id :policy :reason :since :waited-s)."
+watermark absorption, per-key coalescing, and declarative policy budgets
+without any domain knowledge.
+Returns (values chosen deferred-list covered-list) where CHOSEN is the winning
+focus-candidate (or NIL), DEFERRED-LIST is a list of plists
+(:id :policy :reason :since :waited-s), and COVERED-LIST holds candidates
+already covered by a completed turn's watermark (for on-absorb-fn cleanup)."
   (let ((eligible '())
         (cooldown-deferred '())
+        (covered '())
         (deferred '()))
     (flet ((defer (c reason)
              (let ((sub (or (focus-candidate-submitted-at c) now)))
@@ -294,16 +308,27 @@ Returns (values chosen deferred-list) where CHOSEN is the winning focus-candidat
             ((and (integerp (focus-candidate-not-before c))
                   (> (focus-candidate-not-before c) now))
              (defer c "not-before"))
+            ((let* ((ck (focus-candidate-coalesce-key c))
+                    (sub (focus-candidate-submitted-at c)))
+               (when (and (stringp ck) (plusp (length ck)) (integerp sub))
+                 (multiple-value-bind (settled-at watermark)
+                     (attention-last-settled kernel ck settled-map)
+                   (declare (ignore settled-at))
+                   (and (integerp watermark) (<= sub watermark)))))
+             (push c covered)
+             (defer c (format nil "already-covered:~a" (focus-candidate-coalesce-key c))))
             ((let ((grp (focus-policy-concurrency-group pol)))
                (and grp (>= (%in-flight-count grp in-flight-groups pol kernel)
                             (focus-policy-max-concurrent pol))))
              (defer c (format nil "concurrency-busy:~a" (focus-policy-concurrency-group pol))))
             ((let* ((cd (focus-policy-settle-cooldown-s pol))
-                    (ck (focus-candidate-coalesce-key c))
-                    (last-t (and (integerp cd) (plusp cd)
-                                 (not (focus-candidate-bypass-cooldown-p c))
-                                 (attention-last-settled kernel ck settled-map))))
-               (and (integerp last-t) (< now (+ last-t cd))))
+                    (ck (focus-candidate-coalesce-key c)))
+               (when (and (integerp cd) (plusp cd)
+                          (not (focus-candidate-bypass-cooldown-p c)))
+                 (multiple-value-bind (last-t watermark)
+                     (attention-last-settled kernel ck settled-map)
+                   (declare (ignore watermark))
+                   (and (integerp last-t) (< now (+ last-t cd))))))
              (push c cooldown-deferred)
              (defer c (format nil "settle-cooldown:~a" (focus-candidate-coalesce-key c))))
             (t
@@ -312,7 +337,7 @@ Returns (values chosen deferred-list) where CHOSEN is the winning focus-candidat
                    (push (cons c pol) eligible)
                    (defer c (or why "budget"))))))))
       (if (null eligible)
-          (values nil (nreverse deferred))
+          (values nil (nreverse deferred) (nreverse covered))
           (let* ((coalesced (%coalesce-eligible eligible #'defer))
                  (sorted (sort coalesced (lambda (x y) (%candidate-better-p (car x) (cdr x) (car y) (cdr y)))))
                  (winner (caar sorted))
@@ -325,7 +350,7 @@ Returns (values chosen deferred-list) where CHOSEN is the winning focus-candidat
                   (push cd-cand (focus-candidate-absorbed winner)))))
             (dolist (loser (rest sorted))
               (defer (car loser) "outranked"))
-            (values winner (nreverse deferred)))))))
+            (values winner (nreverse deferred) (nreverse covered)))))))
 
 (defun record-attention-deferred (kernel deferred)
   "Store latest deferred candidates for observability (RAM scratch, bounded)."

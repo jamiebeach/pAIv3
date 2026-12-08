@@ -131,8 +131,10 @@ Returns how many percepts were drained."
       (ignore-errors (pai-v3.mind:situation-ingest kernel p nil :now now-s)))
     (ignore-errors (pai-v3.mind:situation-tick kernel :now now-s))
     (let ((candidates (pai-v3.mind:collect-focus-candidates kernel :now now-s)))
-      (multiple-value-bind (chosen deferred)
+      (multiple-value-bind (chosen deferred covered)
           (pai-v3.mind:attention-choose candidates now-s :kernel kernel)
+        (when covered
+          (pai-v3.mind:attention-absorb-list kernel covered))
         (cond
           ((and chosen (loop-owns-p kernel "stream"))
            (%loop-dispatch-stream kernel chosen deferred now-s))

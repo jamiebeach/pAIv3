@@ -74,6 +74,7 @@
   (preemption-policy :allow)
   (state :running)                      ; :running | :preempting
   (started-at 0 :type integer)
+  (context-built-at nil)
   (steer-notes nil)                     ; bounded queue of pending steer notes
   (preempt-reason nil)
   (preempt-requested-at nil)
@@ -179,6 +180,16 @@ Increments generation so any stale callback from a prior focus is ignored."
           (setf (stream-focus-thought-id active) thought-id)
           t)))))
 
+(defun stream-note-context-built (kernel thought-id &key (now (now)))
+  "Record when THOUGHT-ID's context frame was built so watermark absorption
+covers items already in view without absorbing lines that arrive later."
+  (when (and kernel (integerp thought-id))
+    (bt:with-lock-held (*stream-lock*)
+      (let ((active (getf (%stream-entry-locked (kernel-agent-id kernel)) :active)))
+        (when (and active (eql (stream-focus-thought-id active) thought-id))
+          (setf (stream-focus-context-built-at active) now)
+          t)))))
+
 (defun stream-steer (kernel note &key generation)
   "Queue a step-boundary steer NOTE onto KERNEL's active focus.
 Returns T if queued, NIL if idle or GENERATION does not match."
@@ -269,7 +280,8 @@ loop. Returns (values bookmark-obj pending-replacement)."
 Checks GENERATION (and FOCUS-ID or THOUGHT-ID) so a stale completion from a
 preempted focus can never clear or corrupt the focus that replaced it."
   (let ((cleared nil)
-        (settled-key nil))
+        (settled-key nil)
+        (watermark nil))
     (bt:with-lock-held (*stream-lock*)
       (let* ((entry (%stream-entry-locked (kernel-agent-id kernel)))
              (active (getf entry :active)))
@@ -278,10 +290,13 @@ preempted focus can never clear or corrupt the focus that replaced it."
                    (or (and focus-id (equal focus-id (stream-focus-id active)))
                        (and thought-id (eql thought-id (stream-focus-thought-id active)))))
           (setf settled-key (stream-focus-coalesce-key active)
+                watermark (or (stream-focus-context-built-at active)
+                              (and (stream-focus-thought-id active)
+                                   (stream-focus-started-at active)))
                 (getf entry :active) nil
                 cleared t))))
     (when (and cleared settled-key)
-      (record-attention-settled kernel settled-key))
+      (record-attention-settled kernel settled-key :watermark watermark))
     (when (and cleared *stream-wake-hook*)
       (ignore-errors (funcall *stream-wake-hook*)))
     cleared))
@@ -331,3 +346,7 @@ preempted focus can never clear or corrupt the focus that replaced it."
       (lambda (kernel thought type)
         (declare (ignore type))
         (stream-complete kernel :thought-id (getf thought :id))))
+
+(setf *stream-context-built-hook*
+      (lambda (kernel thought)
+        (stream-note-context-built kernel (getf thought :id))))

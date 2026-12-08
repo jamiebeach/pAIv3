@@ -53,18 +53,18 @@
    #:focus-candidate #:make-focus-candidate #:focus-candidate-id #:focus-candidate-policy-ref
    #:focus-candidate-resume-ref #:focus-candidate-coalesce-key #:focus-candidate-absorbed #:focus-candidate-execute-fn
    #:register-candidate-source #:unregister-candidate-source #:define-candidate-source
-   #:collect-focus-candidates #:attention-choose #:attention-absorb-siblings
+   #:collect-focus-candidates #:attention-choose #:attention-absorb-list #:attention-absorb-siblings
    #:record-attention-settled #:attention-last-settled #:attention-reset-settled
    #:record-attention-deferred #:attention-deferred-report
    ;; single System-2 stream (loop-stream.lisp, one-loop stage 3)
    #:stream-focus #:make-stream-focus #:stream-focus-id #:stream-focus-generation #:stream-focus-policy-ref
    #:stream-focus-candidate-id #:stream-focus-resume-ref #:stream-focus-thought-id
    #:stream-focus-state #:stream-focus-priority #:stream-focus-steer-notes
-   #:stream-decide #:stream-current #:stream-start #:stream-attach-thought
+   #:stream-decide #:stream-current #:stream-start #:stream-attach-thought #:stream-note-context-built
    #:stream-steer #:stream-pop-steer-notes #:stream-request-preempt
    #:stream-preempt-pending-p #:stream-ack-preempt #:stream-complete
    #:stream-paused-bookmarks #:stream-mark-bookmark-resumed #:stream-reset
-   #:*stream-wake-hook* #:*stream-preempt-check-hook* #:*stream-steer-notes-hook* #:*stream-concluded-hook*
+   #:*stream-wake-hook* #:*stream-preempt-check-hook* #:*stream-steer-notes-hook* #:*stream-concluded-hook* #:*stream-context-built-hook*
    ;; body state (body.lisp)
    #:*places* #:make-body-anchor #:body-at #:body-anchor-of #:body-now #:note-body #:set-body-pose #:body-words
    #:filter-private-wearing #:public-body-state

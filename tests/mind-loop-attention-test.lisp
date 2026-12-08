@@ -234,4 +234,40 @@
         (is (and chosen (equal "peer-1" (focus-candidate-id chosen)))
             "peer candidate becomes eligible once settle-cooldown elapses")))))
 
+(deftest attention-choose-absorbs-candidates-covered-by-watermark
+  (with-temp-kernel (k :agent-id "attn-watermark-test")
+    (attention-reset-settled k)
+    (let* ((t0 3980000000)
+           (absorbed-ids '())
+           (p-talk (make-focus-policy :name "synth-talk" :priority 80 :settle-cooldown-s 4))
+           (pmap (%synth-policy-map p-talk))
+           (c-old (make-focus-candidate :id "seen-in-ctx" :policy-ref "synth-talk"
+                                        :coalesce-key "place:thread-1"
+                                        :bypass-cooldown-p t
+                                        :submitted-at (+ t0 1)
+                                        :on-absorb-fn (lambda (kern sib)
+                                                        (declare (ignore kern))
+                                                        (push (focus-candidate-id sib) absorbed-ids))))
+           (c-new (make-focus-candidate :id "after-ctx" :policy-ref "synth-talk"
+                                        :coalesce-key "place:thread-1"
+                                        :bypass-cooldown-p t
+                                        :submitted-at (+ t0 5))))
+      ;; Turn finished at t0 + 6, having built its context at t0 + 2.
+      (record-attention-settled k "place:thread-1" :now (+ t0 6) :watermark (+ t0 2))
+      (multiple-value-bind (chosen deferred covered)
+          (attention-choose (list c-old) (+ t0 6) :policies pmap :kernel k)
+        (is (null chosen) "candidate already in context at watermark never spawns a duplicate turn")
+        (is (= 1 (length covered)) "covered candidate returned for cleanup")
+        (is (equal "already-covered:place:thread-1" (getf (first deferred) :reason)))
+        (attention-absorb-list k covered)
+        (is (member "seen-in-ctx" absorbed-ids :test #'equal)
+            "on-absorb-fn clears covered candidate"))
+      ;; A line arriving AFTER context watermark (+ t0 5 > + t0 2) still runs.
+      (multiple-value-bind (chosen deferred covered)
+          (attention-choose (list c-new) (+ t0 6) :policies pmap :kernel k)
+        (declare (ignore deferred))
+        (is (and chosen (equal "after-ctx" (focus-candidate-id chosen)))
+            "candidate arriving after watermark is not absorbed")
+        (is (null covered) "post-watermark candidate is not in covered list")))))
+
 (run-suite "mind-loop-attention")

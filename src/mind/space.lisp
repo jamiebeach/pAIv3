@@ -855,6 +855,12 @@ records reply.delivered under the room audience."
        (%record-quiet-decision kernel tid (getf thought :audience) "stayed-quiet"
                                (if (plusp (length quiet)) quiet "chose not to speak") nil)
        "stayed-quiet")
+      ;; Fail closed: if a room reply STILL narrates its own turn/thought after
+      ;; nudging, suppress speech instead of leaking internal monologue aloud.
+      ((cl-ppcre:scan +room-self-report+ trimmed)
+       (%record-quiet-decision kernel tid (getf thought :audience) "stayed-quiet"
+                               "suppressed internal turn self-report" nil)
+       "stayed-quiet")
       (t
        (multiple-value-bind (res err) (%say-to-room kernel thought trimmed)
          (cond

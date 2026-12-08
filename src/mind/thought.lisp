@@ -581,7 +581,7 @@ talk (Specter, 2026-12-01)."
   "This is said aloud in the shared room, and it reads as a note about your own turn (what this turn did or didn't do, or why), not something you would say to them. That reply has not been said. Write what you would actually say to the people in the room, or call stay_quiet if there is nothing to say. Do not mention the change.")
 
 (defparameter +room-self-report+
-  "(?i)\\b(this turn|this thought|nothing (was|got) done|no action (was )?taken|nothing to (do|action) (here|this turn))\\b"
+  "(?i)\\b(this turn|this thought|the quiet turn|nothing (was|got) done|no action (was )?taken|nothing to (do|action) (here|this turn)|nothing further is owed)\\b"
   "A room reply that talks about her own turn rather than to the room (the operator,
 2026-11-30: 'Nothing was done this turn, and rightly so ...' was said aloud).")
 
@@ -1193,6 +1193,9 @@ called when a responding room-audience thought finishes answering (space.lisp)."
 
 (defun %frames-bytes () (loop for v being the hash-values of *frames* sum (second v)))
 
+(defvar *stream-context-built-hook* nil
+  "(lambda (kernel thought)) or NIL: records when a top-level thought's context frame was built (one-loop stage 3).")
+
 (defun thought-frame (kernel thought tools-text)
   "THOUGHT's frame: built once, the same on every call while its tools are."
   (let ((id (cons kernel (getf thought :id))) (key (sxhash (or tools-text ""))))
@@ -1203,6 +1206,8 @@ called when a responding room-audience thought finishes answering (space.lisp)."
               (fourth held))))
         (let* ((frame (funcall *assemble-thought-context* kernel thought tools-text))
                (bytes (reduce #'+ frame :key (lambda (m) (let ((c (obj-get m "content"))) (if (stringp c) (length c) 0))))))
+          (when (and *stream-context-built-hook* (null (getf thought :parent-id)))
+            (ignore-errors (funcall *stream-context-built-hook* kernel thought)))
           (bt:with-lock-held (*frames-lock*)
             (setf (gethash id *frames*) (list key bytes (get-universal-time) frame))
             ;; Over budget: the least recently used frames go first.
