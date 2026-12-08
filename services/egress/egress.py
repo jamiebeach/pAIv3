@@ -333,6 +333,43 @@ async def pipe(src, dst, counter, key):
             pass
 
 
+def upstream_proxy_addr():
+    """Optional upstream HTTP proxy (host, port) for non-pinned public traffic
+    (e.g. a Gluetun VPN sidecar), from config 'upstream_proxy' or env
+    EGRESS_UPSTREAM_PROXY. Returns None when disabled."""
+    raw = os.environ.get("EGRESS_UPSTREAM_PROXY") or config.get("upstream_proxy") or ""
+    raw = raw.strip()
+    if not raw:
+        return None
+    u = urllib.parse.urlsplit(raw if "://" in raw else "http://" + raw)
+    if not u.hostname:
+        return None
+    return (u.hostname, u.port or 8888)
+
+
+async def open_via_upstream(proxy_host, proxy_port, target_host, target_port, timeout=15):
+    """Open a TCP tunnel to TARGET_HOST:TARGET_PORT through HTTP CONNECT on the
+    upstream proxy. Fails closed (raises OSError) if the proxy refuses or drops."""
+    r, w = await asyncio.wait_for(asyncio.open_connection(proxy_host, proxy_port), timeout)
+    try:
+        dest = f"[{target_host}]:{target_port}" if ":" in target_host else f"{target_host}:{target_port}"
+        req = f"CONNECT {dest} HTTP/1.1\r\nHost: {dest}\r\n\r\n".encode("latin-1")
+        w.write(req)
+        await asyncio.wait_for(w.drain(), timeout)
+        head = await asyncio.wait_for(r.readuntil(b"\r\n\r\n"), timeout)
+        status_line = head.split(b"\r\n", 1)[0].decode("latin-1", "replace")
+        parts = status_line.split(" ", 2)
+        if len(parts) < 2 or parts[1] != "200":
+            raise OSError(f"upstream proxy refused: {status_line[:80]}")
+        return r, w
+    except Exception:
+        try:
+            w.close()
+        except Exception:
+            pass
+        raise
+
+
 async def handle(reader, writer):
     started = time.time()
     entry = {"ts": started, "client": "unknown"}
@@ -366,6 +403,7 @@ async def handle(reader, writer):
             # request through the proxy can reach this name at all, so a bypass
             # shows as a failure, never as a false green.
             body = json.dumps({"through_proxy": True, "client": entry["client"], "mode": config.get("mode"),
+                               "upstream_proxy": bool(upstream_proxy_addr()),
                                "your_recent": recent_for(entry["client"], 10)}, indent=1).encode()
             writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: "
                          + str(len(body)).encode() + b"\r\nConnection: close\r\n\r\n" + body)
@@ -373,6 +411,7 @@ async def handle(reader, writer):
             return
         reason, addrs = await judge(host, port)
         enforce = config.get("mode") == "enforce"
+        is_pinned = bool(pinned_address(host.lower().rstrip("."), port))
         if reason:
             entry["reason"] = reason
             entry["decision"] = "deny" if enforce else "would-deny"
@@ -383,14 +422,21 @@ async def handle(reader, writer):
                 return
         else:
             entry["decision"] = "allow"
-            if pinned_address(host.lower().rstrip("."), port):
+            if is_pinned:
                 entry["reason"] = "pinned by the operator"
         # IPv4 first (the container may have no IPv6 route), each address in turn,
         # always one the rules checked, never a fresh lookup.
+        # Non-pinned public traffic chains through upstream_proxy (e.g. a VPN
+        # via Gluetun) when configured; pinned local/tailnet hosts stay direct.
+        up_proxy = None if is_pinned else upstream_proxy_addr()
+        entry["via"] = "pinned" if is_pinned else ("upstream" if up_proxy else "direct")
         up_r = up_w = None
         for addr in sorted(addrs, key=lambda a: ":" in a) or [host]:
             try:
-                up_r, up_w = await asyncio.wait_for(asyncio.open_connection(addr, port), 15)
+                if up_proxy:
+                    up_r, up_w = await open_via_upstream(up_proxy[0], up_proxy[1], addr, port, 15)
+                else:
+                    up_r, up_w = await asyncio.wait_for(asyncio.open_connection(addr, port), 15)
                 break
             except (OSError, asyncio.TimeoutError) as e:
                 # A timeout's message is empty; say what happened, and keep
