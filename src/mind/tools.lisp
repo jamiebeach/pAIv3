@@ -124,11 +124,14 @@ context and, when set, its own route (the operator, 2026-12-04)."
 
 (defun household-only-p (kernel thought)
   "Whether everyone who can hear THOUGHT's place is household (the operator and
-the crew). Read from the agent's situation (situation.lisp), which fails closed
-to outside when presence is unknown or stale. Without a kernel: no."
+the crew). Uses the step-bound *STEP-HEARER-TIER* when inside a think step
+(one read per step for both context and tool gates, Angel 2026-12-06); otherwise
+reads from situation-hearers, failing closed to outside."
   (and kernel (room-audience-p (getf thought :audience))
-       (let ((h (ignore-errors (funcall 'situation-hearers kernel "room"))))
-         (and (hash-table-p h) (equal "household" (obj-get h "tier"))))))
+       (if (and (boundp '*step-hearer-tier*) (stringp *step-hearer-tier*))
+           (equal "household" *step-hearer-tier*)
+           (let ((h (ignore-errors (funcall 'situation-hearers kernel "room"))))
+             (and (hash-table-p h) (equal "household" (obj-get h "tier")))))))
 
 (defun tool-available-p (tool thought &optional kernel)
   "Whether TOOL is offered to THOUGHT. The place does not decide this; who can

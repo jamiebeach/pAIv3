@@ -14,7 +14,7 @@ list of (text tokens) rows, most relevant first.")
 
 (defparameter *slot-audience-policy*
   '((:clock . :any) (:turn . :any) (:state . :any) (:myself . :any)
-    (:where-i-am . :any)
+    (:where-i-am . :any) (:situation . :any)
     (:summary . :any) (:activity . :any) (:dialogue . :any)
     (:recollection . :any) (:seen . :any) (:scheduled . :any) (:restricted . :any) (:left-note . :any)
     (:conclusions "operator") (:concerns "operator") (:docket "operator") (:needs "operator")
@@ -23,11 +23,26 @@ list of (text tokens) rows, most relevant first.")
   "Slot boundary policy. :ANY sources must filter their rows by audience or
 render audited content safe for every audience. Unreviewed sources default to operator-only.")
 
-(defun slot-audience-allowed-p (source audience)
-  (let ((rule (assoc source *slot-audience-policy*)))
-    (if rule
-        (or (eq :any (cdr rule)) (member audience (cdr rule) :test #'equal))
-        (equal audience "operator"))))
+(defun slot-audience-allowed-p (source audience &optional kernel)
+  (let* ((rule (assoc source *slot-audience-policy*))
+         (any-p (and rule (eq :any (cdr rule))))
+         (tier (and (boundp '*step-hearer-tier*) *step-hearer-tier*))
+         (ctx-on (and kernel (fboundp 'loop-context-enabled-p) (loop-context-enabled-p kernel))))
+    (cond
+      ;; Stage 4 fail-closed household boundary: when anyone outside is present,
+      ;; ONLY :any slots may enter context regardless of audience.
+      ((and ctx-on (equal tier "outside"))
+       any-p)
+      ;; Stage 4 household tier: when every hearer is household, household slots
+      ;; are available in the unified situation-focus context.
+      ((and ctx-on (equal tier "household"))
+       (if rule
+           (or any-p (member "operator" (cdr rule) :test #'equal))
+           t))
+      ;; Legacy audience-string check (loop.context off):
+      (rule
+       (or any-p (member audience (cdr rule) :test #'equal)))
+      (t (equal audience "operator")))))
 
 (defmacro define-context-profile (name &key slots)
   "SLOTS: list of (slot-name :max tokens :source keyword :title string)."
@@ -37,7 +52,7 @@ render audited content safe for every audience. Unreviewed sources default to op
   `(setf (gethash ,keyword *slot-sources*)
          (lambda (,kernel ,request ,max)
            (declare (ignorable ,kernel ,request ,max))
-           (when (slot-audience-allowed-p ,keyword (getf ,request :audience))
+           (when (slot-audience-allowed-p ,keyword (getf ,request :audience) ,kernel)
              ,@body))))
 
 (define-event-type "context.assembled"
@@ -605,6 +620,8 @@ for every step of one thought, so the task does not change under it.")
         (assemble-context kernel
                           (cond ((getf thought :communicating) "communication-review")
                                 ((room-contact-notice-p thought) "room-noticing")
+                                ((and (fboundp 'loop-context-enabled-p) (loop-context-enabled-p kernel))
+                                 "situation-focus")
                                 ((room-audience-p reading) "room-turn")
                                 (responding "operator-turn")
                                 (t "private-cognition"))

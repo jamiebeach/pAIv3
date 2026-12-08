@@ -65,6 +65,9 @@
    #:stream-preempt-pending-p #:stream-ack-preempt #:stream-complete
    #:stream-paused-bookmarks #:stream-mark-bookmark-resumed #:stream-reset
    #:*stream-wake-hook* #:*stream-preempt-check-hook* #:*stream-steer-notes-hook* #:*stream-concluded-hook* #:*stream-context-built-hook*
+   ;; situation context + unified hearer-tier gate (loop-context.lisp, one-loop stage 4)
+   #:*step-hearer-tier* #:loop-context-enabled-p #:thought-place-name
+   #:resolve-step-hearer-tier #:hearer-tier-speech-allowed-p
    ;; body state (body.lisp)
    #:*places* #:make-body-anchor #:body-at #:body-anchor-of #:body-now #:note-body #:set-body-pose #:body-words
    #:filter-private-wearing #:public-body-state

@@ -45,6 +45,7 @@
                  (:file "situation")
                  (:file "loop-attention")
                  (:file "loop-stream")
+                 (:file "loop-context")
                  (:file "notes")
                  (:file "summary")
                  (:file "scenes")

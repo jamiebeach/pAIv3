@@ -421,6 +421,9 @@ non-nil reason parks the thought cleanly (one-loop stage 3).")
   "The mind. MESSAGES is the argument folded through the recursion."
   (let* ((kernel (mind-kernel mind))
          (thought (mind-thought mind))
+         (*step-hearer-tier* (if (fboundp 'resolve-step-hearer-tier)
+                                 (resolve-step-hearer-tier kernel thought)
+                                 nil))
          (preempt-why (and *stream-preempt-check-hook* (null (getf thought :parent-id))
                            (ignore-errors (funcall *stream-preempt-check-hook* kernel thought)))))
     (when preempt-why
@@ -1197,8 +1200,10 @@ called when a responding room-audience thought finishes answering (space.lisp)."
   "(lambda (kernel thought)) or NIL: records when a top-level thought's context frame was built (one-loop stage 3).")
 
 (defun thought-frame (kernel thought tools-text)
-  "THOUGHT's frame: built once, the same on every call while its tools are."
-  (let ((id (cons kernel (getf thought :id))) (key (sxhash (or tools-text ""))))
+  "THOUGHT's frame: built once, the same on every call while its tools and
+live hearer tier are unchanged."
+  (let ((id (cons kernel (getf thought :id)))
+        (key (sxhash (cons (or tools-text "") (and (boundp '*step-hearer-tier*) *step-hearer-tier*)))))
     (or (bt:with-lock-held (*frames-lock*)
           (let ((held (gethash id *frames*)))
             (when (and held (eql key (first held)))

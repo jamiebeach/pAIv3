@@ -861,6 +861,14 @@ records reply.delivered under the room audience."
        (%record-quiet-decision kernel tid (getf thought :audience) "stayed-quiet"
                                "suppressed internal turn self-report" nil)
        "stayed-quiet")
+      ;; Stage 4 fail-closed speech gate: if this thought had private/household
+      ;; context in view and live hearers are now "outside" (e.g. a guest arrived
+      ;; mid-thought), refuse direct speech instead of leaking private context.
+      ((and (fboundp 'hearer-tier-speech-allowed-p)
+            (not (hearer-tier-speech-allowed-p kernel thought :place "room")))
+       (%record-quiet-decision kernel tid (getf thought :audience) "stayed-quiet"
+                               "hearer-tier-changed: live hearers outside" nil)
+       "stayed-quiet")
       (t
        (multiple-value-bind (res err) (%say-to-room kernel thought trimmed)
          (cond
