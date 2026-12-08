@@ -44,6 +44,7 @@
                  (:file "bus")
                  (:file "situation")
                  (:file "loop-attention")
+                 (:file "loop-stream")
                  (:file "notes")
                  (:file "summary")
                  (:file "scenes")

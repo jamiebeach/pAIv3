@@ -19,6 +19,9 @@
 (define-setting "loop.room"
   :type :boolean :default nil :group "Continuity"
   :description "The loop, not the room, decides when the shared room starts a thought (one-loop stage 2). Off: the room starts them on arrival, as before.")
+(define-setting "loop.stream"
+  :type :boolean :default nil :group "Continuity"
+  :description "Route winning focus candidates through the single System-2 stream with step-boundary steering and bookmarked preemption (one-loop stage 3).")
 (define-setting "loop.seconds"
   :type :integer :min 1 :max 30 :default 2 :group "Continuity"
   :description "How often the loop makes a pass when nothing wakes it sooner. A percept that wants attention (someone speaking to her) wakes it at once.")
@@ -41,6 +44,8 @@
     (setf *loop-woken* t)
     (bt:condition-notify *loop-wakeup*)))
 
+(setf pai-v3.mind:*stream-wake-hook* #'loop-wake)
+
 (defvar *loop-cursor* (make-hash-table :test #'equal) "Agent id -> last bus seq the loop has passed.")
 
 (defun %loop-cursor (kernel)
@@ -51,6 +56,49 @@
             (or (sql-value (kernel-db kernel) "SELECT max(seq) FROM bus_percepts") 0))))
 
 ;;; One generic pass (zero domain knowledge).
+
+(defun %loop-dispatch-stream (kernel chosen deferred now-s)
+  "Route CHOSEN through the single System-2 stream (stage 3, zero domain code)."
+  (let* ((pol (pai-v3.mind:find-focus-policy (pai-v3.mind:focus-candidate-policy-ref chosen)))
+         (active (pai-v3.mind:stream-current kernel))
+         (action (pai-v3.mind:stream-decide active chosen pol)))
+    (case action
+      (:start
+       (let* ((focus (pai-v3.mind:stream-start kernel chosen pol :now now-s))
+              (fn (pai-v3.mind:focus-candidate-execute-fn chosen))
+              (res (when fn (ignore-errors (funcall fn kernel chosen)))))
+         (if (integerp res)
+             (pai-v3.mind:stream-attach-thought
+              kernel (pai-v3.mind:stream-focus-id focus)
+              (pai-v3.mind:stream-focus-generation focus) res)
+             ;; Synchronous or no-thought execution: release stream immediately.
+             (pai-v3.mind:stream-complete
+              kernel :focus-id (pai-v3.mind:stream-focus-id focus)
+              :generation (pai-v3.mind:stream-focus-generation focus))))
+       (pai-v3.mind:record-attention-deferred kernel deferred))
+      (:steer
+       (pai-v3.mind:stream-steer
+        kernel (format nil "[Stream steer: ~a (~a)]"
+                       (pai-v3.mind:focus-candidate-policy-ref chosen)
+                       (pai-v3.mind:focus-candidate-id chosen)))
+       (pai-v3.mind:record-attention-deferred kernel deferred))
+      (:preempt
+       (pai-v3.mind:stream-request-preempt
+        kernel (format nil "outranked-by:~a" (pai-v3.mind:focus-candidate-policy-ref chosen))
+        :replacement chosen :now now-s)
+       (pai-v3.mind:record-attention-deferred
+        kernel (cons (list :id (pai-v3.mind:focus-candidate-id chosen)
+                           :policy (pai-v3.mind:focus-candidate-policy-ref chosen)
+                           :reason "waiting-preempt"
+                           :since now-s :waited-s 0)
+                     deferred)))
+      (otherwise
+       (pai-v3.mind:record-attention-deferred
+        kernel (cons (list :id (pai-v3.mind:focus-candidate-id chosen)
+                           :policy (pai-v3.mind:focus-candidate-policy-ref chosen)
+                           :reason (if (eq action :wait-preempt) "waiting-preempt" "stream-busy")
+                           :since now-s :waited-s 0)
+                     deferred))))))
 
 (defun loop-pass (kernel)
   "Drain the bus since the last pass, fold into situation, and run one
@@ -66,9 +114,13 @@ Returns how many percepts were drained."
     (let ((candidates (pai-v3.mind:collect-focus-candidates kernel :now now-s)))
       (multiple-value-bind (chosen deferred)
           (pai-v3.mind:attention-choose candidates now-s :kernel kernel)
-        (pai-v3.mind:record-attention-deferred kernel deferred)
-        (when (and chosen (pai-v3.mind:focus-candidate-execute-fn chosen))
-          (ignore-errors (funcall (pai-v3.mind:focus-candidate-execute-fn chosen) kernel chosen)))))
+        (cond
+          ((and chosen (loop-owns-p kernel "stream"))
+           (%loop-dispatch-stream kernel chosen deferred now-s))
+          (t
+           (pai-v3.mind:record-attention-deferred kernel deferred)
+           (when (and chosen (pai-v3.mind:focus-candidate-execute-fn chosen))
+             (ignore-errors (funcall (pai-v3.mind:focus-candidate-execute-fn chosen) kernel chosen)))))))
     (length percepts)))
 
 (defun start-loop (kernel running-p)

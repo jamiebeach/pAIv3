@@ -409,8 +409,31 @@ own records when it claims what I read, checked or saw, else NIL (provenance.lis
   "(lambda (mind)) or NIL: answers a trivial turn without a model call and
 returns true, or returns NIL to let the thought go on (fastpath.lisp).")
 
+(defvar *stream-preempt-check-hook* nil
+  "(lambda (kernel thought)) or NIL: checked at each step boundary before consult;
+non-nil reason parks the thought cleanly (one-loop stage 3).")
+(defvar *stream-steer-notes-hook* nil
+  "(lambda (kernel thought)) or NIL: returns pending steer notes to inject at the step boundary.")
+(defvar *stream-concluded-hook* nil
+  "(lambda (kernel thought type)) or NIL: notifies the single stream when a top-level thought ends.")
+
 (defun think (mind messages)
   "The mind. MESSAGES is the argument folded through the recursion."
+  (let* ((kernel (mind-kernel mind))
+         (thought (mind-thought mind))
+         (preempt-why (and *stream-preempt-check-hook* (null (getf thought :parent-id))
+                           (ignore-errors (funcall *stream-preempt-check-hook* kernel thought)))))
+    (when preempt-why
+      (conclude kernel thought "thought.parked"
+                (obj "reason" (format nil "preempted: ~a" preempt-why))
+                "(Paused by stream preemption)")
+      (return-from think nil))
+    (let ((steer-notes (and *stream-steer-notes-hook* (null (getf thought :parent-id))
+                            (ignore-errors (funcall *stream-steer-notes-hook* kernel thought)))))
+      (when steer-notes
+        (let ((joined (format nil "~{~a~^~%~}" steer-notes)))
+          (%record-text kernel (getf thought :id) "step_note" joined)
+          (setf messages (append messages (list (obj "role" "user" "content" joined))))))))
   (cond ((awaiting-p messages)
          (unless (answer-lost-calls (mind-kernel mind) (mind-thought mind) messages)
            (wait mind)))
@@ -1219,6 +1242,8 @@ the parent's tool result, which re-queues the parent."
     (ignore-errors (funcall 'acute-end-of-thought-fallback kernel thought)))
   (when (and *concluded-hook* (null (getf thought :parent-id)))
     (ignore-errors (funcall *concluded-hook* kernel thought)))
+  (when (and *stream-concluded-hook* (null (getf thought :parent-id)))
+    (ignore-errors (funcall *stream-concluded-hook* kernel thought type)))
   (let ((parent (getf thought :parent-id)))
     (when parent
       (%record-text kernel parent "tool_result" result
