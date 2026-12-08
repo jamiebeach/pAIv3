@@ -148,4 +148,90 @@
                       "registered candidate source contributes generic focus-candidate")))
         (unregister-candidate-source "synth-test-src")))))
 
+(deftest attention-choose-coalesces-same-key-and-absorbs-siblings
+  (with-temp-kernel (k :agent-id "attn-coalesce-test")
+    (let* ((t0 3980000000)
+           (absorbed-ids '())
+           (p-talk (make-focus-policy :name "synth-talk" :priority 80))
+           (pmap (%synth-policy-map p-talk))
+           (c1 (make-focus-candidate :id "m1" :policy-ref "synth-talk"
+                                     :coalesce-key "place:thread-1"
+                                     :priority 10 :submitted-at t0
+                                     :on-absorb-fn (lambda (kern sib)
+                                                     (declare (ignore kern))
+                                                     (push (focus-candidate-id sib) absorbed-ids))))
+           (c2 (make-focus-candidate :id "m2" :policy-ref "synth-talk"
+                                     :coalesce-key "place:thread-1"
+                                     :priority 20 :submitted-at (+ t0 1)
+                                     :on-absorb-fn (lambda (kern sib)
+                                                     (declare (ignore kern))
+                                                     (push (focus-candidate-id sib) absorbed-ids))))
+           (c3 (make-focus-candidate :id "m3" :policy-ref "synth-talk"
+                                     :coalesce-key "place:thread-1"
+                                     :priority 10 :submitted-at (+ t0 2)
+                                     :on-absorb-fn (lambda (kern sib)
+                                                     (declare (ignore kern))
+                                                     (push (focus-candidate-id sib) absorbed-ids))))
+           (c-other (make-focus-candidate :id "other-1" :policy-ref "synth-talk"
+                                          :coalesce-key "place:thread-2"
+                                          :priority 5 :submitted-at t0
+                                          :on-absorb-fn (lambda (kern sib)
+                                                          (declare (ignore kern))
+                                                          (push (focus-candidate-id sib) absorbed-ids)))))
+      (multiple-value-bind (chosen deferred)
+          (attention-choose (list c1 c2 c3 c-other) (+ t0 3) :policies pmap :kernel k)
+        (is (and chosen (equal "m2" (focus-candidate-id chosen)))
+            "highest-priority candidate in coalesce-key group wins")
+        (is (= 2 (length (focus-candidate-absorbed chosen)))
+            "both same-key siblings are attached as absorbed")
+        (attention-absorb-siblings k chosen)
+        (is (and (member "m1" absorbed-ids :test #'equal)
+                 (member "m3" absorbed-ids :test #'equal)
+                 (not (member "other-1" absorbed-ids :test #'equal)))
+            "on-absorb-fn fires only for same-key siblings, never other places")
+        (let ((d-other (find "other-1" deferred :key (lambda (d) (getf d :id)) :test #'equal)))
+          (is (equal "outranked" (getf d-other :reason))
+              "candidate from another coalesce-key stays outranked, not coalesced"))))))
+
+(deftest attention-choose-enforces-settle-cooldown-and-bypass
+  (with-temp-kernel (k :agent-id "attn-cooldown-test")
+    (attention-reset-settled k)
+    (let* ((t0 3980000000)
+           (absorbed-ids '())
+           (p-talk (make-focus-policy :name "synth-talk" :priority 80 :settle-cooldown-s 4))
+           (pmap (%synth-policy-map p-talk))
+           (c-peer (make-focus-candidate :id "peer-1" :policy-ref "synth-talk"
+                                         :coalesce-key "place:thread-1"
+                                         :bypass-cooldown-p nil
+                                         :priority 10 :submitted-at (+ t0 1)
+                                         :on-absorb-fn (lambda (kern sib)
+                                                         (declare (ignore kern))
+                                                         (push (focus-candidate-id sib) absorbed-ids))))
+           (c-direct (make-focus-candidate :id "direct-1" :policy-ref "synth-talk"
+                                           :coalesce-key "place:thread-1"
+                                           :bypass-cooldown-p t
+                                           :priority 20 :submitted-at (+ t0 2))))
+      (record-attention-settled k "place:thread-1" :now t0)
+      ;; At t0 + 2: peer-only candidate waits for settle cooldown.
+      (multiple-value-bind (chosen deferred)
+          (attention-choose (list c-peer) (+ t0 2) :policies pmap :kernel k)
+        (is (null chosen) "non-bypass candidate waits during settle-cooldown")
+        (is (equal "settle-cooldown:place:thread-1" (getf (first deferred) :reason))
+            "settle-cooldown reason recorded"))
+      ;; At t0 + 2 with direct bypass candidate: direct wins AND absorbs cooldown-deferred sibling.
+      (multiple-value-bind (chosen _)
+          (attention-choose (list c-peer c-direct) (+ t0 2) :policies pmap :kernel k)
+        (declare (ignore _))
+        (is (and chosen (equal "direct-1" (focus-candidate-id chosen)))
+            "bypass-cooldown candidate runs immediately")
+        (attention-absorb-siblings k chosen)
+        (is (member "peer-1" absorbed-ids :test #'equal)
+            "bypass winner absorbs cooldown-deferred sibling from same place"))
+      ;; At t0 + 4: cooldown has elapsed, peer candidate is eligible.
+      (multiple-value-bind (chosen _)
+          (attention-choose (list c-peer) (+ t0 4) :policies pmap :kernel k)
+        (declare (ignore _))
+        (is (and chosen (equal "peer-1" (focus-candidate-id chosen)))
+            "peer candidate becomes eligible once settle-cooldown elapses")))))
+
 (run-suite "mind-loop-attention")

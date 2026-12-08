@@ -82,6 +82,7 @@ exists or has already ended/failed/parked, release the stream so it never wedges
          (action (pai-v3.mind:stream-decide active chosen pol)))
     (case action
       (:start
+       (pai-v3.mind:attention-absorb-siblings kernel chosen)
        (let* ((focus (pai-v3.mind:stream-start kernel chosen pol :now now-s))
               (fn (pai-v3.mind:focus-candidate-execute-fn chosen))
               (res (when fn (ignore-errors (funcall fn kernel chosen)))))
@@ -138,7 +139,11 @@ Returns how many percepts were drained."
           (t
            (pai-v3.mind:record-attention-deferred kernel deferred)
            (when (and chosen (pai-v3.mind:focus-candidate-execute-fn chosen))
-             (ignore-errors (funcall (pai-v3.mind:focus-candidate-execute-fn chosen) kernel chosen)))))))
+             (pai-v3.mind:attention-absorb-siblings kernel chosen)
+             (let ((res (ignore-errors (funcall (pai-v3.mind:focus-candidate-execute-fn chosen) kernel chosen))))
+               (when (and (integerp res) (pai-v3.mind:focus-candidate-coalesce-key chosen))
+                 (pai-v3.mind:record-attention-settled
+                  kernel (pai-v3.mind:focus-candidate-coalesce-key chosen) :now now-s))))))))
     (length percepts)))
 
 (defun start-loop (kernel running-p)

@@ -67,6 +67,7 @@
   (policy-ref "" :type string)
   (candidate-id "" :type string)
   (resume-ref nil)
+  (coalesce-key nil)
   (thought-id nil)
   (intent "" :type string)
   (priority 50 :type integer)
@@ -158,6 +159,7 @@ Increments generation so any stale callback from a prior focus is ignored."
    :policy-ref (focus-candidate-policy-ref candidate)
    :candidate-id (focus-candidate-id candidate)
    :resume-ref (focus-candidate-resume-ref candidate)
+   :coalesce-key (focus-candidate-coalesce-key candidate)
    :thought-id thought-id
    :intent (%trim-stream-text (or intent (focus-candidate-id candidate)))
    :priority (if policy (focus-policy-priority policy) 50)
@@ -266,7 +268,8 @@ loop. Returns (values bookmark-obj pending-replacement)."
   "Release the active focus when it completes normally.
 Checks GENERATION (and FOCUS-ID or THOUGHT-ID) so a stale completion from a
 preempted focus can never clear or corrupt the focus that replaced it."
-  (let ((cleared nil))
+  (let ((cleared nil)
+        (settled-key nil))
     (bt:with-lock-held (*stream-lock*)
       (let* ((entry (%stream-entry-locked (kernel-agent-id kernel)))
              (active (getf entry :active)))
@@ -274,8 +277,11 @@ preempted focus can never clear or corrupt the focus that replaced it."
                    (or (null generation) (= generation (stream-focus-generation active)))
                    (or (and focus-id (equal focus-id (stream-focus-id active)))
                        (and thought-id (eql thought-id (stream-focus-thought-id active)))))
-          (setf (getf entry :active) nil
+          (setf settled-key (stream-focus-coalesce-key active)
+                (getf entry :active) nil
                 cleared t))))
+    (when (and cleared settled-key)
+      (record-attention-settled kernel settled-key))
     (when (and cleared *stream-wake-hook*)
       (ignore-errors (funcall *stream-wake-hook*)))
     cleared))

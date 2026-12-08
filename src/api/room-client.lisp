@@ -886,15 +886,11 @@ The utterance text stays in the heard record (text_ref heard:<event id>)."
   '("approached" "faced-me" "sat-beside" "pin-added")
   "Bus arrival/delta percept kinds that warrant a room notice decision.")
 
-(defvar *room-last-reply-at* (make-hash-table :test #'equal)
-  "Agent id -> universal time of the agent's most recent room reply start/finish.")
-(defparameter +room-peer-post-reply-cooldown-s+ 4
-  "Seconds a peer-only room-reply waits after our own reply so our line settles in history and bursts coalesce.")
-
 (pai-v3.mind:define-focus-policy "room-reply"
   :priority 90
   :concurrency-group "room:reply"
   :max-concurrent 1
+  :settle-cooldown-s 4
   :in-flight-fn #'%room-reply-pending-p
   :context-recipe "room-turn"
   :preemption-policy :allow)
@@ -916,7 +912,6 @@ The utterance text stays in the heard record (text_ref heard:<event id>)."
 (pai-v3.mind:define-candidate-source "room" (kernel now)
   (when (and (fboundp 'loop-owns-p) (funcall 'loop-owns-p kernel "room"))
     (let ((items (pai-v3.mind:situation-pending kernel :place "room" :now now))
-          (heard-items '())
           (out '()))
       (dolist (item items)
         (let* ((ref (obj-get item "ref"))
@@ -928,8 +923,25 @@ The utterance text stays in the heard record (text_ref heard:<event id>)."
           (when percept
             (cond
               ((member kind '("addressed" "spoken-near") :test #'equal)
-               (push (list :ref ref :kind kind :salience salience :sub-at sub-at :percept percept)
-                     heard-items))
+               (let ((r ref) (p percept) (addressed-p (equal kind "addressed")))
+                 (push (pai-v3.mind:make-focus-candidate
+                        :id r
+                        :policy-ref "room-reply"
+                        :coalesce-key "reply:room:commons"
+                        :bypass-cooldown-p addressed-p
+                        :priority (if addressed-p 20 10)
+                        :salience salience
+                        :submitted-at sub-at
+                        :audience-ref pai-v3.mind:+shared-room-audience+
+                        :evidence-refs (list r)
+                        :on-absorb-fn (lambda (k sib)
+                                        (declare (ignore sib))
+                                        (pai-v3.mind:situation-mark-taken k r))
+                        :execute-fn (lambda (k cand)
+                                      (declare (ignore cand))
+                                      (pai-v3.mind:situation-mark-taken k r)
+                                      (%room-exec-heard k p)))
+                       out)))
               ((equal kind "contact")
                (let ((r ref) (p percept))
                  (push (pai-v3.mind:make-focus-candidate
@@ -961,40 +973,4 @@ The utterance text stays in the heard record (text_ref heard:<event id>)."
                                       (pai-v3.mind:situation-mark-taken k r)
                                       (%room-exec-sensed k p)))
                        out)))))))
-      ;; Coalesce all pending room heard lines into ONE room-reply candidate so
-      ;; rapid bursts never fire duplicate back-to-back replies for the same exchange.
-      (when heard-items
-        (let* ((sorted (sort heard-items
-                             (lambda (a b)
-                               (let ((addr-a (equal (getf a :kind) "addressed"))
-                                     (addr-b (equal (getf b :kind) "addressed")))
-                                 (cond ((and addr-a (not addr-b)) t)
-                                       ((and addr-b (not addr-a)) nil)
-                                       (t (> (getf a :sub-at) (getf b :sub-at))))))))
-               (rep (first sorted))
-               (all-refs (mapcar (lambda (h) (getf h :ref)) sorted))
-               (rep-ref (getf rep :ref))
-               (rep-percept (getf rep :percept))
-               (addressed-p (equal (getf rep :kind) "addressed"))
-               (last-rep (gethash (kernel-agent-id kernel) *room-last-reply-at*))
-               (not-before (when (and (not addressed-p) (integerp last-rep))
-                             (+ last-rep +room-peer-post-reply-cooldown-s+))))
-          (push (pai-v3.mind:make-focus-candidate
-                 :id rep-ref
-                 :policy-ref "room-reply"
-                 :priority (if addressed-p 20 10)
-                 :salience (getf rep :salience)
-                 :submitted-at (getf rep :sub-at)
-                 :not-before not-before
-                 :audience-ref pai-v3.mind:+shared-room-audience+
-                 :evidence-refs all-refs
-                 :execute-fn (lambda (k cand)
-                               (declare (ignore cand))
-                               (dolist (r all-refs)
-                                 (pai-v3.mind:situation-mark-taken k r))
-                               (let ((tid (%room-exec-heard k rep-percept)))
-                                 (when (integerp tid)
-                                   (setf (gethash (kernel-agent-id k) *room-last-reply-at*) (now)))
-                                 tid)))
-                out)))
       (nreverse out))))

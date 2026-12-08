@@ -51,9 +51,11 @@
    ;; declarative attention substrate (loop-attention.lisp, one-loop stage 2b)
    #:focus-policy #:make-focus-policy #:focus-policy-name #:register-focus-policy #:define-focus-policy #:find-focus-policy
    #:focus-candidate #:make-focus-candidate #:focus-candidate-id #:focus-candidate-policy-ref
-   #:focus-candidate-resume-ref #:focus-candidate-execute-fn
+   #:focus-candidate-resume-ref #:focus-candidate-coalesce-key #:focus-candidate-absorbed #:focus-candidate-execute-fn
    #:register-candidate-source #:unregister-candidate-source #:define-candidate-source
-   #:collect-focus-candidates #:attention-choose #:record-attention-deferred #:attention-deferred-report
+   #:collect-focus-candidates #:attention-choose #:attention-absorb-siblings
+   #:record-attention-settled #:attention-last-settled #:attention-reset-settled
+   #:record-attention-deferred #:attention-deferred-report
    ;; single System-2 stream (loop-stream.lisp, one-loop stage 3)
    #:stream-focus #:make-stream-focus #:stream-focus-id #:stream-focus-generation #:stream-focus-policy-ref
    #:stream-focus-candidate-id #:stream-focus-resume-ref #:stream-focus-thought-id
