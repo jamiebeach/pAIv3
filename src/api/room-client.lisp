@@ -862,9 +862,11 @@ The utterance text stays in the heard record (text_ref heard:<event id>)."
             (if wake
                 (request-thought kernel "responding" (format nil "~a spoke in the shared room, and it may be for you." name)
                                  :audience pai-v3.mind:+shared-room-audience+ :channel "room" :source-event-id heard-id)
-                (ignore-errors (pai-v3.mind::%record-quiet-decision kernel nil pai-v3.mind:+shared-room-audience+
-                                                                     (if capped "peer-cap-reached" "listened-quietly")
-                                                                     reason snapshot))))))))
+                (progn
+                  (ignore-errors (pai-v3.mind::%record-quiet-decision kernel nil pai-v3.mind:+shared-room-audience+
+                                                                       (if capped "peer-cap-reached" "listened-quietly")
+                                                                       reason snapshot))
+                  nil)))))))
 
 (defun %room-exec-sensed (kernel p)
   "Execute a winning room-contact-notice or room-arrival-notice candidate from bus percept P."

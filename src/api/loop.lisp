@@ -57,8 +57,26 @@
 
 ;;; One generic pass (zero domain knowledge).
 
+(defun %live-thought-p (kernel thought-id)
+  "True iff THOUGHT-ID names a queued or running thought in KERNEL's store."
+  (when (integerp thought-id)
+    (let ((row (ignore-errors (pai-v3.mind::thought-row kernel thought-id))))
+      (and row (member (getf row :status) '("queued" "running") :test #'string=)))))
+
+(defun %reconcile-stream-active (kernel)
+  "Self-heal: if the active stream focus points to a thought that no longer
+exists or has already ended/failed/parked, release the stream so it never wedges."
+  (let ((active (pai-v3.mind:stream-current kernel)))
+    (when active
+      (let ((tid (pai-v3.mind:stream-focus-thought-id active)))
+        (when (and tid (not (%live-thought-p kernel tid)))
+          (pai-v3.mind:stream-complete
+           kernel :focus-id (pai-v3.mind:stream-focus-id active)
+           :generation (pai-v3.mind:stream-focus-generation active)))))))
+
 (defun %loop-dispatch-stream (kernel chosen deferred now-s)
   "Route CHOSEN through the single System-2 stream (stage 3, zero domain code)."
+  (%reconcile-stream-active kernel)
   (let* ((pol (pai-v3.mind:find-focus-policy (pai-v3.mind:focus-candidate-policy-ref chosen)))
          (active (pai-v3.mind:stream-current kernel))
          (action (pai-v3.mind:stream-decide active chosen pol)))
@@ -67,11 +85,11 @@
        (let* ((focus (pai-v3.mind:stream-start kernel chosen pol :now now-s))
               (fn (pai-v3.mind:focus-candidate-execute-fn chosen))
               (res (when fn (ignore-errors (funcall fn kernel chosen)))))
-         (if (integerp res)
+         (if (and (integerp res) (%live-thought-p kernel res))
              (pai-v3.mind:stream-attach-thought
               kernel (pai-v3.mind:stream-focus-id focus)
               (pai-v3.mind:stream-focus-generation focus) res)
-             ;; Synchronous or no-thought execution: release stream immediately.
+             ;; Synchronous, quiet, or already-finished execution: release stream immediately.
              (pai-v3.mind:stream-complete
               kernel :focus-id (pai-v3.mind:stream-focus-id focus)
               :generation (pai-v3.mind:stream-focus-generation focus))))
