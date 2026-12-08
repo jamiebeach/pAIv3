@@ -1,4 +1,5 @@
 {"port": 3128, "mode": "enforce", "data_dir": "/data",
+ "upstream_proxy": "http://pai-vpn:8888",
  "host_lists": [
    {"name": "urlhaus", "kind": "urlhaus_api", "url": "https://urlhaus-api.abuse.ch/v1/urls/recent/limit/1000/", "auth_key_file": "/keys/abusech.key"},
    {"name": "threatfox", "kind": "threatfox_api", "url": "https://threatfox-api.abuse.ch/api/v1/", "body": "{\"query\":\"get_iocs\",\"days\":7}", "auth_key_file": "/keys/abusech.key"}]}
