@@ -110,6 +110,18 @@ decoding error is signalled, not taken for the end."
   (sb-thread:with-mutex ((browser-lock b))
     (maphash (lambda (id slot) (declare (ignore id)) (sb-thread:signal-semaphore (cdr slot))) (browser-pending b))))
 
+(defun %browser-proxy-url (raw)
+  "Strip optional userinfo@ from RAW proxy URL: Chromium's --proxy-server flag
+rejects credentials in the URL with net::ERR_NO_SUPPORTED_PROXIES."
+  (when (and (stringp raw) (plusp (length raw)))
+    (let* ((sep (search "://" raw))
+           (start (if sep (+ sep 3) 0))
+           (slash (position #\/ raw :start start))
+           (at (position #\@ raw :start start :end slash)))
+      (if at
+          (concatenate 'string (subseq raw 0 start) (subseq raw (1+ at)))
+          raw))))
+
 (defun start-browser (kernel)
   "The agent's browser, started if it is not running. Signals an error when this
 image has no browser."
@@ -123,7 +135,8 @@ image has no browser."
           (let ((orphaned (equal "browser.started"
                                  (sql-value (kernel-db kernel) "SELECT event_type FROM pai_events WHERE agent_id=?1 AND event_type IN ('browser.started','browser.closed') ORDER BY storage_sequence DESC LIMIT 1"
                                             (kernel-agent-id kernel)))))
-          (let* ((proxy (let ((p (setting kernel "net.egress_proxy"))) (if (plusp (length p)) p (uiop:getenv "HTTPS_PROXY"))))
+          (let* ((proxy (%browser-proxy-url
+                         (let ((p (setting kernel "net.egress_proxy"))) (if (plusp (length p)) p (uiop:getenv "HTTPS_PROXY")))))
                  (process (sb-ext:run-program (namestring *browser-helper*) '()
                                               :input :stream :output :stream :error nil :wait nil
                                               :environment (and proxy (list (format nil "HTTPS_PROXY=~a" proxy)))
