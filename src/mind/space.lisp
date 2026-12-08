@@ -855,9 +855,10 @@ records reply.delivered under the room audience."
        (%record-quiet-decision kernel tid (getf thought :audience) "stayed-quiet"
                                (if (plusp (length quiet)) quiet "chose not to speak") nil)
        "stayed-quiet")
-      ;; Fail closed: if a room reply STILL narrates its own turn/thought after
-      ;; nudging, suppress speech instead of leaking internal monologue aloud.
-      ((cl-ppcre:scan +room-self-report+ trimmed)
+      ;; Fail closed ONLY on unmistakable internal-monologue wrap-ups (never
+      ;; bare "this turn"/"this thought", which appear in legitimate replies
+      ;; about how a turn felt; bead v3-tbj tracks a structured replacement).
+      ((cl-ppcre:scan "(?i)\\b(the quiet turn already|nothing further is owed from this thought|nothing (was|got) done this turn)\\b" trimmed)
        (%record-quiet-decision kernel tid (getf thought :audience) "stayed-quiet"
                                "suppressed internal turn self-report" nil)
        "stayed-quiet")

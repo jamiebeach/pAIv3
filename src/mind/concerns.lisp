@@ -347,7 +347,11 @@ last look, from the record alone: no model call."
     (destructuring-bind (id origin status outcome source) row
       (declare (ignore source))
       (setf (%failures-cursor kernel) id)
-      (unless (string= origin "concern")
+      (unless (or (string= origin "concern")
+                  ;; Intentional single-stream preemption (one-loop stage 3) is
+                  ;; a clean handoff with a ledgered bookmark, not a failure.
+                  (and (string= status "parked") (stringp outcome)
+                       (uiop:string-prefix-p "preempted:" outcome)))
         (raise-concern kernel (format nil "Why did ~a thought ~d end ~a?" origin id status)
                        :kind "repair"
                        :rationale (format nil "It ended ~a: ~a" status (or outcome "no reason recorded"))
