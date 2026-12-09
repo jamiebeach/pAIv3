@@ -131,4 +131,46 @@
       (is (not (second (stripped "reply.delivered" 2))) "one that did not, does not")
       (is (eq t (first (stripped "notice.posted" 1))) "and a notice too"))))
 
+(deftest bulky-notices-compact-to-hints-and-never-evict-operator-turns
+  ;; Bead v3-cm1: a large reminder notice must not evict earlier human turns.
+  (with-temp-kernel (k)
+    (receive-turn k :channel "web" :audience "operator" :speaker "Operator"
+                    :text "SYNTHETIC I have not reauthorized mail and calendar yet due to provider privacy concerns."
+                    :origin (operator-origin))
+    (deliver-reply k :channel "web" :audience "operator"
+                     :text "SYNTHETIC Understood, I will note that mail and calendar are intentionally paused.")
+    (let ((big-brief (format nil "Morning brief backstop: ~a"
+                             (with-output-to-string (s)
+                               (dotimes (i 60)
+                                 (format s "Item ~d: status check and checklist detail. " i))))))
+      (post-notice k :channel "reminder" :audience "operator" :text big-brief)
+      (post-notice k :channel "reminder" :audience "operator" :text "SYNTHETIC short reminder stays intact")
+      (let* ((rows (recent-dialogue k "operator" :token-budget 600))
+             (texts (mapcar #'dialogue-row-text rows))
+             (big-row (find-if (lambda (r) (search "Morning brief backstop" (dialogue-row-text r))) rows))
+             (short-row (find-if (lambda (r) (search "short reminder stays intact" (dialogue-row-text r))) rows)))
+        (is (some (lambda (x) (search "reauthorized mail and calendar" x)) texts)
+            "earlier operator turn is preserved behind bulky reminder notice")
+        (is (not (null big-row)) "bulky reminder still appears as a compact hint")
+        (is (search "[notice #" (dialogue-row-text big-row)) "hint carries event ID")
+        (is (< (length (dialogue-row-text big-row)) 320) "bulky notice is compacted")
+        (is (not (null short-row)) "short reminder notice stays intact")
+        (is (not (search "[notice #" (dialogue-row-text short-row))) "short notice is not compacted")))))
+
+(deftest flood-of-notices-cannot-evict-human-turns
+  ;; Bead v3-cm1: notice sub-budget skips excess notices instead of stopping the scan.
+  (with-temp-kernel (k)
+    (receive-turn k :channel "web" :audience "operator" :speaker "Operator"
+                    :text "SYNTHETIC important human message before the notice flood"
+                    :origin (operator-origin))
+    (dotimes (i 12)
+      (post-notice k :channel "reminder" :audience "operator"
+                   :text (format nil "SYNTHETIC reminder #~d: ~a" i (make-string 300 :initial-element #\x))))
+    (let* ((rows (recent-dialogue k "operator" :token-budget 500))
+           (notices (remove-if-not (lambda (r) (equal "notice" (pai-v3.mind::dialogue-row-kind r))) rows))
+           (turns (remove-if-not (lambda (r) (equal "turn" (pai-v3.mind::dialogue-row-kind r))) rows)))
+      (is (= 1 (length turns)) "human turn survives a flood of 12 bulky notices")
+      (is (<= (length notices) pai-v3.mind::*notice-max-count*) "notice count is capped")
+      (is (search "important human message" (dialogue-row-text (first turns)))))))
+
 (run-suite "mind-dialogue")

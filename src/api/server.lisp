@@ -252,7 +252,7 @@ for native clients that send it as a bearer token."
              (reply 200 (obj "turns" (mapcar (lambda (r) (obj "id" (dialogue-row-event-id r)
                                                               "channel" (dialogue-row-channel r)
                                                               "text" (dialogue-row-text r)))
-                                             (recent-dialogue k "operator" :token-budget 8000))))))
+                                             (recent-dialogue k "operator" :token-budget 8000 :compact-notices nil))))))
 
           ((and (eq method :get) (string= path "/v1/settings"))
            (with-operator (origin agent)

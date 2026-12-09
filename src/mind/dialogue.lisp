@@ -280,23 +280,80 @@ channel and kind within *repeat-row-seconds*; NEWER maps each such key to its ti
       (when (and seconds (not repeat)) (setf (gethash key newer) seconds))
       repeat)))
 
-(defun recent-dialogue (kernel audience &key (token-budget 4000) (max-rows 200) before-id)
+;;; Bead v3-cm1: bulky system/reminder notices (e.g. a 2,500-char morning-brief
+;;; backstop) must not evict operator conversation turns from :dialogue. Compact
+;;; long notices to a 1-line hint carrying their event ID, and cap total notice
+;;; tokens independently so notices can never crowd out human turns.
+(defparameter *notice-reminder-max-chars* 180)
+(defparameter *notice-max-chars* 280)
+(defparameter *notice-hint-chars* 160)
+(defparameter *notice-max-count* 6)
+
+(defun %compact-notice-text (id channel localized)
+  "When LOCALIZED is a bulky notice, return a single-line hint preserving the
+'[stamp channel] Notice: ' header and event ID; otherwise return LOCALIZED."
+  (let* ((marker "] Notice: ")
+         (pos (search marker localized))
+         (split (if pos (+ pos (length marker)) 0))
+         (header (subseq localized 0 split))
+         (body (subseq localized split))
+         (limit (if (equal channel "reminder") *notice-reminder-max-chars* *notice-max-chars*)))
+    (if (<= (length body) limit)
+        localized
+        (let* ((flat (string-trim '(#\Space #\Newline #\Tab)
+                                  (cl-ppcre:regex-replace-all "\\s+" body " ")))
+               (cut (min (length flat) *notice-hint-chars*))
+               (space (and (< cut (length flat))
+                           (position #\Space flat :end cut :from-end t)))
+               (end (if (and space (> space 80)) space cut))
+               (snippet (subseq flat 0 end)))
+          (format nil "~a~a… [notice #~d, ~d chars]" header snippet id (length body))))))
+
+(defun recent-dialogue (kernel audience &key (token-budget 4000) (max-rows 200) before-id (compact-notices t))
   "Most recent dialogue visible to AUDIENCE across all channels, oldest first,
-fitted to TOKEN-BUDGET. One indexed read of at most MAX-ROWS rows."
+fitted to TOKEN-BUDGET. One indexed read of at most MAX-ROWS rows.
+When COMPACT-NOTICES is true (default), bulky notices are shortened to a 1-line
+hint and capped to their own sub-budget so notices never evict human turns."
   (let* ((rows (sql-rows (kernel-db kernel)
                          "SELECT event_id,channel,speaker,rendered,tokens,kind,at FROM working_dialogue WHERE audience=?1 AND event_id<?2 ORDER BY event_id DESC LIMIT ?3"
                          audience (or before-id most-positive-fixnum) max-rows))
          (kept '())
          (used 0)
+         (notice-used 0)
+         (notice-count 0)
+         (notice-budget (max 200 (floor token-budget 6)))
          (newer (make-hash-table :test 'equal)))
     (loop for (id channel speaker text tokens kind at) in rows
           for repeat = (%repeated-row-p newer channel speaker kind text at)
-          for gap = (and (not repeat) (equal kind "turn") (ignore-errors (%gap-marker kernel audience id speaker at)))
-          for cost = (+ tokens (if gap (estimate-tokens gap) 0))
-          until (and (not repeat) (> (+ used cost) token-budget))
           unless repeat
-          do (incf used cost)
-             (push (make-dialogue-row :event-id id :channel channel :speaker speaker :kind kind :at at
-                                      :text (format nil "~@[~a~]~a" gap (localize-dialogue kernel text)) :tokens cost)
-                   kept))
+          do (let* ((notice-p (and compact-notices (equal kind "notice")))
+                    (localized (localize-dialogue kernel text))
+                    (final-body (if notice-p
+                                    (%compact-notice-text id channel localized)
+                                    localized))
+                    (gap (and (equal kind "turn") (ignore-errors (%gap-marker kernel audience id speaker at))))
+                    (full-text (format nil "~@[~a~]~a" gap final-body))
+                    (cost (if (and notice-p (not (eq final-body localized)))
+                              (estimate-tokens full-text)
+                              (+ tokens (if gap (estimate-tokens gap) 0)))))
+               (cond
+                 (notice-p
+                  ;; Skip notices that exceed their own sub-budget without stopping
+                  ;; the scan, so older human turns still fill the remaining budget.
+                  (unless (or (>= notice-count *notice-max-count*)
+                              (> (+ notice-used cost) notice-budget)
+                              (> (+ used cost) token-budget))
+                    (incf notice-used cost)
+                    (incf notice-count)
+                    (incf used cost)
+                    (push (make-dialogue-row :event-id id :channel channel :speaker speaker :kind kind :at at
+                                             :text full-text :tokens cost)
+                          kept)))
+                 ((> (+ used cost) token-budget)
+                  (return))
+                 (t
+                  (incf used cost)
+                  (push (make-dialogue-row :event-id id :channel channel :speaker speaker :kind kind :at at
+                                           :text full-text :tokens cost)
+                        kept)))))
     (values kept used)))
