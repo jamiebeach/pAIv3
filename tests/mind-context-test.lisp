@@ -720,4 +720,29 @@
       (is (search "scene_summaries_lookup_idx" splan) (format nil "expected scene_summaries_lookup_idx in ~a" splan))
       (is (not (search "SCAN scene_summaries" splan)) (format nil "unexpected full scan in ~a" splan)))))
 
+(deftest recent-context-manifests-returns-slots-recall-signals-and-thought-filter
+  ;; Beads v3-28a & v3-vag: context.assembled manifests are readable with per-slot
+  ;; token/count/status breakdown and attached stimulus recall signals.
+  (with-temp-kernel (k)
+    (let* ((t1 (request-thought k "responding" "First thought" :audience "operator"))
+           (t2 (request-thought k "responding" "Second thought" :audience "operator")))
+      (append! k "recall.recollected"
+               (obj "thought_id" t2 "hook" "stimulus" "anchors" (list "e-1")
+                    "cue" "telescope collimation"
+                    "signals" (obj "impressions" 1 "semantic" 2 "temporal" 1 "lexical" 3)))
+      (assemble-context k "operator-turn" (list :audience "operator" :thought-id t1 :task "Hello"))
+      (assemble-context k "operator-turn" (list :audience "operator" :thought-id t2 :task "Any notes on telescope?"))
+      (let* ((all (recent-context-manifests k :limit 5))
+             (first-item (first all))
+             (only-t1 (recent-context-manifests k :limit 5 :thought-id t1)))
+        (is (= 2 (length all)) "returns both recent assemblies newest first")
+        (is (= t2 (obj-get first-item "thought_id")))
+        (is (equal "operator-turn" (obj-get first-item "profile")))
+        (is (plusp (length (obj-get first-item "slots"))) "slots array is populated")
+        (let ((rec (obj-get first-item "recall")))
+          (is (hash-table-p rec) "stimulus recall signals attached to thought manifest")
+          (is (= 3 (obj-get (obj-get rec "signals") "lexical"))))
+        (is (= 1 (length only-t1)) "thought-id filter narrows to the requested thought")
+        (is (= t1 (obj-get (first only-t1) "thought_id")))))))
+
 (run-suite "mind-context")

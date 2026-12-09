@@ -90,6 +90,9 @@ keeps only calls whose request contains it."
                   ((equal what "dialogue")
                    (mapcar (lambda (r) (obj "event_id" (first r) "kind" (second r) "text" (clip (third r) 3000)))
                            (reverse (rows "SELECT event_id,kind,rendered FROM working_dialogue WHERE audience=?1 ORDER BY event_id DESC LIMIT ?2" "operator" limit))))
+                  ((equal what "context")
+                   (pai-v3.mind:recent-context-manifests kernel :limit limit
+                                                         :thought-id (and match (ignore-errors (parse-integer match)))))
                   ((equal what "calls")
                    (mapcar (lambda (r) (obj "call_event_id" (first r) "at" (second r)
                                             "response" (or (ignore-errors (json-parse (third r))) (clip (third r) 6000))))

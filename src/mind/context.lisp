@@ -584,6 +584,54 @@ the final message is always role=user carrying TASK."
                         "reading_audience" (getf request :audience) "source_audience" (getf request :source-audience)))
           messages)))))
 
+(defun recent-context-manifests (kernel &key (limit 10) thought-id)
+  "Recent context.assembled manifests (newest first), enriched with any
+stimulus recall.recollected signals and context_culls for each thought_id.
+Beads v3-28a & v3-vag: read-only, bounded, zero projection rebuild needed."
+  (let* ((cap (max 1 (min 50 limit)))
+         (scan (if thought-id (max 100 (* 8 cap)) cap))
+         (recall-by-thought (make-hash-table :test 'eql)))
+    (dolist (rid (latest-event-ids kernel "recall.recollected" (max 40 (* 4 cap))))
+      (let* ((ev (event-by-id kernel rid))
+             (p (and ev (event-payload ev)))
+             (tid (and p (obj-get p "thought_id"))))
+        (when (and (integerp tid) (equal "stimulus" (obj-get p "hook"))
+                   (not (gethash tid recall-by-thought)))
+          (setf (gethash tid recall-by-thought)
+                (obj "anchors" (or (obj-get p "anchors") '())
+                     "signals" (obj-get p "signals")
+                     "cue" (obj-get p "cue"))))))
+    (let ((out '()))
+      (dolist (id (latest-event-ids kernel "context.assembled" scan))
+        (when (>= (length out) cap) (return))
+        (let* ((ev (event-by-id kernel id))
+               (p (and ev (event-payload ev)))
+               (tid (and p (obj-get p "thought_id"))))
+          (when (and p (or (null thought-id) (eql tid thought-id)))
+            (let* ((culls (when (integerp tid)
+                            (mapcar (lambda (r)
+                                      (let ((dropped (or (ignore-errors (json-parse (fourth r))) '())))
+                                        (obj "slot" (first r) "status" (second r)
+                                             "judged" (third r) "dropped_count" (length dropped))))
+                                    (sql-rows (kernel-db kernel)
+                                              "SELECT slot,status,judged,dropped FROM context_culls WHERE thought_id=?1 LIMIT 10"
+                                              tid))))
+                   (item (obj "event_id" id
+                              "at" (event-at ev)
+                              "thought_id" tid
+                              "profile" (obj-get p "profile")
+                              "total_tokens" (obj-get p "total_tokens")
+                              "milliseconds" (obj-get p "milliseconds")
+                              "reading_audience" (obj-get p "reading_audience")
+                              "source_audience" (obj-get p "source_audience")
+                              "slots" (or (obj-get p "slots") '()))))
+              (when (and (integerp tid) (gethash tid recall-by-thought))
+                (setf (gethash "recall" item) (gethash tid recall-by-thought)))
+              (when culls
+                (setf (gethash "culls" item) culls))
+              (push item out)))))
+      (nreverse out))))
+
 ;;; Thoughts use the assembler: operator-facing responses get the operator
 ;;; profile; everything else private cognition.
 

@@ -91,6 +91,7 @@
    #:add-schedule #:cancel-schedule #:run-due-schedules #:cron-next #:local-slot #:local-to-universal
    ;; context
    #:assemble-context #:define-context-profile #:define-slot-source #:*task-head-notes*
+   #:recent-context-manifests
    ;; now-window (v3-j2u.4)
    #:note-now-signal #:now-decayed-salience #:now-visible-signals #:now-window-lines #:now-lane-feeder
    ;; incubation (v3-okh.8)
