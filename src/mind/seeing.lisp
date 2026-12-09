@@ -128,17 +128,23 @@ answers, and those it asked to look at again."
    :test #'equal :from-end t))
 
 (define-slot-source :seen (kernel request max)
-  (let ((rows (recently-seen kernel (getf request :audience))))
+  (let* ((aud (getf request :audience))
+         (room-p (and (fboundp 'room-audience-p) (room-audience-p aud)))
+         (rows (recently-seen kernel aud)))
     (when rows
       (let ((text (format nil "~{~a~^~%~}"
                           (loop for (id how source at) in rows
-                                collect (format nil "- ~a: ~a (~a~@[ by ~a~], ~a). look_at to see it again."
-                                                id (or (image-caption kernel id) "not yet described")
-                                                (cond ((equal how "made") "I made it") ((equal how "sent") "sent")
-                                                      ((equal how "looked") "I looked through a camera")
-                                                      (t "posted"))
-                                                (and (not (member how '("made" "looked") :test #'equal)) source)
-                                                (or (ignore-errors (local-stamp kernel at)) at))))))
+                                for stamp = (or (ignore-errors (local-stamp kernel at)) at)
+                                collect (if room-p
+                                            (format nil "- ~a: ~a [room snapshot from ~a — memory of then, not live now; call look to check fresh, or look_at to inspect stored image]"
+                                                    id (or (image-caption kernel id) "not yet described") stamp)
+                                            (format nil "- ~a: ~a (~a~@[ by ~a~], ~a). look_at to see it again."
+                                                    id (or (image-caption kernel id) "not yet described")
+                                                    (cond ((equal how "made") "I made it") ((equal how "sent") "sent")
+                                                          ((equal how "looked") "I looked through a camera")
+                                                          (t "posted"))
+                                                    (and (not (member how '("made" "looked") :test #'equal)) source)
+                                                    stamp))))))
         (list (list text (estimate-tokens text)))))))
 
 (define-tool "look_at"

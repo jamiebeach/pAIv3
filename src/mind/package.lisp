@@ -71,6 +71,9 @@
    ;; body state (body.lisp)
    #:*places* #:make-body-anchor #:body-at #:body-anchor-of #:body-now #:note-body #:set-body-pose #:body-words
    #:filter-private-wearing #:public-body-state
+   ;; semantic spatial map (spatial-map.lisp, bead v3-u6g)
+   #:observe-spatial-landmark #:spatial-landmarks-in #:spatial-known-places
+   #:render-facing-view #:render-place-memory #:render-place-recall
    ;; shared room perception & tools (space.lisp, Phase D / v3-baw.4.5)
    #:peer-audience-p #:room-audience-p #:non-operator-audience-p #:+shared-room-place+ #:+shared-room-audience+
    #:*room-state-fn* #:*room-join-fn* #:*room-leave-fn* #:*room-say-fn*

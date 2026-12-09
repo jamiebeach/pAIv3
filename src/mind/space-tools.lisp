@@ -348,8 +348,25 @@ live pin_ids and captions so the agent can call examine_pin directly."
                (room (and (listp snap) (getf snap :room)))
                (pins (and (hash-table-p room) (obj-get room "pins"))))
           (when (and (listp pins) pins)
+            (let ((summary (format nil "~d pin~:p (~{~a~^; ~})"
+                                   (length pins)
+                                   (mapcar (lambda (pin)
+                                             (format nil "~a: ~a"
+                                                     (or (obj-get pin "pin_id") "?")
+                                                     (let ((c (or (obj-get pin "caption") "")))
+                                                       (if (> (length c) 45) (concatenate 'string (subseq c 0 45) "…") c))))
+                                           (subseq pins 0 (min 4 (length pins)))))))
+              (ignore-errors
+                (observe-spatial-landmark kernel
+                                          :place +shared-room-place+
+                                          :landmark-id "bulletin_board"
+                                          :label "bulletin_board"
+                                          :kind "board"
+                                          :stability "dynamic"
+                                          :source "self:look"
+                                          :summary summary)))
             (with-output-to-string (o)
-              (write-line "Pins on the bulletin board (use examine_pin with pin_id to read/inspect):" o)
+              (write-line "Pins on the bulletin board (live at this look; use examine_pin with pin_id to read/inspect):" o)
               (dolist (pin pins)
                 (when (hash-table-p pin)
                   (format o "- pin_id=~a [~a] from ~a: ~s~%"

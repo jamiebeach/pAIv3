@@ -86,6 +86,7 @@
                  (:file "avatars")
                  (:file "settings-tools")
                  (:file "provenance")
+                 (:file "spatial-map")
                  (:file "space")
                  (:file "space-tools")))
    (:module "src/trust"

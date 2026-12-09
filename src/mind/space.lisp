@@ -524,6 +524,48 @@ resets her own body back to home cleanly (failure invariant)."
                    (format o "place: ~a | as_of: ~a~@[ | light: ~a~]~@[ | outside: ~a~] | door: ~a | operator_present: ~a~%"
                            room-name stamp light outside door (if operator-present "true" "false"))
                    (write-line (self-line b) o)
+                   ;; Semantic spatial map (v3-u6g): record static room object
+                   ;; geometry (throttled), then render ego-centric facing_view
+                   ;; (landmarks + present people + pose provenance) and dated
+                   ;; dynamic memory markers.
+                   (when (listp objects)
+                     (dolist (obj-item objects)
+                       (when (and (hash-table-p obj-item)
+                                  (realp (obj-get obj-item "x"))
+                                  (realp (obj-get obj-item "z")))
+                         (let* ((oid (or (obj-get obj-item "id") (obj-get obj-item "name")))
+                                (lbl (or (obj-get obj-item "label") (obj-get obj-item "name") oid))
+                                (dyn-p (and (stringp oid)
+                                            (or (search "bulletin" (string-downcase oid))
+                                                (search "board" (string-downcase oid))
+                                                (search "worktable" (string-downcase oid))))))
+                           (when (stringp oid)
+                             (ignore-errors
+                               (observe-spatial-landmark kernel
+                                                         :place +shared-room-place+
+                                                         :landmark-id oid :label lbl
+                                                         :kind (or (obj-get obj-item "kind") "furniture")
+                                                         :stability (if dyn-p "dynamic" "static")
+                                                         :source "place:map"
+                                                         :x (obj-get obj-item "x")
+                                                         :z (obj-get obj-item "z"))))))))
+                   (let* ((people-coords
+                            (loop for e in others
+                                  for ex = (and (hash-table-p e) (obj-get e "x"))
+                                  for ez = (and (hash-table-p e) (obj-get e "z"))
+                                  when (and (realp ex) (realp ez))
+                                    collect (list (or (obj-get e "name") (obj-get e "member") "someone") ex ez)))
+                          (local-pose (when (and (realp (obj-get b "x")) (realp (obj-get b "z"))
+                                                 (realp (obj-get b "facing")))
+                                        (list (obj-get b "x") (obj-get b "z") (obj-get b "facing") "local-body")))
+                          (fview (ignore-errors
+                                   (render-facing-view kernel +shared-room-place+ sx sz sf
+                                                       :people people-coords
+                                                       :pose-source (if self-entry "room-state" "local-body")
+                                                       :alt-pose (and self-entry local-pose))))
+                          (pmem (ignore-errors (render-place-memory kernel +shared-room-place+ :limit 4))))
+                     (when fview (write-line fview o))
+                     (when pmem (write-line pmem o)))
                    (let ((drawn (%room-render-line kernel)))
                      (when drawn (write-line drawn o)))
                    (let ((contacts (%recent-room-sensations kernel)))

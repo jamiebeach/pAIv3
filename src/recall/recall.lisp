@@ -318,6 +318,17 @@ merging overlapping memory IDs. Returns (values rendered-items memory-ids)."
           (when mem-ids
             (append! kernel "memory.recalled" (obj "memory_ids" mem-ids "thought_id" thought)))
           (append (mapcar (lambda (text) (list text (estimate-tokens text))) texts)
+                  (let* ((low-cue (string-downcase (format nil "~a ~a" task recent)))
+                         (cur-place (ignore-errors (obj-get (public-body-state kernel) "place"))))
+                    (loop for pl in (ignore-errors (spatial-known-places kernel :limit 12))
+                          for matched = (or (search (string-downcase pl) low-cue)
+                                            (and (equal pl +shared-room-place+)
+                                                 (or (search "shared room" low-cue)
+                                                     (search "bulletin board" low-cue)
+                                                     (search "the room" low-cue))))
+                          for rec = (when (and matched (not (equal pl cur-place)))
+                                      (ignore-errors (render-place-recall kernel pl)))
+                          when rec collect (list rec (estimate-tokens rec))))
                   fused-items
                   (unless vector
                     (let ((note "(Remembering by meaning is unavailable just now; only what was named or matched by words comes to mind.)"))
