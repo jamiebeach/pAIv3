@@ -1344,4 +1344,37 @@ perception says someone is present, keeping every request it was sent."
         (is (eql 0 (pai-v3.mind::provider-profile-reasoning-budget (pai-v3.mind::profile-for k "room-noticing" nil)))
             "the route's thinking budget is read")))))
 
+(deftest thought-images-are-shown-once-per-thought-so-subsequent-steps-drop-back-to-default-route
+  (with-temp-kernel (k)
+    (let* ((op (obj "principal_type" "operator" "auth_method" "passkey"))
+           (*thought-provider* nil))
+      (change-setting k "llm.profiles"
+                      (list (obj "name" "fast-default" "base_url" "https://a.example/v1" "model" "fast-m")
+                            (obj "name" "local-vis" "base_url" "http://box/v1" "model" "vis-m" "vision" t))
+                      :origin op)
+      (change-setting k "llm.routes" (obj "default" (list (obj "profile" "fast-default"))
+                                          "room-vision" (list (obj "profile" "local-vis")))
+                      :origin op)
+      (let* ((tid (request-thought k "responding" "Look at the board" :audience +shared-room-audience+))
+             (th (thought-row k tid)))
+        (append! k "image.seen" (obj "image_id" "img-board-1" "audience" +shared-room-audience+ "how" "posted"))
+        (append! k "image.looked" (obj "image_id" "img-board-1" "thought_id" tid))
+        (let ((step1-imgs (pai-v3.mind::%unshown-thought-images k tid (pai-v3.mind::thought-images k th))))
+          (is (equal '("img-board-1") step1-imgs) "step 1 receives the newly looked image")
+          (is (equal "vis-m" (pai-v3.mind::provider-profile-model (pai-v3.mind::%consult-profile k th step1-imgs)))
+              "step 1 routes to room-vision")
+          (pai-v3.mind::%mark-thought-images-shown k tid step1-imgs))
+        (let ((step2-imgs (pai-v3.mind::%unshown-thought-images k tid (pai-v3.mind::thought-images k th))))
+          (is (null step2-imgs) "step 2 does not re-attach already-shown image")
+          (is (equal "fast-m" (pai-v3.mind::provider-profile-model (pai-v3.mind::%consult-profile k th step2-imgs)))
+              "step 2 drops back to fast default route"))
+        ;; A second distinct image looked at later in the same thought IS shown.
+        (append! k "image.looked" (obj "image_id" "img-board-2" "thought_id" tid))
+        (is (equal '("img-board-2") (pai-v3.mind::%unshown-thought-images k tid (pai-v3.mind::thought-images k th)))
+            "a newly looked second image is shown once")
+        ;; forget-frame clears the shown set cleanly.
+        (pai-v3.mind::forget-frame k tid)
+        (is (= 2 (length (pai-v3.mind::%unshown-thought-images k tid (pai-v3.mind::thought-images k th))))
+            "forget-frame clears shown-image tracking")))))
+
 (run-suite "mind-thought")

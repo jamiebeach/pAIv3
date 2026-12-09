@@ -1226,8 +1226,30 @@ live hearer tier are unchanged."
                        (if oldest (remhash oldest *frames*) (return)))))
           frame))))
 
+(defvar *shown-thought-images* (make-hash-table :test 'equal)
+  "Maps (kernel . thought-id) -> list of image_ids already shown to a completed
+model step in that thought, so multi-step thoughts do not re-send stale images
+or stay pinned to a slower vision route after the step that saw them.")
+
+(defun %unshown-thought-images (kernel thought-id images)
+  (when images
+    (let ((shown (bt:with-lock-held (*frames-lock*)
+                   (gethash (cons kernel thought-id) *shown-thought-images*))))
+      (remove-if (lambda (img) (member img shown :test #'equal)) images))))
+
+(defun %mark-thought-images-shown (kernel thought-id images)
+  (when images
+    (bt:with-lock-held (*frames-lock*)
+      (let* ((key (cons kernel thought-id))
+             (cur (gethash key *shown-thought-images*)))
+        (dolist (img images)
+          (pushnew img cur :test #'equal))
+        (setf (gethash key *shown-thought-images*) cur)))))
+
 (defun forget-frame (kernel thought-id)
-  (bt:with-lock-held (*frames-lock*) (remhash (cons kernel thought-id) *frames*)))
+  (bt:with-lock-held (*frames-lock*)
+    (remhash (cons kernel thought-id) *frames*)
+    (remhash (cons kernel thought-id) *shown-thought-images*)))
 
 (defvar *concluded-hook* nil
   "(lambda (kernel thought)) or NIL: called when a top-level thought ends or
@@ -1314,7 +1336,7 @@ TOOLS NIL asks for an answer with no tools offered."
          (id (getf thought :id))
          (tools (and tools (progn (dolist (refresh *tool-refreshers*) (ignore-errors (funcall refresh kernel)))
                                   (remove-if-not (lambda (tool) (tool-usable-p kernel tool thought)) (tools-for thought kernel)))))
-         (images (thought-images kernel thought))
+         (images (%unshown-thought-images kernel id (thought-images kernel thought)))
          (profile (%consult-profile kernel thought images))
          ;; Some models will not pick a tool up with describe_tool before using
          ;; it; a profile marked all_tools is given every tool it may use.
@@ -1379,6 +1401,7 @@ TOOLS NIL asks for an answer with no tools offered."
                                    "type" "function"
                                    "function" (obj "name" (obj-get fn "name")
                                                    "arguments" (or (obj-get fn "arguments") "{}"))))))
+    (when images (%mark-thought-images-shown kernel id images))
     (%record-text kernel id "model" text)
     ;; Words alongside tool calls are said now, as Claude Code does between
     ;; steps: a plan before starting, status along the way.
