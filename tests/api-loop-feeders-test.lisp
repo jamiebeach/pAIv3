@@ -91,7 +91,8 @@
         (pai-v3.mind::conclude k (thought-row k chat-tid) "thought.ended"
                                (obj "outcome" "replied" "summary" "Answered.") "Answered.")
         (is (null (stream-current k)) "stream released when operator reply ended")
-        ;; 7. Next loop pass automatically resumes the paused bookmark!
+        ;; 7. During quiet.grace_seconds, bookmark waits; once grace passes, it auto-resumes!
+        (%enable-loop-setting k "quiet.grace_seconds" 0)
         (pai-v3.api::loop-pass k)
         (is (null (stream-paused-bookmarks k))
             "paused bookmark marked resumed on auto-resume")

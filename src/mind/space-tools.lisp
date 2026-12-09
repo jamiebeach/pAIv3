@@ -327,6 +327,32 @@ line so the vision model has grounded identities and distances alongside pixels.
       (when parts
         (format nil "In this view (the room's own map, not your eyes): ~{~a~^; ~}." parts)))))
 
+(defun %look-bulletin-pins-line (kernel toward in-view)
+  "When looking at or seeing the bulletin_board, return a compact data block of
+live pin_ids and captions so the agent can call examine_pin directly."
+  (let* ((items (and (listp in-view) in-view))
+         (saw-board (or (and (stringp toward) (string-equal toward "bulletin_board"))
+                        (some (lambda (it)
+                                (let ((n (if (hash-table-p it)
+                                             (or (obj-get it "id") (obj-get it "name"))
+                                             it)))
+                                  (and (stringp n) (search "bulletin_board" (string-downcase n)))))
+                              items))))
+    (when saw-board
+      (let* ((snap (ignore-errors (%live-room-snapshot kernel :fetch-room t)))
+             (room (and (listp snap) (getf snap :room)))
+             (pins (and (hash-table-p room) (obj-get room "pins"))))
+        (when (and (listp pins) pins)
+          (with-output-to-string (o)
+            (write-line "Pins on the bulletin board (use examine_pin with pin_id to read/inspect):" o)
+            (dolist (pin pins)
+              (when (hash-table-p pin)
+                (format o "- pin_id=~a [~a] from ~a: ~s~%"
+                        (or (obj-get pin "pin_id") "?")
+                        (or (obj-get pin "kind") "note")
+                        (or (obj-get pin "name") "someone")
+                        (or (obj-get pin "caption") ""))))))))))
+
 (define-tool "look"
   :description "Look around the shared room through your own eyes: one picture from where you stand, of what is really there now (the board and its photos, the Christmas tree, the window with the weather and the time of day, the radio, whoever is here). Give at to turn toward something first: bulletin_board, christmas_tree, window, radio, worktable, coffee_table, couch, bookshelf, doorway, or the name of someone present. To turn by a specific angle before looking, call face(turn='left'|'right', degrees=30) first. It is a glance: the picture is in front of you for this thought and then fades, unless you keep it."
   :summary "See the room through your own eyes, optionally toward something."
@@ -346,15 +372,17 @@ line so the vision model has grounded identities and distances alongside pixels.
                    ((not (and (hash-table-p res) (stringp (obj-get res "image_data"))))
                     "Nothing came into view.")
                    (t (let* ((toward (let ((l (obj-get res "looked_at"))) (and (stringp l) (plusp (length l)) l)))
-                             (in-view-line (%format-in-view-line (obj-get res "in_view")))
+                             (in-view (obj-get res "in_view"))
+                             (in-view-line (%format-in-view-line in-view))
+                             (pins-line (%look-bulletin-pins-line kernel toward in-view))
                              (id (ignore-errors
                                    (%room-glance-into-thought kernel thought-id (obj-get res "image_data") "your own eyes"
                                                               (format nil "A look around the shared room~@[ toward the ~a~]" toward)))))
                         (if id
                             (progn
                               (%resolve-room-questions kernel)
-                              (format nil "You look~@[ toward the ~a~]. What you see is in front of you at your next step: the room as it is now, from where you stand (a glance, not archived).~@[~%~a~]~@[~%(You asked to look at ~a, but it is not something in the room you can turn toward, so this is what is in front of you.)~]"
-                                      toward in-view-line (and at (not toward) at)))
+                              (format nil "You look~@[ toward the ~a~]. What you see is in front of you at your next step: the room as it is now, from where you stand (a glance, not archived).~@[~%~a~]~@[~%~a~]~@[~%(You asked to look at ~a, but it is not something in the room you can turn toward, so this is what is in front of you.)~]"
+                                      toward in-view-line pins-line (and at (not toward) at)))
                             "You looked, but the picture could not be kept in view.")))))))))
 
 (define-tool "pin_to_board"

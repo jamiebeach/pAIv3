@@ -43,10 +43,25 @@ intent, partial result, and why it paused."
                          fid intent partial why)))
     (request-thought kernel "introspection" prompt :audience "operator")))
 
+(defun %bookmark-budget-ok-p (kernel cand pol now)
+  "Wait for quiet.grace_seconds after an operator turn before auto-resuming a
+paused background focus, so active conversation is not crowded by 9-call
+resumption thoughts seconds after the operator speaks."
+  (declare (ignore cand pol now))
+  (let* ((db (kernel-db kernel))
+         (last-turn (sql-value db "SELECT at FROM working_dialogue WHERE audience=?1 AND kind=?2 ORDER BY event_id DESC LIMIT 1"
+                               "operator" "turn")))
+    (if (and last-turn (< (pai-v3.mind::%seconds-since last-turn)
+                          (setting kernel "quiet.grace_seconds")))
+        (values nil "bookmark-grace")
+        (values t nil))))
+
 (pai-v3.mind:define-focus-policy "bookmark-resume"
   :priority 55
   :concurrency-group "stream:resume"
   :max-concurrent 1
+  :settle-cooldown-s 60
+  :budget-fn #'%bookmark-budget-ok-p
   :context-recipe "private-cognition"
   :preemption-policy :allow)
 
@@ -190,7 +205,7 @@ alternation, quiet starters, or rumination). Returns thought-id or NIL."
   :priority 40
   :concurrency-group "quiet:think"
   :max-concurrent 1
-  :settle-cooldown-s 30
+  :settle-cooldown-s 180
   :in-flight-fn #'%quiet-busy-p
   :budget-fn #'%quiet-budget-ok-p
   :context-recipe "private-cognition"
