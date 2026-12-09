@@ -103,4 +103,42 @@
           (is (and (stringp resumed-reason) (search "Drafting analysis" resumed-reason))
               "auto-resumed thought carries the paused focus's intent"))))))
 
+(deftest master-loop-enabled-and-event-feeders-route-through-bus
+  (with-temp-kernel (k :agent-id "feeders-events-test")
+    (let ((op (obj "principal_type" "operator")))
+      (setf (gethash (kernel-agent-id k) pai-v3.api::*loop-cursor*) 0)
+      (change-setting k "loop.enabled" t :origin op :reason "test")
+      (is (pai-v3.api::loop-owns-p k "room") "loop.enabled turns on room")
+      (is (pai-v3.api::loop-owns-p k "chat") "loop.enabled turns on chat")
+      (is (pai-v3.api::loop-owns-p k "quiet") "loop.enabled turns on quiet")
+      (is (pai-v3.api::loop-owns-p k "events") "loop.enabled turns on events")
+      (is (pai-v3.mind:loop-context-enabled-p k) "loop.enabled turns on loop-context")
+      ;; Publish a due schedule and two sibling forum posts on the same thread.
+      (pai-v3.mind:queue-loop-event k "forum" "posted"
+                                    :observation-id "forum:m1" :place "forum" :source-tier "household"
+                                    :origin "work" :audience "operator"
+                                    :reason "SYNTHETIC forum post 1" :coalesce-key "forum:th-1")
+      (pai-v3.mind:queue-loop-event k "forum" "posted"
+                                    :observation-id "forum:m2" :place "forum" :source-tier "household"
+                                    :origin "work" :audience "operator"
+                                    :reason "SYNTHETIC forum post 2" :coalesce-key "forum:th-1")
+      (pai-v3.mind:queue-loop-event k "schedule" "due"
+                                    :observation-id "schedule:s1" :place "schedule" :source-tier "household"
+                                    :origin "noticing" :audience "operator"
+                                    :reason "SYNTHETIC morning reminder")
+      (pai-v3.api::loop-pass k)
+      ;; Schedule (pri 75) wins before forum (pri 60) on the first pass.
+      (let ((first-reason (sql-value (kernel-db k) "SELECT reason FROM thoughts ORDER BY id DESC LIMIT 1")))
+        (is (search "SYNTHETIC morning reminder" first-reason) "schedule-due wins over forum-work"))
+      ;; Complete the schedule thought and run a second pass: forum post runs and absorbs sibling.
+      (let ((tid (sql-value (kernel-db k) "SELECT id FROM thoughts ORDER BY id DESC LIMIT 1")))
+        (append! k "thought.ended" (obj "thought_id" tid "outcome" "done" "summary" "done"))
+        (pai-v3.mind:stream-reset k))
+      (pai-v3.api::loop-pass k)
+      (let ((second-reason (sql-value (kernel-db k) "SELECT reason FROM thoughts ORDER BY id DESC LIMIT 1"))
+            (pending (pai-v3.mind:situation-pending k)))
+        (is (search "SYNTHETIC forum post" second-reason) "forum-work runs on next pass")
+        (is (notany (lambda (it) (search "forum:m" (or (obj-get it "ref") ""))) pending)
+            "sibling forum posts on the same thread coalesce and are absorbed")))))
+
 (run-suite "api-loop-feeders")

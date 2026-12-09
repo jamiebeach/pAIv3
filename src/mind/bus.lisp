@@ -111,3 +111,43 @@ SOURCE-TIER is household or outside; anything else is outside (fail closed)."
                "measurement" (or (ignore-errors (json-parse m)) (obj))
                "local_response" (and lr (ignore-errors (json-parse lr)))
                "episode_ref" ep "text_ref" tr))))))
+
+;;; Bounded in-memory payload store for event feeders (schedule, carried, forum,
+;;; watch): keeps prose off the typed bus while passing prompt/metadata by ref.
+(defvar *loop-event-lock* (bt:make-lock "loop-event-payloads"))
+(defvar *loop-event-payloads* (make-hash-table :test #'equal))
+(defvar *loop-event-order* '())
+(defparameter +loop-event-max+ 200)
+
+(defun queue-loop-event (kernel receptor kind &key observation-id (place "home") (source-tier "household")
+                                                   (origin "noticing") (audience "operator")
+                                                   source-event-id reason coalesce-key)
+  "Store prose payload in bounded scratch memory and publish a clean typed
+percept onto the bus referencing it by observation-id."
+  (let* ((oid (or (%bus-token observation-id)
+                  (format nil "~a:~a:~36r" receptor kind (random 1000000))))
+         (payload (list :origin origin :audience audience
+                        :source-event-id source-event-id
+                        :reason reason :coalesce-key coalesce-key)))
+    (bt:with-lock-held (*loop-event-lock*)
+      (setf (gethash oid *loop-event-payloads*) payload)
+      (push oid *loop-event-order*)
+      (when (> (length *loop-event-order*) +loop-event-max+)
+        (let ((old (car (last *loop-event-order*))))
+          (setf *loop-event-order* (butlast *loop-event-order*))
+          (remhash old *loop-event-payloads*))))
+    (bus-publish kernel receptor kind
+                 :observation-id oid :place place :source-tier source-tier
+                 :wants-attention t :text-ref oid)))
+
+(defun lookup-loop-event (observation-id)
+  "Return the scratch payload plist for OBSERVATION-ID, or NIL."
+  (when (stringp observation-id)
+    (bt:with-lock-held (*loop-event-lock*)
+      (gethash observation-id *loop-event-payloads*))))
+
+(defun drop-loop-event (observation-id)
+  "Remove the scratch payload for OBSERVATION-ID once consumed or absorbed."
+  (when (stringp observation-id)
+    (bt:with-lock-held (*loop-event-lock*)
+      (remhash observation-id *loop-event-payloads*))))

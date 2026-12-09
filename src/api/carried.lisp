@@ -28,7 +28,13 @@
                                   (format nil "carry:~a:~a" (obj-get item "id") (or (obj-get item "consider_at") (now-iso8601)))
                                   (format nil "~a (~a)." (obj-get item "what") (or (obj-get item "why") "carried"))
                                   :prompt (%consideration-prompt kernel item))))
-          (request-thought kernel "noticing" (%consideration-prompt kernel item) :audience "operator"))))))
+          (let ((prompt (%consideration-prompt kernel item)))
+            (if (and (fboundp 'loop-owns-p) (funcall 'loop-owns-p kernel "events"))
+                (pai-v3.mind:queue-loop-event kernel "carried" "due"
+                                              :observation-id (format nil "carried:~a:~a" (obj-get item "id") (or (obj-get item "consider_at") (now-iso8601)))
+                                              :place "carried" :source-tier "household"
+                                              :origin "noticing" :audience "operator" :reason prompt)
+                (request-thought kernel "noticing" prompt :audience "operator"))))))))
 
 (pushnew 'consider-carried *periodic-hooks*)
 (pushnew 'pai-v3.mind::acute-sweep *periodic-hooks*)

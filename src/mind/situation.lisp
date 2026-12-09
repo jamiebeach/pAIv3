@@ -238,6 +238,14 @@ this percept only updates situation/hearers and is not a System-2 candidate."
                :since since :at occ-ut
                :wants-attention (if wants t :false)
                :verdict verdict-str :text-ref text-ref))
+        (wants
+         (list :ref ref
+               :kind (or kind "event")
+               :place place :from-tier tier :from-role role
+               :salience 0.70d0
+               :since since :at occ-ut
+               :wants-attention t
+               :verdict verdict-str :text-ref text-ref))
         (t nil)))))
 
 (defun situation-fold (state percept verdict now)

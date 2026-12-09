@@ -446,10 +446,19 @@ operator has spoken, is checked by a thought before it is sent.")
             ;; A reminder going off is something noticed; the claim above
             ;; already holds, so a crash here loses the thought, never repeats it.
             (when (eql wake 1)
-              (request-thought kernel "noticing" (format nil "It is ~a: ~a~@[~%~%~a~]~@[~%~%~a~]" slot text
-                                                         (and (string= asked-mode "context") +context-woke+)
-                                                         (and created (ignore-errors (premise-check kernel created :what "This reminder"))))
-                               :audience audience :source-event-id (event-id fired)))))))
+              (let ((prompt (format nil "It is ~a: ~a~@[~%~%~a~]~@[~%~%~a~]" slot text
+                                    (and (string= asked-mode "context") +context-woke+)
+                                    (and created (ignore-errors (premise-check kernel created :what "This reminder"))))))
+                (if (or (eq t (ignore-errors (setting kernel "loop.enabled")))
+                        (eq t (ignore-errors (setting kernel "loop.events"))))
+                    (ignore-errors
+                      (funcall 'queue-loop-event kernel "schedule" "due"
+                               :observation-id (format nil "schedule:~a:~a" id (event-id fired))
+                               :place "schedule" :source-tier "household"
+                               :origin "noticing" :audience audience
+                               :source-event-id (event-id fired) :reason prompt))
+                    (request-thought kernel "noticing" prompt
+                                     :audience audience :source-event-id (event-id fired)))))))))
 
 ;;; The Coming up slot: what has just gone off (context mode), then what is next.
 

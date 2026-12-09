@@ -28,7 +28,9 @@
   "Live hearer tier for the current step: \"household\" | \"outside\" | NIL (unbound).")
 
 (defun loop-context-enabled-p (kernel)
-  (and kernel (eq t (ignore-errors (setting kernel "loop.context")))))
+  (and kernel
+       (or (eq t (ignore-errors (setting kernel "loop.enabled")))
+           (eq t (ignore-errors (setting kernel "loop.context"))))))
 
 (defun effective-recall-audience (kernel audience)
   "Audience used for passive recall and recent activity. When Stage 4

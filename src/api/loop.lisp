@@ -16,6 +16,9 @@
 ;;; STRICT BOUNDARY (Kimi's declarative-policy rule): this file holds ZERO
 ;;; domain branches — no room, chat, docket, concern, or mail knowledge.
 
+(define-setting "loop.enabled"
+  :type :boolean :default nil :group "Continuity"
+  :description "Master switch for the One-Loop architecture: enables all loop areas (room, stream, bookmarks, chat, quiet, events, context) as one unified stream.")
 (define-setting "loop.room"
   :type :boolean :default nil :group "Continuity"
   :description "The loop, not the room, decides when the shared room starts a thought (one-loop stage 2). Off: the room starts them on arrival, as before.")
@@ -28,9 +31,10 @@
 
 (defun loop-owns-p (kernel area)
   "Whether the loop, not AREA's own handler, starts thoughts for AREA
-(reads boolean setting \"loop.<area>\")."
+(true when master loop.enabled is on, or when individual setting loop.<area> is on)."
   (and (stringp area) (plusp (length area))
-       (eq t (ignore-errors (setting kernel (format nil "loop.~a" area))))))
+       (or (eq t (ignore-errors (setting kernel "loop.enabled")))
+           (eq t (ignore-errors (setting kernel (format nil "loop.~a" area)))))))
 
 ;;; Waking. A receptor publishing a percept that wants attention wakes the
 ;;; loop at once (bus.lisp calls loop-wake), so a reply is never a pass late.

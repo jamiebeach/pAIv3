@@ -20,6 +20,9 @@
 (define-setting "loop.quiet"
   :type :boolean :default nil :group "Continuity"
   :description "The loop, not periodic quiet-tick, starts quiet-time, concern, docket and free-time thoughts.")
+(define-setting "loop.events"
+  :type :boolean :default nil :group "Continuity"
+  :description "The loop, not direct periodic/event handlers, starts thoughts for due schedules, due carried items, crew forum posts, and mail/calendar watch notices.")
 
 ;;; ---------------------------------------------------------------------------
 ;;; 1. Paused Bookmarks Auto-Resume (durable feeder, pri 55)
@@ -225,3 +228,88 @@ alternation, quiet starters, or rumination). Returns thought-id or NIL."
                          (declare (ignore cand))
                          (let ((res (%run-quiet-selection k)))
                            (if (integerp res) res nil)))))))
+
+;;; ---------------------------------------------------------------------------
+;;; 4. Event Feeders: Schedules, Carried Due, Forum Posts, Watch Notices
+;;; ---------------------------------------------------------------------------
+
+(pai-v3.mind:define-focus-policy "schedule-due"
+  :priority 75
+  :concurrency-group "events:schedule"
+  :max-concurrent 1
+  :settle-cooldown-s 5
+  :context-recipe "situation-focus"
+  :preemption-policy :allow)
+
+(pai-v3.mind:define-focus-policy "carried-due"
+  :priority 65
+  :concurrency-group "events:carried"
+  :max-concurrent 1
+  :settle-cooldown-s 10
+  :context-recipe "situation-focus"
+  :preemption-policy :allow)
+
+(pai-v3.mind:define-focus-policy "forum-work"
+  :priority 60
+  :concurrency-group "events:forum"
+  :max-concurrent 1
+  :settle-cooldown-s 5
+  :context-recipe "situation-focus"
+  :preemption-policy :allow)
+
+(pai-v3.mind:define-focus-policy "watch-noticing"
+  :priority 50
+  :concurrency-group "events:watch"
+  :max-concurrent 1
+  :settle-cooldown-s 15
+  :context-recipe "situation-focus"
+  :preemption-policy :allow)
+
+(pai-v3.mind:define-candidate-source "events" (kernel now)
+  (when (loop-owns-p kernel "events")
+    (let ((items (pai-v3.mind:situation-pending kernel :now now))
+          (out '()))
+      (dolist (item items)
+        (let* ((ref (obj-get item "ref"))
+               (since-str (obj-get item "since"))
+               (sub-at (or (and (stringp since-str) (ignore-errors (parse-iso8601 since-str))) now))
+               (percept (and (stringp ref) (pai-v3.mind:bus-by-observation-id kernel ref)))
+               (rec (and percept (obj-get percept "receptor")))
+               (ev (and percept (pai-v3.mind:lookup-loop-event ref))))
+          (when (and percept ev (member rec '("schedule" "carried" "forum" "watch") :test #'equal))
+            (let* ((r ref)
+                   (reason (or (getf ev :reason) ""))
+                   (aud (or (getf ev :audience) "operator"))
+                   (origin (or (getf ev :origin) (if (equal rec "forum") "work" "noticing")))
+                   (src-id (getf ev :source-event-id))
+                   (pol-ref (cond ((equal rec "schedule") "schedule-due")
+                                  ((equal rec "carried") "carried-due")
+                                  ((equal rec "forum") "forum-work")
+                                  (t "watch-noticing")))
+                   (ckey (or (getf ev :coalesce-key) r)))
+              (when (plusp (length reason))
+                (push (pai-v3.mind:make-focus-candidate
+                       :id r
+                       :policy-ref pol-ref
+                       :coalesce-key ckey
+                       :priority 15
+                       :salience (cond ((equal rec "schedule") 0.82d0)
+                                       ((equal rec "carried") 0.72d0)
+                                       ((equal rec "forum") 0.70d0)
+                                       (t 0.62d0))
+                       :submitted-at sub-at
+                       :audience-ref aud
+                       :evidence-refs (list r)
+                       :on-absorb-fn (lambda (k sib)
+                                       (declare (ignore sib))
+                                       (pai-v3.mind:drop-loop-event r)
+                                       (pai-v3.mind:situation-mark-taken k r))
+                       :execute-fn (lambda (k cand)
+                                     (declare (ignore cand))
+                                     (pai-v3.mind:drop-loop-event r)
+                                     (pai-v3.mind:situation-mark-taken k r)
+                                     (request-thought k origin reason
+                                                      :audience aud
+                                                      :source-event-id src-id)))
+                      out))))))
+      (nreverse out))))

@@ -47,7 +47,7 @@
    #:situation-ingest #:situation-tick #:situation-pending
    #:situation-hearers #:situation-mark-taken #:situation-render
    ;; bus lookup (bus.lisp)
-   #:bus-publish #:bus-read #:bus-by-observation-id
+   #:bus-publish #:bus-read #:bus-by-observation-id #:queue-loop-event #:lookup-loop-event #:drop-loop-event
    ;; declarative attention substrate (loop-attention.lisp, one-loop stage 2b)
    #:focus-policy #:make-focus-policy #:focus-policy-name #:register-focus-policy #:define-focus-policy #:find-focus-policy
    #:focus-candidate #:make-focus-candidate #:focus-candidate-id #:focus-candidate-policy-ref
