@@ -95,4 +95,61 @@
       (let ((text (context-text k "operator" "Who paints in the family?")))
         (is (search "Recalled about Lee" text) "a fact near in meaning brings up who it is about")))))
 
+(deftest multi-turn-semantic-cue-bridges-elliptical-turns
+  ;; Bead v3-bo0: an elliptical follow-up turn inherits recent dialogue topic in its semantic cue.
+  (with-recall (k)
+    (form-memory k :kind "fact"
+                   :content "SYNTHETIC operator paused mail and calendar reauthorization due to privacy concerns."
+                   :sensitivity "operator-only")
+    (pai-v3.mind::request-missing-embeddings k :every 0)
+    (loop repeat 200 until (eq :idle (run-scheduler-step k)))
+    (receive-turn k :channel "web" :audience "operator" :speaker "Operator"
+                    :text "SYNTHETIC Thinking about mail and calendar privacy today."
+                    :origin (obj "principal_type" "operator"))
+    (let ((text (context-text k "operator" "What do you think about that?")))
+      (is (search "paused mail and calendar reauthorization" text)
+          "elliptical turn recalls memory via multi-turn semantic cue"))))
+
+(deftest passive-lexical-fts-surfaces-unembedded-memory-and-older-experience
+  ;; Bead v3-bo0: FTS5 surfaces keyword matches even when embeddings are unavailable,
+  ;; with leading provenance and without echoing turns already in :dialogue.
+  (with-temp-kernel (k)
+    (let ((*embedder* (lambda (texts) (declare (ignore texts)) (error "embedder offline"))))
+      (form-memory k :kind "fact"
+                     :content "SYNTHETIC telescope mirror requires collimation before winter solstice."
+                     :sensitivity "operator-only")
+      (let ((text (context-text k "operator" "Any notes on telescope collimation?")))
+        (is (search "telescope mirror requires collimation" text)
+            "FTS5 surfaces matching memory even when embedder is offline")
+        (is (search "a memory from today" text)
+            "recalled memory leads with origin and age"))
+      (is (null (search "winter solstice" (context-text k "peer:guest" "Any notes on telescope collimation?")))
+          "peer audience never receives operator-only FTS5 memories"))))
+
+(deftest temporal-semantic-channel-favors-same-day-relevant-memory
+  ;; Bead v3-bo0: recent-memories-near boosts same-day semantically relevant memories
+  ;; while excluding unrelated noise and respecting audience sensitivity.
+  (with-recall (k)
+    (let ((old-id (form-memory k :kind "fact"
+                                 :content "SYNTHETIC evening bath routine with warm water and epsom salts."
+                                 :sensitivity "operator-only"))
+          (new-id (form-memory k :kind "fact"
+                                 :content "SYNTHETIC evening bath running with warm water after training."
+                                 :sensitivity "operator-only"))
+          (noise-id (form-memory k :kind "fact"
+                                   :content "SYNTHETIC quarterly tax spreadsheet reconciliation ledger."
+                                   :sensitivity "operator-only")))
+      (declare (ignore new-id noise-id))
+      (pai-v3.mind::request-missing-embeddings k :every 0)
+      (loop repeat 200 until (eq :idle (run-scheduler-step k)))
+      ;; Age the older memory by 30 days.
+      (sql-exec (kernel-db k) "UPDATE memory_nodes SET created_at=?1 WHERE id=?2"
+                (iso8601 (- (now) (* 30 86400))) old-id)
+      (let* ((vec (embed "evening bath warm water" k))
+             (recent (recent-memories-near k vec "operator" :hours 48 :k 4 :max-distance 0.85d0)))
+        (is (= 1 (length recent)) "only the relevant same-day memory enters temporal-semantic channel")
+        (is (search "after training" (second (first recent))))
+        (is (null (recent-memories-near k vec "peer:guest" :hours 48 :k 4 :max-distance 0.85d0))
+            "audience sensitivity is enforced before scoring")))))
+
 (run-suite "recall-mechanism")

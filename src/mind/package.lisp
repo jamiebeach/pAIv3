@@ -8,7 +8,7 @@
    ;; dialogue
    #:receive-turn #:deliver-reply #:post-notice #:recent-dialogue #:parse-structured-silence
    #:dialogue-row-text #:dialogue-row-tokens #:dialogue-row-event-id
-   #:dialogue-row-speaker #:dialogue-row-channel
+   #:dialogue-row-speaker #:dialogue-row-channel #:dialogue-row-kind
    ;; provider
    #:provider-profile #:make-provider-profile #:complete #:provider-failure
    #:provider-failure-status #:provider-failure-partial
@@ -96,7 +96,7 @@
    ;; incubation (v3-okh.8)
    #:note-incubation-fragment #:open-incubation-promotions #:incubation-for-lane #:settle-incubation #:run-incubation-pass #:*incubation-synthesizer*
    ;; memory
-   #:form-memory #:recall #:withheld-topics #:encode-vector #:decode-vector
+   #:form-memory #:recall #:recent-memories-near #:withheld-topics #:encode-vector #:decode-vector
    #:sensitivities-for #:*embedder* #:embed
    ;; grants
    ;; interaction recall

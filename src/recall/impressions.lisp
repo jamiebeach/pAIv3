@@ -76,8 +76,8 @@ in the ledger."
                 "through_event_id" through-event-id)))
 
 (defun %revision (kernel anchor)
-  "(settled through-event-id revision) of ANCHOR's latest revision, or NIL."
-  (sql-row (kernel-db kernel) "SELECT settled,through_event_id,revision FROM impressions WHERE anchor=?1 LIMIT 1" anchor))
+  "(settled through-event-id revision revised-at) of ANCHOR's latest revision, or NIL."
+  (sql-row (kernel-db kernel) "SELECT settled,through_event_id,revision,revised_at FROM impressions WHERE anchor=?1 LIMIT 1" anchor))
 
 ;;; Anchors
 
@@ -154,12 +154,15 @@ by default, those ANCHOR itself opens."
               ;; Pictures of the operator's world are the operator's.
               :pictures (and operator entity (pictures-of kernel entity))
               :settled settled
+              ;; Bead v3-wdy: carry revised_at so settled prose renders with an
+              ;; explicit "as of" timestamp instead of undated present tense.
+              :revised-at (and revision operator (fourth revision) (%ago kernel (fourth revision)))
               :fresh (subseq fresh 0 (min *fresh-most* (length fresh)))
               :open (open-items-about kernel terms audience)
               :revision (third revision))))))
 
 (defun render-impression (impression)
   "IMPRESSION as the lines the agent reads, marked as recall."
-  (destructuring-bind (&key name kind settled fresh open pictures &allow-other-keys) impression
-    (format nil "Recalled about ~a (~a):~@[~%~{  ~a~^~%~}~]~@[~%  Pictures (stored image ids, to look at or use as references): ~{~a~^, ~}~]~@[~%  Lately:~%~{    ~a~^~%~}~]~@[~%  Open:~%~{    ~a~^~%~}~]"
-            name kind settled pictures fresh open)))
+  (destructuring-bind (&key name kind settled revised-at fresh open pictures &allow-other-keys) impression
+    (format nil "Recalled about ~a (~a):~@[~%  [settled as of ~a]~]~@[~%~{  ~a~^~%~}~]~@[~%  Pictures (stored image ids, to look at or use as references): ~{~a~^, ~}~]~@[~%  Lately:~%~{    ~a~^~%~}~]~@[~%  Open:~%~{    ~a~^~%~}~]"
+            name kind (and settled revised-at) settled pictures fresh open)))

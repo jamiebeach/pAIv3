@@ -55,8 +55,11 @@
       (revise-impression k sam "An old friend; just started a new job.")
       (receive-turn k :channel "web" :audience "operator" :speaker "Operator" :text "Sam says hello"
                       :origin (obj "principal_type" "operator"))
-      (let ((imp (impression k sam "operator")))
+      (let* ((imp (impression k sam "operator"))
+             (rendered (render-impression imp)))
         (is (equal '("An old friend; just started a new job.") (getf imp :settled)) "the written sense of them")
+        (is (stringp (getf imp :revised-at)) "revised_at is carried on the impression (v3-wdy)")
+        (is (search "[settled as of " rendered) "rendered settled prose leads with its revision date (v3-wdy)")
         (is (= 1 (length (getf imp :fresh))) "and only what came after it")
         (is (search "says hello" (first (getf imp :fresh))))
         (is (= 1 (getf imp :revision)))))))

@@ -119,6 +119,24 @@ distances returned are exact."
            #'< :key (lambda (row) (- (third row) (* strength-weight (fourth row)))))
      0 (min k (length nearest)))))
 
+(defun recent-memories-near (kernel query-vector audience &key (hours 48) (k 4) (pool 40) (max-distance 0.55d0))
+  "Up to K memories formed within the last HOURS that AUDIENCE may receive,
+ranked by exact cosine distance to QUERY-VECTOR (nearest first) and filtered
+by MAX-DISTANCE. Returns (id content distance strength created-at source-event-id).
+Bead v3-bo0: gives same-day/recent memories a direct temporal-semantic path
+without dumping unrelated recent noise."
+  (let* ((allowed (sensitivities-for kernel audience))
+         (since (iso8601 (- (now) (* hours 3600))))
+         (rows (when (and allowed query-vector)
+                 (apply #'sql-rows (kernel-db kernel)
+                        (format nil "SELECT id,content,strength,created_at,source_event_id,pai_cosine_distance(retrieval_embedding,?1) FROM memory_nodes WHERE sensitivity IN (~a) AND created_at>=?2 AND retrieval_embedding IS NOT NULL ORDER BY created_at DESC LIMIT ?3"
+                                (%in-list 4 (length allowed)))
+                        query-vector since pool allowed)))
+         (scored (loop for (id content strength created-at source-event-id d) in rows
+                       when (and (realp d) (<= d max-distance))
+                         collect (list id content d strength created-at source-event-id))))
+    (subseq (sort scored #'< :key #'third) 0 (min k (length scored)))))
+
 (defparameter *withheld-threshold* 0.35d0
   "Cosine distance under which a withheld memory counts as relevant enough to
 mention that restricted information exists. Tuned for nomic-embed-text.")
