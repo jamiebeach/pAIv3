@@ -264,10 +264,9 @@ In the shared room only open is allowed: the item is worked on later in a though
              (t "action must be open, list, update, wait, complete or cancel")))))
 
 (define-slot-source :docket (kernel request max)
-  (when (equal "operator" (getf request :audience))
-    (mapcar (lambda (i) (format nil "- ~a (~a~:[~;, parked~]): next, ~a" (obj-get i "title") (obj-get i "priority")
-                                (eq t (obj-get i "parked")) (obj-get i "next_step")))
-            (docket-items kernel))))
+  (mapcar (lambda (i) (format nil "- ~a (~a~:[~;, parked~]): next, ~a" (obj-get i "title") (obj-get i "priority")
+                              (eq t (obj-get i "parked")) (obj-get i "next_step")))
+          (docket-items kernel)))
 
 (define-open-items "docket" (kernel terms audience)
   (when (equal audience "operator")

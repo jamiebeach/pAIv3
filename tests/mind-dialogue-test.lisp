@@ -173,4 +173,24 @@
       (is (<= (length notices) pai-v3.mind::*notice-max-count*) "notice count is capped")
       (is (search "important human message" (dialogue-row-text (first turns)))))))
 
+(deftest exclude-id-omits-only-source-turn-without-hiding-newer-replies
+  ;; Regression for parallel room greetings: if a peer turn arrives mid-thought
+  ;; (event_id N) and our own reply lands at N+1, answering N must still see N+1.
+  (with-temp-kernel (k)
+    (let* ((op (receive-turn k :channel "room" :audience "room:commons" :speaker "Operator"
+                             :text "SYNTHETIC good morning all!" :origin (operator-origin)))
+           (peer (receive-turn k :channel "room" :audience "room:commons" :speaker "Peer"
+                               :text "SYNTHETIC morning Operator, Agent is here too"
+                               :origin (obj "principal_type" "peer")))
+           (my-reply (deliver-reply k :channel "room" :audience "room:commons"
+                                    :text "SYNTHETIC Good morning Operator, glad you are here!"
+                                    :in-reply-to (event-id op))))
+      (declare (ignore my-reply))
+      (let* ((rows (recent-dialogue k "room:commons" :exclude-id (event-id peer)))
+             (texts (mapcar #'dialogue-row-text rows)))
+        (is (notany (lambda (x) (search "Agent is here too" x)) texts)
+            "excluded source turn is omitted")
+        (is (some (lambda (x) (search "Good morning Operator, glad you are here!" x)) texts)
+            "newer reply delivered after source turn stays visible")))))
+
 (run-suite "mind-dialogue")

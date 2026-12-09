@@ -195,8 +195,11 @@ time, dated by when the memory was formed. Read-time only."
 ;;; Context slot sources
 
 (define-slot-source :restricted (kernel request max)
-  (let ((topics (withheld-topics kernel (embed (or (getf request :query) (getf request :task)) kernel)
-                                 (getf request :audience))))
+  (let* ((aud (getf request :audience))
+         (eff (if (fboundp 'effective-recall-audience)
+                  (effective-recall-audience kernel aud)
+                  aud))
+         (topics (withheld-topics kernel (embed (or (getf request :query) (getf request :task)) kernel) eff)))
     (mapcar (lambda (topic)
               (let ((text (format nil "I hold information about ~a that is not for this audience." topic)))
                 (list text (estimate-tokens text))))

@@ -335,12 +335,12 @@ explicitly anchoring both ends of the gap so wording never goes stale across tur
       (list text (dialogue-row-tokens row) (if assistant-p "assistant" "user")))))
 
 (define-slot-source :dialogue (kernel request max)
-  (let* ((before (and (getf request :exclude-source-turn) (getf request :source-event-id)))
+  (let* ((exclude (and (getf request :exclude-source-turn) (getf request :source-event-id)))
          (as-messages (getf request :as-messages))
          (audience (getf request :audience))
          (chron (recent-dialogue kernel audience
                                  :token-budget (if as-messages (* 2 max) max)
-                                 :before-id before)))
+                                 :exclude-id exclude)))
     (if as-messages
         (multiple-value-bind (closed notices current gap-seconds convo-end-at next-at)
             (%find-conversation-doorway kernel audience chron (%dialogue-source-at kernel request)
@@ -438,12 +438,20 @@ thoughts are omitted so recent real thoughts stay in view."
         (incf n)))))
 
 (define-slot-source :activity (kernel request max)
-  ;; Recent thoughts visible to this audience, newest first.
-  (loop for (nil reason outcome status at) in
-        (activity-window kernel (getf request :audience) :exclude (or (getf request :thought-id) 0)
-                         :reflecting (and (getf request :reflecting) (equal "operator" (getf request :audience))))
-        for text = (%activity-line kernel reason outcome status at)
-        collect (list text (estimate-tokens text))))
+  ;; Recent thoughts visible to this audience, newest first. When Stage 4
+  ;; loop.context is on and every hearer is household, include operator + room
+  ;; activity together via self_activity so recent 1:1 chats stay continuous.
+  (let* ((aud (getf request :audience))
+         (eff (if (fboundp 'effective-recall-audience)
+                  (effective-recall-audience kernel aud)
+                  aud))
+         (household-room-p (and (equal eff "operator") (not (equal aud "operator")))))
+    (loop for (nil reason outcome status at) in
+          (activity-window kernel aud :exclude (or (getf request :thought-id) 0)
+                           :reflecting (or household-room-p
+                                           (and (getf request :reflecting) (equal "operator" aud))))
+          for text = (%activity-line kernel reason outcome status at)
+          collect (list text (estimate-tokens text)))))
 
 (defparameter +activity-kinds+
   '(("Check ONE proposed post" . "Reviewed a draft before it was sent")
@@ -485,7 +493,7 @@ rows judged unrelated to the thought (cull.lisp).")
   (let ((fn (gethash source *slot-sources*))
         (req (if as-messages (list* :as-messages t request) request)))
     (cond ((null fn) (values nil 0 "unavailable"))
-          ((not (slot-audience-allowed-p source (getf request :audience)))
+          ((not (slot-audience-allowed-p source (getf request :audience) kernel))
            (values nil 0 "withheld"))
           (t (handler-case
             (let ((kept '()) (used 0))

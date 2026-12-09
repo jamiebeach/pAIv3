@@ -274,6 +274,12 @@ merging overlapping memory IDs. Returns (values rendered-items memory-ids)."
 
 (define-slot-source :recollection (kernel request max)
   (let* ((audience (getf request :audience))
+         ;; When Stage 4 loop.context is active and every hearer is household,
+         ;; passive recall may draw on operator memories/experience while still
+         ;; building the cue from the live conversation in AUDIENCE.
+         (recall-aud (if (fboundp 'effective-recall-audience)
+                         (effective-recall-audience kernel audience)
+                         audience))
          (thought (getf request :thought-id))
          (task (or (getf request :query) (getf request :task) ""))
          (dialogue-rows (recent-dialogue kernel audience :token-budget 600 :max-rows 4))
@@ -285,20 +291,20 @@ merging overlapping memory IDs. Returns (values rendered-items memory-ids)."
          (most (setting kernel "recall.anchors_per_cue")))
     (multiple-value-bind (exact named) (%exact-anchors kernel (format nil "~a~%~a" task recent))
       (let* ((anchors (remove-if (lambda (a) (member a already :test #'equal))
-                                 (remove-duplicates (append exact (and vector (%associated-anchors kernel vector audience)))
+                                 (remove-duplicates (append exact (and vector (%associated-anchors kernel vector recall-aud)))
                                                     :test #'equal :from-end t)))
-             (shown (%impressions kernel (subseq anchors 0 (min most (length anchors))) audience
+             (shown (%impressions kernel (subseq anchors 0 (min most (length anchors))) recall-aud
                                   (open-worlds-for kernel named)))
              (texts (mapcar #'second shown))
-             (semantic (and vector (recall kernel vector audience :k 10)))
+             (semantic (and vector (recall kernel vector recall-aud :k 10)))
              (recent-k (setting kernel "recall.recent_k"))
              (temporal (and vector (plusp recent-k)
-                            (recent-memories-near kernel vector audience
+                            (recent-memories-near kernel vector recall-aud
                                                   :hours (setting kernel "recall.recent_hours")
                                                   :k recent-k
                                                   :max-distance (setting kernel "recall.recent_max_distance"))))
              (lex-q (%lexical-query task dialogue-rows))
-             (lexical (%lexical-experience kernel lex-q audience dialogue-ids :limit 8)))
+             (lexical (%lexical-experience kernel lex-q recall-aud dialogue-ids :limit 8)))
         (multiple-value-bind (fused-items mem-ids)
             (%fuse-recollection kernel semantic temporal lexical texts (setting kernel "recall.max_items"))
           (when (or shown fused-items)
@@ -308,7 +314,7 @@ merging overlapping memory IDs. Returns (values rendered-items memory-ids)."
                           "temporal" (length temporal)
                           "lexical" (length lexical)))
             (when shown
-              (prompt-due-intentions kernel (mapcar #'first shown) audience)))
+              (prompt-due-intentions kernel (mapcar #'first shown) recall-aud)))
           (when mem-ids
             (append! kernel "memory.recalled" (obj "memory_ids" mem-ids "thought_id" thought)))
           (append (mapcar (lambda (text) (list text (estimate-tokens text))) texts)

@@ -76,13 +76,12 @@ operator's words behind it from the record, and the ages."
           (operator-needs kernel)))
 
 (define-slot-source :needs (kernel request max)
-  (when (equal "operator" (getf request :audience))
-    (let ((used 0) (rows '()))
-      (dolist (row (operator-needs kernel) (nreverse rows))
-        (let* ((text (%need-line kernel row)) (tokens (estimate-tokens text)))
-          (when (> (+ used tokens) max) (return (nreverse rows)))
-          (incf used tokens)
-          (push (list text tokens) rows))))))
+  (let ((used 0) (rows '()))
+    (dolist (row (operator-needs kernel) (nreverse rows))
+      (let* ((text (%need-line kernel row)) (tokens (estimate-tokens text)))
+        (when (> (+ used tokens) max) (return (nreverse rows)))
+        (incf used tokens)
+        (push (list text tokens) rows)))))
 
 (defun set-need (kernel &key id text record-ids recheck-days thought-id)
   "Keep or amend an entry. (values id nil), or (values nil why-not)."

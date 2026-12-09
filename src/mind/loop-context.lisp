@@ -30,6 +30,18 @@
 (defun loop-context-enabled-p (kernel)
   (and kernel (eq t (ignore-errors (setting kernel "loop.context")))))
 
+(defun effective-recall-audience (kernel audience)
+  "Audience used for passive recall and recent activity. When Stage 4
+loop.context is enabled and every live hearer is household, a shared household
+place may passively draw on operator recollection/activity; the instant an
+outside hearer is present (*step-hearer-tier* = \"outside\"), falls back
+strictly to AUDIENCE."
+  (if (and (loop-context-enabled-p kernel)
+           (equal *step-hearer-tier* "household")
+           (non-operator-audience-p audience))
+      "operator"
+      audience))
+
 (defun thought-place-name (thought)
   "Map THOUGHT's audience to a situation place name, or NIL for private/operator-only."
   (let ((aud (and thought (getf thought :audience))))

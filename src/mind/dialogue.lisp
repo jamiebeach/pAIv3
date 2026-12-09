@@ -309,11 +309,13 @@ channel and kind within *repeat-row-seconds*; NEWER maps each such key to its ti
                (snippet (subseq flat 0 end)))
           (format nil "~a~a… [notice #~d, ~d chars]" header snippet id (length body))))))
 
-(defun recent-dialogue (kernel audience &key (token-budget 4000) (max-rows 200) before-id (compact-notices t))
+(defun recent-dialogue (kernel audience &key (token-budget 4000) (max-rows 200) before-id exclude-id (compact-notices t))
   "Most recent dialogue visible to AUDIENCE across all channels, oldest first,
 fitted to TOKEN-BUDGET. One indexed read of at most MAX-ROWS rows.
 When COMPACT-NOTICES is true (default), bulky notices are shortened to a 1-line
-hint and capped to their own sub-budget so notices never evict human turns."
+hint and capped to their own sub-budget so notices never evict human turns.
+When EXCLUDE-ID is given, that single event_id is omitted without hiding newer
+rows that arrived after it."
   (let* ((rows (sql-rows (kernel-db kernel)
                          "SELECT event_id,channel,speaker,rendered,tokens,kind,at FROM working_dialogue WHERE audience=?1 AND event_id<?2 ORDER BY event_id DESC LIMIT ?3"
                          audience (or before-id most-positive-fixnum) max-rows))
@@ -324,8 +326,9 @@ hint and capped to their own sub-budget so notices never evict human turns."
          (notice-budget (max 200 (floor token-budget 6)))
          (newer (make-hash-table :test 'equal)))
     (loop for (id channel speaker text tokens kind at) in rows
-          for repeat = (%repeated-row-p newer channel speaker kind text at)
-          unless repeat
+          for skip-p = (and exclude-id (eql id exclude-id))
+          for repeat = (and (not skip-p) (%repeated-row-p newer channel speaker kind text at))
+          unless (or skip-p repeat)
           do (let* ((notice-p (and compact-notices (equal kind "notice")))
                     (localized (localize-dialogue kernel text))
                     (final-body (if notice-p

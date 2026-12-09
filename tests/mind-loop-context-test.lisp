@@ -123,4 +123,25 @@
         (is (equal "wrapping up" (getf log :reason))
             "structured silence reason recorded in room_quiet_log")))))
 
+(deftest fill-opens-household-slots-and-recall-on-household-room-and-closes-for-outside
+  (with-temp-kernel (k :agent-id "stage4-fill-test")
+    (change-setting k "loop.context" t :origin (obj "principal_type" "operator") :reason "test")
+    (open-work k :title "SYNTHETIC household docket item" :purpose "test"
+                 :operator-benefit "verify" :next-step "check")
+    (let ((*step-hearer-tier* "household"))
+      (is (equal "operator" (effective-recall-audience k "room:commons"))
+          "household room uses operator recall audience")
+      (multiple-value-bind (rows used status)
+          (pai-v3.mind::%fill k :docket (list :audience "room:commons" :task "hi") 600)
+        (declare (ignore used))
+        (is (equal "ok" status) "%fill passes kernel so household slot opens on room:commons")
+        (is (some (lambda (r) (search "household docket item" r)) rows))))
+    (let ((*step-hearer-tier* "outside"))
+      (is (equal "room:commons" (effective-recall-audience k "room:commons"))
+          "outside room falls back to room:commons recall audience")
+      (multiple-value-bind (rows used status)
+          (pai-v3.mind::%fill k :docket (list :audience "room:commons" :task "hi") 600)
+        (declare (ignore rows used))
+        (is (equal "withheld" status) "outside guest withholds household slots")))))
+
 (run-suite "mind-loop-context")
