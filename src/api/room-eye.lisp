@@ -23,7 +23,7 @@
 ;;; renderer polling, or one that does not answer in time, a look falls back to
 ;;; the headless browser here.
 
-(defparameter *room-eye-every-seconds* 12 "Shortest gap between two looks by one member.")
+(defparameter *room-eye-every-seconds* 3 "Shortest gap between two looks by one member.")
 (defparameter *room-eye-wait-seconds* 40 "Longest a look may take before it is given up.")
 (defparameter *room-eye-token-seconds* 60 "How long a look's token opens the page's routes.")
 
@@ -108,7 +108,8 @@ room or someone present) when given. Returns (obj image_data looked_at at)."
     (when (and at (> (length at) 60)) (setf at (subseq at 0 60)))
     (let ((last (gethash member *room-eye-last*)))
       (when (and last (< (- now last) *room-eye-every-seconds*))
-        (%room-refuse "Your eyes are still on the last look; look again in a few seconds.")))
+        (let ((wait (max 1 (- *room-eye-every-seconds* (- now last)))))
+          (%room-refuse "Your eyes are still on the last look; try again in ~d second~:p." wait))))
     (unless (bt:with-lock-held (*room-eye-lock*)
               (unless *room-eye-busy* (setf *room-eye-busy* t)))
       (%room-refuse "Someone else is looking right now; try again in a moment."))
