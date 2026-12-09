@@ -88,7 +88,8 @@
                  (:file "provenance")
                  (:file "spatial-map")
                  (:file "space")
-                 (:file "space-tools")))
+                 (:file "space-tools")
+                 (:file "embodied")))
    (:module "src/trust"
     :serial t
     :components ((:file "package")

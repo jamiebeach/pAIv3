@@ -265,6 +265,16 @@ alternation, quiet starters, or rumination). Returns thought-id or NIL."
   :context-recipe "situation-focus"
   :preemption-policy :allow)
 
+(pai-v3.mind:define-focus-policy "place-nudge"
+  :priority 25
+  :concurrency-group "events:nudge"
+  :max-concurrent 1
+  :settle-cooldown-s 1800
+  :in-flight-fn #'%quiet-busy-p
+  :budget-fn #'%quiet-budget-ok-p
+  :context-recipe "situation-focus"
+  :preemption-policy :allow)
+
 (pai-v3.mind:define-candidate-source "events" (kernel now)
   (when (loop-owns-p kernel "events")
     (let ((items (pai-v3.mind:situation-pending kernel :now now))
@@ -276,7 +286,7 @@ alternation, quiet starters, or rumination). Returns thought-id or NIL."
                (percept (and (stringp ref) (pai-v3.mind:bus-by-observation-id kernel ref)))
                (rec (and percept (obj-get percept "receptor")))
                (ev (and percept (pai-v3.mind:lookup-loop-event ref))))
-          (when (and percept ev (member rec '("schedule" "carried" "forum" "watch") :test #'equal))
+          (when (and percept ev (member rec '("schedule" "carried" "forum" "watch" "embodied") :test #'equal))
             (let* ((r ref)
                    (reason (or (getf ev :reason) ""))
                    (aud (or (getf ev :audience) "operator"))
@@ -285,6 +295,7 @@ alternation, quiet starters, or rumination). Returns thought-id or NIL."
                    (pol-ref (cond ((equal rec "schedule") "schedule-due")
                                   ((equal rec "carried") "carried-due")
                                   ((equal rec "forum") "forum-work")
+                                  ((equal rec "embodied") "place-nudge")
                                   (t "watch-noticing")))
                    (ckey (or (getf ev :coalesce-key) r)))
               (when (plusp (length reason))
@@ -292,10 +303,11 @@ alternation, quiet starters, or rumination). Returns thought-id or NIL."
                        :id r
                        :policy-ref pol-ref
                        :coalesce-key ckey
-                       :priority 15
+                       :priority (if (equal rec "embodied") 5 15)
                        :salience (cond ((equal rec "schedule") 0.82d0)
                                        ((equal rec "carried") 0.72d0)
                                        ((equal rec "forum") 0.70d0)
+                                       ((equal rec "embodied") 0.30d0)
                                        (t 0.62d0))
                        :submitted-at sub-at
                        :audience-ref aud
