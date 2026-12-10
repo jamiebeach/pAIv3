@@ -237,6 +237,23 @@ arguments. A whole call (no index, as in a non-streamed reply) is kept as is."
                   (setf at (+ close 12))))
               (obj "name" name "arguments" (json-encode args))))))))
 
+(defun %stream-before-tool-call (hold text)
+  "What of streamed TEXT may be shown, given HOLD (text kept back so far, or
+:stop once a tool call has begun). Returns (shown . new-hold): text up to a
+<tool_call> is shown, nothing after it, and a tail that could be the start
+of the tag waits for the next piece."
+  (if (eq hold :stop)
+      (cons "" :stop)
+      (let* ((all (concatenate 'string hold text))
+             (at (search "<tool_call>" all)))
+        (if at
+            (cons (subseq all 0 at) :stop)
+            (let ((keep (loop for n from (min (length all) 10) downto 1
+                              when (string= (subseq all (- (length all) n)) "<tool_call>" :end2 n)
+                                return n
+                              finally (return 0))))
+              (cons (subseq all 0 (- (length all) keep)) (subseq all (- (length all) keep))))))))
+
 (defun salvage-text-tool-calls (text tools)
   "Tool calls written as text in TEXT, for tools that were offered.
 Returns (values calls remaining-text); CALLS is NIL when there are none."
@@ -376,7 +393,7 @@ once with more room (GROWN marks that second ask)."
                         (and (provider-profile-secret profile)
                              (list (cons "Authorization" (list :secret (provider-profile-secret profile) "Bearer ~a"))))))
          (content (make-string-output-stream))
-         (tool-calls '()) (finish nil) (usage (obj)) (stream-error nil)
+         (tool-calls '()) (finish nil) (stream-hold "") (usage (obj)) (stream-error nil)
          (raw '()) (raw-count 0)          ; the last chunks as sent, kept for a failure
          (generation (incf *progress-generation*))
          (output-chars 0) (reasoning-chars 0) (argument-chars 0)
@@ -427,7 +444,12 @@ once with more room (GROWN marks that second ask)."
                        (unless first-content-ms (setf first-content-ms (ms)))
                        (write-string text content)
                        (incf output-chars (length text))
-                       (when on-delta (funcall on-delta text))))
+                       (when on-delta
+                         ;; A tool call written as text is not shown as it
+                         ;; streams: it is taken as a call when the turn ends.
+                         (let ((shown (%stream-before-tool-call stream-hold text)))
+                           (setf stream-hold (cdr shown))
+                           (when (plusp (length (car shown))) (funcall on-delta (car shown)))))))
                    ;; Reasoning is counted, never kept or shown (the terminal shows sizes only).
                    (let ((thinking (or (obj-get delta "reasoning") (obj-get delta "reasoning_content"))))
                      (when (and (stringp thinking) (plusp (length thinking)))

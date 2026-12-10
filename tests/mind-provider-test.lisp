@@ -405,4 +405,13 @@
       (is (equal "web_fetch" (obj-get (obj-get (first (obj-get r "tool_calls")) "function") "name")))
       (is (equal "" (obj-get r "content"))))))
 
+
+(deftest a-streamed-text-tool-call-is-not-shown
+  (let ((shown '()))
+    (with-temp-kernel (k)
+      (complete k (profile (fake 200 "" :chunks (mapcar (lambda (c) (json-encode (obj "choices" (list (obj "delta" (obj "content" c))))))
+                                                        (list "Checking. <tool" "_call>" "<function=web_fetch><parameter=url>u</parameter></function></tool_call>"))))
+                (user "go") :tools (%tt-tools) :on-delta (lambda (s) (push s shown))))
+    (is (equal "Checking. " (apply #'concatenate 'string (reverse shown))) "only the text before the call was shown, even with the tag split across pieces")))
+
 (run-suite "mind-provider")
