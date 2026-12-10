@@ -95,4 +95,31 @@
           (is (search "Forgot" (funcall pin k nil (obj "name" "Where We Parked" "forget" t))))
           (is (search "No pinned" (funcall mine k nil (obj)))))))))
 
+
+(deftest a-coarse-fix-is-recorded-but-does-not-move-the-operator
+  ;; v3-ma8: a 2000 m fix was named as where the operator was, 92 km from home,
+  ;; and 1500 m fixes beside 2 m ones gave 233 km/h.
+  (with-geocoder (calls)
+    (with-temp-kernel (k)
+      (change-setting k "time.zone" "America/New_York" :origin *loc-operator*)
+      (change-setting k "location.places" (list (obj "name" "Home" "lat" 10.5 "lon" 20.6 "radius_m" 200)) :origin *loc-operator*)
+      (loc-at ((loc-utc 12 0))
+        (pai-v3.api::record-location k 10.5005d0 20.6d0 :accuracy 5 :fixed-at (now-iso8601)))
+      (loc-at ((loc-utc 12 1))
+        (let ((p (pai-v3.api::record-location k 11.3d0 20.6d0 :accuracy 2000 :fixed-at (now-iso8601))))
+          (is (eq t (obj-get p "coarse")) "the coarse fix is marked")
+          (is (null (obj-get p "speed_kmh")) "no speed is derived from it")
+          (is (= 0 calls) "it is not geocoded")
+          (is (search "at Home" (first (pai-v3.api::location-present-lines k))) "the operator is still at Home")
+          (is (not (pai-v3.api::operator-driving-p k)) "and not driving"))))))
+
+(deftest a-move-within-the-fix-error-gives-no-speed
+  (with-geocoder (calls)
+    (with-temp-kernel (k)
+      (loc-at ((loc-utc 12 0))
+        (pai-v3.api::record-location k 10.7d0 20.4d0 :accuracy 150 :fixed-at (now-iso8601)))
+      (loc-at ((+ 30 (loc-utc 12 0)))
+        ;; ~220 m in 30 s would read as 26 km/h, but the fix is only good to 150 m.
+        (is (null (obj-get (pai-v3.api::record-location k 10.702d0 20.4d0 :accuracy 150 :fixed-at (now-iso8601)) "speed_kmh")))))))
+
 (run-suite "api-location")

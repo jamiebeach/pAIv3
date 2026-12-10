@@ -27,9 +27,14 @@
   :type :integer :min 1 :max 1440 :default 20 :group "Location"
   :description "A fix younger than this is where the operator is; an older one is only where they were last.")
 
+(define-setting "location.max_accuracy_m"
+  :type :integer :min 20 :max 5000 :default 250 :group "Location"
+  :description "A fix less accurate than this many metres is kept in the record but not trusted: it does not move where the operator is, is not named, and is not used for speed.")
+
 (define-event-type "operator.location"
   :schema (("lat" :number) ("lon" :number) ("accuracy_m" :number :optional) ("speed_kmh" :number :optional)
-           ("fixed_at" :string) ("place" :string) ("named" :boolean) ("driving" :boolean)))
+           ("fixed_at" :string) ("place" :string) ("named" :boolean) ("driving" :boolean)
+           ("coarse" :boolean :optional)))
 
 (define-projection "operator_location"
   :kind :inline
@@ -38,10 +43,12 @@
   :entity (lambda (e) (declare (ignore e)) "operator")
   :reduce (lambda (db e)
             (let ((p (event-payload e)))
+             ;; A coarse fix is on record but is not where the operator is (v3-ma8).
+             (unless (eq t (obj-get p "coarse"))
               ;; place_since: when the operator came to this place, or started driving.
               (sql-exec db "INSERT INTO operator_location(id,lat,lon,speed_kmh,fixed_at,place,named,driving,place_since) VALUES(1,?1,?2,?3,?4,?5,?6,?7,?4) ON CONFLICT(id) DO UPDATE SET lat=excluded.lat,lon=excluded.lon,speed_kmh=excluded.speed_kmh,fixed_at=excluded.fixed_at,place=excluded.place,named=excluded.named,driving=excluded.driving,place_since=CASE WHEN operator_location.driving=excluded.driving AND (excluded.driving=1 OR operator_location.place=excluded.place) THEN operator_location.place_since ELSE excluded.fixed_at END"
                         (obj-get p "lat") (obj-get p "lon") (obj-get p "speed_kmh") (obj-get p "fixed_at")
-                        (obj-get p "place") (if (eq t (obj-get p "named")) 1 0) (if (eq t (obj-get p "driving")) 1 0)))))
+                        (obj-get p "place") (if (eq t (obj-get p "named")) 1 0) (if (eq t (obj-get p "driving")) 1 0))))))
 
 (defun %metres-between (lat1 lon1 lat2 lon2)
   (let* ((r 6371000d0) (rad (/ pi 180))
@@ -80,12 +87,21 @@
 
 (defun record-location (kernel lat lon &key accuracy speed-kmh fixed-at)
   "Name the fix and record it. Returns the event's payload."
+  ;; A fix too coarse to trust (2000 m put the operator 92 km from home, and
+  ;; 1500 m fixes gave 233 km/h: v3-ma8) is recorded as coarse and nothing more.
+  (when (and (realp accuracy) (> accuracy (setting kernel "location.max_accuracy_m")))
+    (let ((payload (obj "lat" lat "lon" lon "fixed_at" (or fixed-at (now-iso8601)) "accuracy_m" accuracy
+                        "place" "a coarse fix, not trusted" "named" :false "driving" :false "coarse" t)))
+      (append! kernel "operator.location" payload)
+      (return-from record-location payload)))
   ;; No speed from the phone: from the last fix, if it is recent and far enough.
   (let ((last (sql-rows (kernel-db kernel) "SELECT lat,lon,fixed_at FROM operator_location WHERE id=1")))
     (when (and (not (realp speed-kmh)) last fixed-at)
       (destructuring-bind (plat plon pat) (first last)
         (let ((secs (- (parse-iso8601 fixed-at) (parse-iso8601 pat))))
-          (when (< 20 secs 600)
+          ;; Only a move clearly beyond this fix's own error counts.
+          (when (and (< 20 secs 600)
+                     (> (%metres-between lat lon plat plon) (* 2 (if (realp accuracy) accuracy 0))))
             (setf speed-kmh (* 3.6 (/ (%metres-between lat lon plat plon) secs))))))))
   (let* ((driving (and (realp speed-kmh) (>= speed-kmh (setting kernel "location.driving_kmh"))))
          (named (or (%named-place kernel lat lon) (%pinned-place kernel lat lon)))
