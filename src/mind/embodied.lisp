@@ -38,6 +38,10 @@
 
 (defvar *embodied-last-tick* (make-hash-table :test #'equal)
   "Agent-id -> universal time of last embodied tick.")
+(defvar *embodied-nudged-at* (make-hash-table :test #'equal)
+  "(agent-id . landmark-id) -> newest world ISO timestamp already nudged, so a
+pin or note update triggers check_changed_landmark at most once until newer
+content arrives.")
 
 (defun %embodied-local-hour (kernel)
   "Current local hour (0..23) in operator's timezone, or UTC hour on fallback."
@@ -81,14 +85,20 @@ queued/running, and no operator or shared-room turn happened within quiet.grace_
         (%profile raw))))
 
 (defun %changed-dynamic-landmarks (kernel place room-state)
-  "Return a list of (landmark-id description) for dynamic landmarks in PLACE
-that changed more recently than this agent's last direct look (spatial_landmarks.dyn_at)."
+  "Return a list of (landmark-id description world-at) for dynamic landmarks in
+PLACE that changed more recently than both this agent's last direct look
+(spatial_landmarks.dyn_at) and the last timestamp we already nudged them for."
   (when (and (equal place +shared-room-place+) (hash-table-p room-state))
-    (let ((out '()))
+    (let ((out '())
+          (aid (kernel-agent-id kernel)))
       (flet ((last-looked (lid)
                (sql-value (kernel-db kernel)
                           "SELECT dyn_at FROM spatial_landmarks WHERE place=?1 AND landmark_id=?2 LIMIT 1"
                           place lid))
+             (already-handled-p (lid world-at seen-at)
+               (let ((nudged (gethash (cons aid lid) *embodied-nudged-at*)))
+                 (or (and seen-at (or (null world-at) (not (string> world-at seen-at))))
+                     (and nudged (or (null world-at) (not (string> world-at nudged)))))))
              (newest-iso (items key)
                (let ((best nil))
                  (dolist (it items best)
@@ -100,17 +110,19 @@ that changed more recently than this agent's last direct look (spatial_landmarks
                (pin-at (and (listp pins) (or (newest-iso pins "pinned_at") (newest-iso pins "at"))))
                (seen-board (last-looked "bulletin_board")))
           (when (and (listp pins) pins
-                     (or (null seen-board) (and pin-at (string> pin-at seen-board))))
+                     (not (already-handled-p "bulletin_board" pin-at seen-board)))
             (push (list "bulletin_board"
-                        (format nil "bulletin_board has ~d pin~:p (updated since your last look)" (length pins)))
+                        (format nil "bulletin_board has ~d pin~:p (updated since your last look)" (length pins))
+                        (or pin-at (now-iso8601)))
                   out)))
         (let* ((notes (obj-get room-state "notes"))
                (note-at (and (listp notes) (newest-iso notes "left_at")))
                (seen-table (last-looked "worktable")))
           (when (and (listp notes) notes
-                     (or (null seen-table) (and note-at (string> note-at seen-table))))
+                     (not (already-handled-p "worktable" note-at seen-table)))
             (push (list "worktable"
-                        (format nil "worktable has ~d note~:p (updated since your last look)" (length notes)))
+                        (format nil "worktable has ~d note~:p (updated since your last look)" (length notes))
+                        (or note-at (now-iso8601)))
                   out))))
       (nreverse out))))
 
@@ -240,7 +252,9 @@ low-priority place-nudge on check_changed_landmark). Returns the action keyword.
         ((and (equal action "check_changed_landmark") changed)
          (let* ((first-changed (first changed))
                 (lid (first first-changed))
-                (desc (second first-changed)))
+                (desc (second first-changed))
+                (world-at (or (third first-changed) (now-iso8601))))
+           (setf (gethash (cons (kernel-agent-id kernel) lid) *embodied-nudged-at*) world-at)
            (multiple-value-bind (canon x z seatp) (%spot-coords place lid)
              (declare (ignore x z seatp))
              (when canon

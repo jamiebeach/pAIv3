@@ -530,25 +530,31 @@ resets her own body back to home cleanly (failure invariant)."
                    ;; dynamic memory markers.
                    (when (listp objects)
                      (dolist (obj-item objects)
-                       (when (and (hash-table-p obj-item)
-                                  (realp (obj-get obj-item "x"))
-                                  (realp (obj-get obj-item "z")))
-                         (let* ((oid (or (obj-get obj-item "id") (obj-get obj-item "name")))
-                                (lbl (or (obj-get obj-item "label") (obj-get obj-item "name") oid))
-                                (dyn-p (and (stringp oid)
-                                            (or (search "bulletin" (string-downcase oid))
-                                                (search "board" (string-downcase oid))
-                                                (search "worktable" (string-downcase oid))))))
-                           (when (stringp oid)
-                             (ignore-errors
-                               (observe-spatial-landmark kernel
-                                                         :place +shared-room-place+
-                                                         :landmark-id oid :label lbl
-                                                         :kind (or (obj-get obj-item "kind") "furniture")
-                                                         :stability (if dyn-p "dynamic" "static")
-                                                         :source "place:map"
-                                                         :x (obj-get obj-item "x")
-                                                         :z (obj-get obj-item "z"))))))))
+                       (let* ((oid (cond ((stringp obj-item) obj-item)
+                                         ((hash-table-p obj-item) (or (obj-get obj-item "id") (obj-get obj-item "name")))))
+                              (lbl (cond ((stringp obj-item) obj-item)
+                                         ((hash-table-p obj-item) (or (obj-get obj-item "label") (obj-get obj-item "name") oid))))
+                              (kind (or (and (hash-table-p obj-item) (obj-get obj-item "kind")) "furniture"))
+                              (raw-x (and (hash-table-p obj-item) (obj-get obj-item "x")))
+                              (raw-z (and (hash-table-p obj-item) (obj-get obj-item "z"))))
+                         (when (and (stringp oid) (plusp (length oid)))
+                           (multiple-value-bind (canon sx-o sz-o seatp)
+                               (if (and (realp raw-x) (realp raw-z))
+                                   (values oid raw-x raw-z nil)
+                                   (%spot-coords +shared-room-place+ oid))
+                             (declare (ignore seatp))
+                             (when (and canon (realp sx-o) (realp sz-o))
+                               (let ((dyn-p (or (search "bulletin" (string-downcase canon))
+                                                (search "board" (string-downcase canon))
+                                                (search "worktable" (string-downcase canon)))))
+                                 (ignore-errors
+                                   (observe-spatial-landmark kernel
+                                                             :place +shared-room-place+
+                                                             :landmark-id canon :label (or lbl canon)
+                                                             :kind kind
+                                                             :stability (if dyn-p "dynamic" "static")
+                                                             :source "place:map"
+                                                             :x sx-o :z sz-o)))))))))
                    (let* ((people-coords
                             (loop for e in others
                                   for ex = (and (hash-table-p e) (obj-get e "x"))

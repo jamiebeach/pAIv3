@@ -64,7 +64,10 @@
         (is (eq :check-changed-landmark action))
         (is (equal "bulletin_board" (obj-get (body-now k) "spot")) "walked to changed bulletin_board")
         (is (not (null (bus-by-observation-id k "nudge:commons:bulletin_board")))
-            "queued low-priority place_nudge percept on the bus")))))
+            "queued low-priority place_nudge percept on the bus"))
+      ;; A second tick with the SAME pin timestamp must NOT re-offer check_changed_landmark.
+      (let ((action2 (embodied-tick k :force t)))
+        (is (eq :stay-as-is action2) "same pin timestamp is not nudged repeatedly")))))
 
 
 (deftest embodied-questions-are-in-the-decisions-api-shape
