@@ -172,18 +172,31 @@ for the System-1 embodied decision call."
                               (when changed (list "check_changed_landmark"))))
          (move-spots (or (remove current-spot spots :test #'string-equal) spots (list "centre")))
          (qs (obj)))
-    (setf (gethash "action" qs)
-          (obj "type" "choose"
-               "instructions" "You are the agent's low-level embodied instinct during an idle quiet moment (no active conversation). Choose whether to stay still (stay_as_is — most common when comfortable), subtly shift posture/gaze here (shift_pose_here), move to a different spot for comfort/elbow-room/time-of-day (move_to_spot), or walk over to inspect a landmark that changed since your last look (check_changed_landmark)."
-               "options" action-opts))
-    (setf (gethash "target_spot" qs)
-          (obj "type" "choose"
-               "instructions" "If moving (move_to_spot), which open spot feels most natural right now given time_of_day, dwell_minutes, crowding, and mood?"
-               "options" move-spots))
-    (setf (gethash "posture" qs)
-          (obj "type" "choose"
-               "instructions" "What posture feels most natural right now? (sitting/resting on couch or worktable in evening/late_night or after standing long; standing when stretching or looking around)."
-               "options" (list "standing" "sitting" "resting")))
+    ;; The Decisions API takes "type" "choice" with "criteria" (label -> what it
+    ;; means), as every other caller sends; "choose"/"options" was answered HTTP
+    ;; 400 on every tick (2026-12-09, all three agents from 21:58).
+    (flet ((criteria (labels meaning)
+             (let ((c (obj)))
+               (dolist (l labels c) (setf (gethash l c) (funcall meaning l))))))
+      (setf (gethash "action" qs)
+            (obj "type" "choice"
+                 "instructions" "You are the agent's low-level embodied instinct during an idle quiet moment (no active conversation). Choose what the body does now."
+                 "criteria" (criteria action-opts
+                                      (lambda (l)
+                                        (cond ((equal l "stay_as_is") "Stay still: most common when comfortable.")
+                                              ((equal l "shift_pose_here") "Subtly shift posture or gaze, staying here.")
+                                              ((equal l "move_to_spot") "Move to a different spot for comfort, elbow room or the time of day.")
+                                              (t "Walk over to look at a landmark that changed since the last look."))))))
+      (setf (gethash "target_spot" qs)
+            (obj "type" "choice"
+                 "instructions" "If moving (move_to_spot), which open spot feels most natural right now given time_of_day, dwell_minutes, crowding and mood?"
+                 "criteria" (criteria move-spots (lambda (l) (format nil "The spot named ~a." l)))))
+      (setf (gethash "posture" qs)
+            (obj "type" "choice"
+                 "instructions" "What posture feels most natural right now?"
+                 "criteria" (obj "standing" "Standing: when stretching, looking around, or after sitting long."
+                                 "sitting" "Sitting at a seat (couch or worktable), e.g. in the evening or after standing long."
+                                 "resting" "Resting on a seat, relaxed, e.g. late at night."))))
     qs))
 
 (defun %choice-value (answers key)

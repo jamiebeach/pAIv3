@@ -66,4 +66,15 @@
         (is (not (null (bus-by-observation-id k "nudge:commons:bulletin_board")))
             "queued low-priority place_nudge percept on the bus")))))
 
+
+(deftest embodied-questions-are-in-the-decisions-api-shape
+  ;; 2026-12-09: "choose"/"options" was answered HTTP 400 on every tick.
+  (let ((qs (pai-v3.mind::%embodied-questions '("centre" "window" "couch") "centre" t)))
+    (maphash (lambda (k q)
+               (is (equal "choice" (obj-get q "type")) (format nil "~a is a choice question" k))
+               (is (hash-table-p (obj-get q "criteria")) (format nil "~a names its labels in criteria" k))
+               (is (null (obj-get q "options")) (format nil "~a sends no options key" k)))
+             qs)
+    (is (gethash "check_changed_landmark" (obj-get (obj-get qs "action") "criteria")) "the landmark option is offered when something changed")))
+
 (run-suite "mind-embodied")
