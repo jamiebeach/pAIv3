@@ -185,6 +185,79 @@ arguments. A whole call (no index, as in a non-streamed reply) is kept as is."
               (setf (gethash "arguments" have)
                     (concatenate 'string (or (obj-get have "arguments") "") (obj-get fn "arguments")))))))))
 
+;;; A tool call written as text. Some local servers (Strata serving Qwen 4,
+;;; 2026-12-10) sometimes leave the model's call unparsed in the content and
+;;; end the turn with "stop": the model chose the tool, nothing ran, and the
+;;; next turn could say it was done. A well-formed block naming a tool that
+;;; was offered is taken as the call it is. Two shapes, both Qwen's:
+;;;   <tool_call><function=NAME><parameter=K>V</parameter>...</function></tool_call>
+;;;   <tool_call>{"name": NAME, "arguments": {...}}</tool_call>
+
+(defun %offered-tool (tools name)
+  (find-if (lambda (tl) (equal name (obj-get (obj-get tl "function") "name"))) tools))
+
+(defun %param-value (tool key raw)
+  "RAW (a string) as the type TOOL declares for parameter KEY."
+  (let* ((props (obj-get (obj-get (obj-get tool "function") "parameters") "properties"))
+         (type (and (hash-table-p props) (obj-get (obj-get props key) "type")))
+         (v (string-trim '(#\Space #\Tab #\Newline #\Return) raw)))
+    (if (member type '("integer" "number" "boolean" "array" "object") :test #'equal)
+        (handler-case (json-parse v) (error () v))
+        v)))
+
+(defun %between (text start-tag end-tag from)
+  "The text between START-TAG and END-TAG at or after FROM, and the index after END-TAG."
+  (let ((s (search start-tag text :start2 from)))
+    (when s
+      (let* ((b (+ s (length start-tag))) (e (search end-tag text :start2 b)))
+        (when e (values (subseq text b e) (+ e (length end-tag)) s))))))
+
+(defun %parse-text-tool-call (body tools)
+  "One <tool_call> BODY as a tool call object, or NIL."
+  (let ((trimmed (string-trim '(#\Space #\Tab #\Newline #\Return) body)))
+    (if (and (plusp (length trimmed)) (char= #\{ (char trimmed 0)))
+        (let* ((j (ignore-errors (json-parse trimmed)))
+               (name (and (hash-table-p j) (obj-get j "name")))
+               (args (and name (obj-get j "arguments"))))
+          (when (and (stringp name) (%offered-tool tools name))
+            (obj "name" name "arguments" (if (stringp args) args (json-encode (or args (obj)))))))
+        (let* ((fs (search "<function=" trimmed))
+               (fe (and fs (position #\> trimmed :start fs)))
+               (name (and fe (string-trim " " (subseq trimmed (+ fs 10) fe))))
+               (tool (and name (%offered-tool tools name))))
+          (when tool
+            (let ((args (obj)) (at fe))
+              (loop
+                (let* ((ps (search "<parameter=" trimmed :start2 at))
+                       (pe (and ps (position #\> trimmed :start ps)))
+                       (close (and pe (search "</parameter>" trimmed :start2 pe))))
+                  (unless close (return))
+                  (let ((key (string-trim " " (subseq trimmed (+ ps 11) pe))))
+                    (setf (gethash key args) (%param-value tool key (subseq trimmed (1+ pe) close))))
+                  (setf at (+ close 12))))
+              (obj "name" name "arguments" (json-encode args))))))))
+
+(defun salvage-text-tool-calls (text tools)
+  "Tool calls written as text in TEXT, for tools that were offered.
+Returns (values calls remaining-text); CALLS is NIL when there are none."
+  (when (and tools (search "<tool_call>" text))
+    (let ((calls '()) (kept (make-string-output-stream)) (at 0))
+      (loop
+        (multiple-value-bind (body after start) (%between text "<tool_call>" "</tool_call>" at)
+          ;; An unclosed last block (the turn ended mid-close) still counts.
+          (unless body
+            (let ((s (search "<tool_call>" text :start2 at)))
+              (when s (setf body (subseq text (+ s 11)) after (length text) start s))))
+          (unless body (write-string text kept :start at) (return))
+          (let ((fn (%parse-text-tool-call body tools)))
+            (if fn
+                (progn (write-string text kept :start at :end start)
+                       (push (obj "id" (format nil "text-call-~d" (length calls)) "type" "function" "function" fn) calls))
+                (write-string text kept :start at :end after)))
+          (setf at after)))
+      (when calls
+        (values (nreverse calls) (string-trim '(#\Space #\Tab #\Newline #\Return) (get-output-stream-string kept)))))))
+
 (defvar *progress-hook* nil
   "(lambda (detail)) or NIL: called as a streamed call progresses, with an
 object of generation_id, output_characters, reasoning_characters,
@@ -406,6 +479,10 @@ once with more room (GROWN marks that second ask)."
           (fail :transient status (format nil "provider error mid-stream: ~a"
                                           (or (obj-get stream-error "message") "unknown"))))
         (let ((text (get-output-stream-string content)))
+          (when (null tool-calls)
+            (multiple-value-bind (salvaged rest) (salvage-text-tool-calls text tools)
+              (when salvaged
+                (setf tool-calls salvaged text rest finish "tool_calls"))))
           (when (and (zerop (length text)) (null tool-calls))
             ;; The provider billed for what it generated, though nothing came of it.
             (let ((microusd (%microusd profile usage (or (obj-get usage "prompt_tokens") 0) (or (obj-get usage "completion_tokens") 0))))

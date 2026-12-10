@@ -364,4 +364,45 @@
       (complete k p (list (obj "role" "user" "content" (list (obj "type" "image_url" "image_url" (obj "url" "data:image/png;base64,AAAA"))))))
       (is (eql 400 (obj-get (first sent) "reasoning_budget_tokens")) "an image keeps its own cap"))))
 
+
+;;; Tool calls written as text (Strata serving Qwen 4, 2026-12-10).
+(defun %tt-tools ()
+  (list (obj "type" "function" "function" (obj "name" "web_fetch" "parameters" (obj "type" "object" "properties" (obj "url" (obj "type" "string")))))
+        (obj "type" "function" "function" (obj "name" "read_forum" "parameters" (obj "type" "object" "properties" (obj "limit" (obj "type" "integer") "thread" (obj "type" "string")))))))
+
+(deftest a-tool-call-written-as-text-is-taken-as-the-call
+  (multiple-value-bind (calls rest)
+      (pai-v3.mind::salvage-text-tool-calls
+       (format nil "Let me read it.~%<tool_call>~%<function=web_fetch>~%<parameter=url>~%https://en.wikipedia.org/wiki/Analytical_engine~%</parameter>~%</function>~%</tool_call>")
+       (%tt-tools))
+    (is (= 1 (length calls)))
+    (is (equal "web_fetch" (obj-get (obj-get (first calls) "function") "name")))
+    (is (equal "https://en.wikipedia.org/wiki/Analytical_engine"
+               (obj-get (json-parse (obj-get (obj-get (first calls) "function") "arguments")) "url")))
+    (is (equal "Let me read it." rest) "the call is taken out of the text")))
+
+(deftest text-tool-calls-take-declared-types-json-bodies-and-an-unclosed-last-block
+  (let ((calls (pai-v3.mind::salvage-text-tool-calls
+                (format nil "<tool_call>{\"name\": \"read_forum\", \"arguments\": {\"limit\": 5}}</tool_call>~%<tool_call><function=read_forum><parameter=limit>3</parameter><parameter=thread>abc</parameter></function>")
+                (%tt-tools))))
+    (is (= 2 (length calls)))
+    (is (eql 5 (obj-get (json-parse (obj-get (obj-get (first calls) "function") "arguments")) "limit")))
+    (let ((a (json-parse (obj-get (obj-get (second calls) "function") "arguments"))))
+      (is (eql 3 (obj-get a "limit")) "an integer parameter is a number")
+      (is (equal "abc" (obj-get a "thread"))))))
+
+(deftest a-text-tool-call-for-a-tool-not-offered-stays-text
+  (is (null (pai-v3.mind::salvage-text-tool-calls "<tool_call><function=delete_everything></function></tool_call>" (%tt-tools))))
+  (is (null (pai-v3.mind::salvage-text-tool-calls "<tool_call><function=web_fetch></function></tool_call>" nil)) "no tools offered, nothing taken")
+  (is (null (pai-v3.mind::salvage-text-tool-calls "I would use web_fetch here." (%tt-tools)))))
+
+
+(deftest a-completed-call-with-a-text-tool-call-returns-the-call
+  (with-temp-kernel (k)
+    (let ((r (complete k (profile (fake 200 (ok-body (format nil "<tool_call>~%<function=web_fetch>~%<parameter=url>https://example.org</parameter>~%</function>~%</tool_call>"))))
+                       (user "fetch it") :tools (%tt-tools))))
+      (is (equal "tool_calls" (obj-get r "finish_reason")))
+      (is (equal "web_fetch" (obj-get (obj-get (first (obj-get r "tool_calls")) "function") "name")))
+      (is (equal "" (obj-get r "content"))))))
+
 (run-suite "mind-provider")
