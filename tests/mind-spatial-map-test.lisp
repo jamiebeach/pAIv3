@@ -71,4 +71,19 @@
       (is (search "workbench" rec) "out-of-place recall includes mapped layout")
       (is (search "2 wrenches and a caliper" rec) "out-of-place recall includes dated dynamic observation"))))
 
+(deftest facing-a-spot-while-standing-on-it-uses-declared-facing-not-atan-zero
+  ;; Regression for Angel's 2026-12-10 finding: standing at bulletin_board and
+  ;; calling face/look toward bulletin_board used to compute atan(0,0)=0 (south).
+  (with-temp-kernel (k :agent-id "spatial-face-singularity-test")
+    (set-body-pose k :place +shared-room-place+ :spot "bulletin_board" :facing 0.0d0 :posture "standing")
+    (multiple-value-bind (msg ok) (pai-v3.mind::%face-target k "bulletin_board")
+      (is ok "face-target succeeded while standing on bulletin_board")
+      (is (search "north" msg) "uses declared north facing instead of atan(0,0)=south")
+      (is (> (abs (obj-get (body-now k) "facing")) 3.0d0) "facing updated to ~pi (north)"))
+    ;; Also works generically in home (not coupled to commons).
+    (set-body-pose k :place "home" :spot "desk" :facing 0.0d0 :posture "standing")
+    (multiple-value-bind (msg ok) (pai-v3.mind::%face-target k "desk")
+      (is ok "face-target succeeded in home while standing at desk")
+      (is (search "east" msg) "uses home desk declared facing (east)"))))
+
 (run-suite "mind-spatial-map")

@@ -169,8 +169,12 @@ Returns the image id."
           (t "southwest"))))
 
 (defun %spot-coords (place spot-name)
+  "Return (values canon x z seatp default-facing) for SPOT-NAME in PLACE."
   (let ((s (and spot-name (assoc spot-name (cdr (assoc place *places* :test #'equal)) :test #'string-equal))))
-    (when s (values (first s) (second s) (third s) (member :seat s)))))
+    (when s
+      (let ((f (member :facing s)))
+        (values (first s) (second s) (third s) (and (member :seat s) t)
+                (and (second f) (float (second f) 1d0)))))))
 
 (defun %distance-2d (x1 z1 x2 z2)
   (sqrt (+ (expt (- (or x2 0d0) (or x1 0d0)) 2)

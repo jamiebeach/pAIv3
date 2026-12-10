@@ -107,14 +107,24 @@ turned-p)."
          (let* ((who (or (obj-get person "name") target))
                 (px (obj-get person "x"))
                 (pz (obj-get person "z"))
-                (facing (if (and (realp px) (realp pz)) (atan (- px sx) (- pz sz)) (or (obj-get b "facing") 0d0))))
+                (facing (if (and (realp px) (realp pz) (>= (%distance-2d sx sz px pz) 0.10d0))
+                            (atan (- px sx) (- pz sz))
+                            (or (and (realp (obj-get b "facing")) (obj-get b "facing")) 0d0))))
            (set-body-pose kernel :place place :facing facing :gaze who)
            (values (format nil "Turned to face ~a." who) t)))
         (t
-         (multiple-value-bind (canon tx tz seatp) (%spot-coords place target)
+         (multiple-value-bind (canon tx tz seatp default-facing) (%spot-coords place target)
            (declare (ignore seatp))
            (if canon
-               (let ((facing (atan (- tx sx) (- tz sz))))
+               ;; Generic singularity guard: when already standing at TARGET (<0.25m),
+               ;; atan(0,0) would spin south (0.0). Use the spot's declared :facing
+               ;; (or keep current facing) in any place.
+               (let* ((dist (%distance-2d sx sz tx tz))
+                      (facing (if (< dist 0.25d0)
+                                  (or default-facing
+                                      (and (realp (obj-get b "facing")) (obj-get b "facing"))
+                                      0d0)
+                                  (atan (- tx sx) (- tz sz)))))
                  (set-body-pose kernel :place place :facing facing :gaze canon)
                  (values (format nil "Turned to face ~a (~a)." canon (%heading-label facing)) t))
                (values (format nil "Could not find ~s among present members or spots in ~a." target place) nil))))))))
@@ -348,7 +358,7 @@ live pin_ids and captions so the agent can call examine_pin directly."
                (room (and (listp snap) (getf snap :room)))
                (pins (and (hash-table-p room) (obj-get room "pins"))))
           (when (and (listp pins) pins)
-            (let ((summary (format nil "~d pin~:p (~{~a~^; ~})"
+            (let ((summary (format nil "snapshot-text: ~d pin~:p (~{~a~^; ~})"
                                    (length pins)
                                    (mapcar (lambda (pin)
                                              (format nil "~a: ~a"
