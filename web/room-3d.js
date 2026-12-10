@@ -1255,7 +1255,8 @@ export class RoomStage {
       }
 
       entry.basePieces = Array.isArray(data.base) ? data.base : [];
-      await this.applyWearingAtomic(entry, Array.isArray(data.pieces) ? data.pieces : []);
+      const hideNodes = Array.isArray(data.hide_nodes) ? data.hide_nodes.filter((n) => typeof n === 'string' && n) : [];
+      await this.applyWearingAtomic(entry, Array.isArray(data.pieces) ? data.pieces : [], hideNodes);
     } catch (_) {
       // ignore transient poll failures
     } finally {
@@ -1269,10 +1270,11 @@ export class RoomStage {
    * then flip old/new garment visibility and base-body coverage in one synchronous step
    * so no frame ever shows a half-dressed intermediate state.
    */
-  async applyWearingAtomic(entry, nextPieces) {
+  async applyWearingAtomic(entry, nextPieces, hideNodes = []) {
     if (!entry.vrm || entry.disposed) return;
     const plan = planAtomicOutfitSwap(entry.activePieceIds, nextPieces);
-    if (entry.wearingInitialized && !plan.changed) return;
+    const hideKey = [...hideNodes].sort().join(',');
+    if (entry.wearingInitialized && !plan.changed && entry.lastHideNodesKey === hideKey) return;
 
     const epoch = ++entry.wearingEpoch;
 
@@ -1324,15 +1326,19 @@ export class RoomStage {
     }
     hideOutfitMeshes(entry.vrm.scene, keepNodes);
 
-    // Ensure any non-Outfit_ explicitly-named node/mesh piece is also toggled on.
-    if (keepNodes.size > 0) {
+    // Toggle non-Outfit_ baked nodes (e.g. Glasses): show worn ones, hide unworn ones.
+    const hideSet = new Set(hideNodes);
+    if (keepNodes.size > 0 || hideSet.size > 0) {
       entry.vrm.scene.traverse((o) => {
-        if (o.name && keepNodes.has(o.name) && !SHELLS.test(o.name)) o.visible = true;
+        if (!o.name || SHELLS.test(o.name)) return;
+        if (keepNodes.has(o.name)) o.visible = true;
+        else if (hideSet.has(o.name)) o.visible = false;
       });
     }
 
     entry.wearingInitialized = true;
     entry.activePieceIds = plan.nextIds;
+    entry.lastHideNodesKey = hideKey;
   }
 
   async _playClip(entry, clipName) {
