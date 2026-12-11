@@ -1,9 +1,9 @@
 (in-package #:pai-v3.test)
 (use-package (quote #:pai-v3.mind))
 
-;;; Holding what you joined (docs/design/holding-what-you-joined.md, run 1):
-;;; the scene summary names what she is in the middle of; each finished
-;;; conversation records nothing open, already held, or offered once.
+;;; What she is in the middle of (docs/design/momentum.md, Stage A): a
+;;; conversation's summary names threads she has a part in; they go on her
+;;; list, are shown in her own quiet turns, and leave only by her hand.
 
 (defparameter *ot-operator* (obj "principal_type" "operator"))
 
@@ -49,56 +49,120 @@
     (is (null open))
     (is (not found))))
 
-(deftest a-finished-conversation-records-what-she-is-in-the-middle-of
+(defparameter +ot-game-line+
+  "I am playing chess with Specter || my part: play black || where: after 10.Re1 || next: me || link: game g1")
+
+(defun %ot-rows (k) (sql-rows (kernel-db k) "SELECT what,my_part,where_text,next_actor,link,state FROM middle_items ORDER BY created_at"))
+
+(defun %ot-run-tool (k thought-id name args)
+  (funcall (pai-v3.mind::tool-run (gethash name *tools*)) k thought-id args))
+
+(deftest an-open-line-is-read-into-its-fields
+  (let ((p (pai-v3.mind::parse-open-line +ot-game-line+)))
+    (is (equal "I am playing chess with Specter" (getf p :what)))
+    (is (equal "play black" (getf p :my-part)))
+    (is (equal "after 10.Re1" (getf p :where)))
+    (is (equal "me" (getf p :next)))
+    (is (equal "game g1" (getf p :link))))
+  (let ((p (pai-v3.mind::parse-open-line "Watching the crew's game || my part: none || link: none")))
+    (is (null (getf p :my-part)) "none is no part")
+    (is (null (getf p :link))))
+  (is (null (getf (pai-v3.mind::parse-open-line "my game of chess with Aria") :my-part))
+      "a line without the form has no part"))
+
+(deftest a-thread-she-has-a-part-in-goes-on-her-list
   (with-clock
     (with-temp-kernel (k)
-      (%ot-room-scene k (format nil "Aria and I played some chess.~%OPEN:~%- my game of chess with Aria, my move"))
+      (%ot-room-scene k (format nil "Specter and I played chess.~%OPEN:~%- ~a~%- Angel's note on acoustics, which we talked about || my part: none" +ot-game-line+))
       (let ((sum (latest-scene-summary k "room:commons" "conversation")))
         (is sum)
         (is (not (search "OPEN" (format nil "~a" sum))) "the recap never carries the open list"))
-      (is (equal "open" (sql-value (kernel-db k) "SELECT state FROM scene_open LIMIT 1")))
-      (is (search "chess with Aria" (sql-value (kernel-db k) "SELECT lines FROM scene_open LIMIT 1"))))))
+      (let ((rows (%ot-rows k)))
+        (is (= 1 (length rows)) "talking about something is not a part in it")
+        (is (equal '("I am playing chess with Specter" "play black" "after 10.Re1" "me" "game g1" "open") (first rows))))
+      (is (equal "listed" (sql-value (kernel-db k) "SELECT state FROM scene_open LIMIT 1")))
+      (is (zerop (sql-value (kernel-db k) "SELECT count(*) FROM thoughts WHERE reason LIKE '%look open%'"))
+          "nothing is offered in a thought of its own"))))
 
-(deftest nothing-open-is-recorded-as-nothing-open
+(deftest nothing-open-and-nothing-hers-are-recorded
   (with-clock
     (with-temp-kernel (k)
-      (%ot-room-scene k (format nil "Aria and I chatted.~%OPEN: none"))
-      (is (equal "none" (sql-value (kernel-db k) "SELECT state FROM scene_open LIMIT 1"))))))
-
-(deftest an-open-thread-is-offered-once-in-a-private-thought
+      (%ot-room-scene k (format nil "We talked about the weather.~%OPEN: none"))
+      (is (equal "none" (sql-value (kernel-db k) "SELECT state FROM scene_open LIMIT 1")))))
   (with-clock
     (with-temp-kernel (k)
-      (change-setting k "loop.enabled" t :origin *ot-operator* :reason "test")
-      (change-setting k "quiet.enabled" t :origin *ot-operator* :reason "test")
-      (setf (gethash (kernel-agent-id k) pai-v3.api::*loop-cursor*) 0)
-      (%ot-room-scene k (format nil "Aria and I played some chess.~%OPEN:~%- my game of chess with Aria, my move"))
-      (let ((before (or (sql-value (kernel-db k) "SELECT max(id) FROM thoughts") 0)))
-        (pai-v3.api::loop-pass k)
-        (let ((row (sql-row (kernel-db k) "SELECT id,origin,audience,reason FROM thoughts WHERE id>?1 AND reason LIKE '%look open%' LIMIT 1" before)))
-          (is row "offered as a thought")
-          (is (equal "introspection" (second row)))
-          (is (equal "operator" (third row)) "private, not in the room")
-          (is (search "Letting go is a complete answer" (fourth row)))
-          (is (equal "offered" (sql-value (kernel-db k) "SELECT state FROM scene_open LIMIT 1")))
-          (is (eql (first row) (sql-value (kernel-db k) "SELECT thought_id FROM scene_open LIMIT 1")) "the record names the thought")
-          ;; Never again for the same conversation.
-          (append! k "thought.ended" (obj "thought_id" (first row) "outcome" "concluded" "summary" "Let it go."))
-          (pai-v3.mind:stream-reset k)
-          (advance 120)
-          (pai-v3.api::loop-pass k)
-          (is (= 1 (sql-value (kernel-db k) "SELECT count(*) FROM thoughts WHERE reason LIKE '%look open%'"))))))))
+      (%ot-room-scene k (format nil "We watched a game.~%OPEN:~%- Aria and Specter's game || my part: none"))
+      (is (equal "not-mine" (sql-value (kernel-db k) "SELECT state FROM scene_open LIMIT 1")))
+      (is (null (%ot-rows k))))))
 
-(deftest a-thread-she-already-holds-is-settled-without-asking
+(deftest what-she-holds-has-on-her-list-or-let-go-is-not-handed-back
   (with-clock
     (with-temp-kernel (k)
-      (change-setting k "loop.enabled" t :origin *ot-operator* :reason "test")
-      (change-setting k "quiet.enabled" t :origin *ot-operator* :reason "test")
-      (setf (gethash (kernel-agent-id k) pai-v3.api::*loop-cursor*) 0)
       (append! k "carried.added" (obj "id" "c-1" "what" "Finish the chess match with Aria" "why" "test" "by" "agent"))
-      (%ot-room-scene k (format nil "Aria and I played some chess.~%OPEN:~%- my chess match with Aria"))
-      (pai-v3.api::loop-pass k)
-      (is (zerop (sql-value (kernel-db k) "SELECT count(*) FROM thoughts WHERE reason LIKE '%look open%'")) "no thought")
-      (is (equal "already-held" (sql-value (kernel-db k) "SELECT state FROM scene_open LIMIT 1"))))))
+      (pai-v3.mind::record-open-threads k "room:commons" 1 (list "my chess match with Aria || my part: finish the match"))
+      (is (null (%ot-rows k)) "already held")
+      (is (equal "already-held" (sql-value (kernel-db k) "SELECT state FROM scene_open LIMIT 1")))
+      (pai-v3.mind::record-open-threads k "room:commons" 2 (list +ot-game-line+))
+      (pai-v3.mind::record-open-threads k "room:commons" 3 (list +ot-game-line+))
+      (is (= 1 (length (%ot-rows k))) "not twice")
+      (let ((id (sql-value (kernel-db k) "SELECT item_id FROM middle_items LIMIT 1")))
+        (is (search "Say why" (%ot-run-tool k 1 "in_the_middle_of" (obj "action" "let_go" "id" id))) "letting go asks why")
+        (%ot-run-tool k 1 "in_the_middle_of" (obj "action" "let_go" "id" id "reason" "we finished it over the board"))
+        (is (equal '("released" "we finished it over the board")
+                   (sql-row (kernel-db k) "SELECT state,reason FROM middle_items WHERE item_id=?1" id))))
+      (pai-v3.mind::record-open-threads k "room:commons" 4 (list +ot-game-line+))
+      (is (= 1 (length (%ot-rows k))) "what she let go is not handed back"))))
+
+(deftest the-list-is-shown-in-her-voice-and-read-through-its-link
+  (with-clock
+    (with-temp-kernel (k)
+      (let ((board "after 10.Re1; You are to move."))
+        (pai-v3.mind::register-middle-link-reader "testlink" (lambda (k id) (declare (ignore k)) (and (equal id "g1") board)))
+        (pai-v3.mind::record-open-threads
+         k "room:commons" 1
+         (list "I am playing chess with Specter || my part: play black || where: after 9.Rxe4 || next: me || link: testlink g1"
+               "Writing up the day with Aria || my part: write my half || next: Aria"))
+        (multiple-value-bind (text shown) (pai-v3.mind::middle-block k)
+          (is (search "You are in the middle of these" text))
+          (is (search "you were going to play black" text) "her own sentence")
+          (is (search "Where it stands: after 10.Re1; You are to move." text) "read through the link, not the summary")
+          (is (not (search "after 9.Rxe4" text)))
+          (is (search "Waiting on Aria" text))
+          (is (< (search "chess" text) (search "Writing up" text)) "hers to act on comes first")
+          (is (search "a full answer too" text) "doing something else is a choice")
+          (let ((tid (request-thought k "introspection" "Free time." :audience "operator")))
+            (pai-v3.mind::record-middle-surfaced k tid shown)
+            (is (= 2 (sql-value (kernel-db k) "SELECT count(*) FROM middle_items WHERE times_shown=1")))
+            ;; She looks at the board in that thought: chosen, once it ends.
+            (append! k "thought.step" (obj "thought_id" tid "kind" "tool_call" "part" 0 "text" ""
+                                           "tool" "chess" "call_id" "c1" "arguments" "{\"action\":\"look\",\"game_id\":\"g1\"}"))
+            (append! k "thought.ended" (obj "thought_id" tid "outcome" "concluded" "summary" "Looked at the board."))))
+        (setf board "after 11.Nf3; Specter is to move.")
+        (pai-v3.mind::middle-block k)
+        (is (sql-value (kernel-db k) "SELECT 1 FROM middle_items WHERE chosen_thought IS NOT NULL AND what LIKE '%chess%'")
+            "a thought that acted on it chose it")
+        (is (= 1 (length (latest-event-ids k "middle.advanced" 5))) "a change in where it stands is an advance")))))
+
+(deftest waiting-lowers-a-row-and-never-closes-it
+  (with-clock
+    (with-temp-kernel (k)
+      (pai-v3.mind::record-open-threads k "room:commons" 1 (list "A puzzle with Specter || my part: solve my half || where: stuck on clue 4 || next: me"))
+      (dotimes (i 5)
+        (multiple-value-bind (text shown) (pai-v3.mind::middle-block k)
+          (is text)
+          (pai-v3.mind::record-middle-surfaced k (request-thought k "introspection" "Free time." :audience "operator") shown)))
+      (is (equal '("open" 4) (sql-row (kernel-db k) "SELECT state,shown_unchanged FROM middle_items LIMIT 1"))
+          "shown unchanged, still open"))))
+
+(deftest free-time-shows-what-she-is-in-the-middle-of
+  (with-clock
+    (with-temp-kernel (k)
+      (change-setting k "quiet.free_time_minutes" 120 :origin *ot-operator* :reason "test")
+      (pai-v3.mind::record-open-threads k "room:commons" 1 (list +ot-game-line+))
+      (let ((id (pai-v3.mind::%start-free-time k)))
+        (is (search "Free time." (getf (thought-row k id) :reason)))
+        (is (search "you were going to play black" (getf (thought-row k id) :reason)))
+        (is (equal id (sql-value (kernel-db k) "SELECT shown_thought FROM middle_items LIMIT 1")) "surfaced, in that thought")))))
 
 (deftest held-matching-needs-real-overlap
   (is (pai-v3.mind::already-held-p "my chess match with Aria" '("Finish the chess match with Aria")))

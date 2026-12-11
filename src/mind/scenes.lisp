@@ -29,7 +29,9 @@
 ;;; is in the middle of
 
 (defparameter +open-threads-instruction+
-  "After the recap, on a new line, write OPEN: and then each thread this conversation left open that I am in the middle of, one per line starting with \"- \", in the first person and naming who else is in it if anyone. That means something I joined, started or promised here that the conversation did not finish. Only what I am in the middle of, not what was merely mentioned: commenting on something is not joining it, and an open question is not a thread. If there is none, write OPEN: none.")
+  "After the recap, on a new line, write OPEN: and then each thread this conversation left open where I have a part, one per line starting with \"- \", in this form:
+- <the thread, first person, naming who else is in it> || my part: <what only I will do in it> || where: <where it stands> || next: <me, or the name of whoever acts next> || link: <the kind and id of the shared thing if one was named, such as game 1f4bkz1zx or thread 081fdf52, else none>
+A thread is mine only when I have a part in it that nobody else will do: playing in it, or having said I would do something in it. Talking about something, commenting on it or watching it is not a part: leave those out. An open question is not a thread. If there is none, write OPEN: none.")
 
 (define-event-type "scene.summarized"
   :schema (("audience" :string)

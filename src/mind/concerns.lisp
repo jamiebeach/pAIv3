@@ -528,11 +528,14 @@ world rather than itself, even with concerns and work open."
                  (others (loop for f in *free-time-invitations*
                                for line = (ignore-errors (funcall f kernel))
                                when (and (stringp line) (plusp (length line))) collect line))
-                 (rhythm (ignore-errors (%free-time-rhythm kernel minutes last)))
-                 (id (request-thought kernel "introspection"
-                                      (format nil "~a~@[~%~%~a~]~{~%~%~a~}~@[~%~%~a~]" prompt lanes others rhythm))))
-            (append! kernel "quiet.ruminated" (obj "thought_id" id "free" t))
-            id))))))
+                 (rhythm (ignore-errors (%free-time-rhythm kernel minutes last))))
+            ;; What she is in the middle of (open-threads.lisp, momentum.md Stage A).
+            (multiple-value-bind (middle shown) (ignore-errors (middle-block kernel))
+              (let ((id (request-thought kernel "introspection"
+                                         (format nil "~a~@[~%~%~a~]~@[~%~%~a~]~{~%~%~a~}~@[~%~%~a~]" prompt middle lanes others rhythm))))
+                (append! kernel "quiet.ruminated" (obj "thought_id" id "free" t))
+                (ignore-errors (record-middle-surfaced kernel id shown))
+                id))))))))
 
 (defun %start-concern (kernel)
   "A thought for the most salient open concern ready to be attended."
@@ -568,12 +571,16 @@ material, nothing."
           (let ((seeds (%rumination-seeds kernel))
                 (summary (sql-value (kernel-db kernel) "SELECT text FROM working_summary WHERE audience=?1 LIMIT 1" "operator")))
             (when (or seeds summary)
-              (let ((id (request-thought
-                         kernel "introspection"
-                         (rumination-prompt (mapcar #'second seeds)
-                                            (and summary (subseq summary 0 (min 1200 (length summary))))))))
-                (append! kernel "quiet.ruminated" (obj "memory_ids" (mapcar #'first seeds) "thought_id" id))
-                id))))))))
+              (multiple-value-bind (middle shown) (ignore-errors (middle-block kernel))
+                (let ((id (request-thought
+                           kernel "introspection"
+                           (format nil "~a~@[~%~%~a~]"
+                                   (rumination-prompt (mapcar #'second seeds)
+                                                      (and summary (subseq summary 0 (min 1200 (length summary)))))
+                                   middle))))
+                  (append! kernel "quiet.ruminated" (obj "memory_ids" (mapcar #'first seeds) "thought_id" id))
+                  (ignore-errors (record-middle-surfaced kernel id shown))
+                  id)))))))))
 
 (defvar *quiet-starters* '()
   "Functions of the kernel that later layers offer as quiet-time material,

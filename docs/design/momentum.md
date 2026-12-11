@@ -218,3 +218,25 @@ among them poorly reflecting what she cares about.
   added, as against held items.
 - **Releasing keeps the why.** A release stores her reason, so a later
   thread can be judged against the reason and not only against the flag.
+
+## Built: Stage A (2026-12-11)
+
+src/mind/open-threads.lisp, with the summary instruction in scenes.lisp, the
+free-time and wandering prompts in concerns.lisp, and the link reader for
+`game <id>` in chess-tools.lisp. As designed, with these choices made while
+building:
+
+- The summary's OPEN line form is `what || my part: .. || where: .. || next:
+  .. || link: <kind> <id>`. A line whose part is none is evidence only.
+- **The notice is the block.** A newly listed row first appears in her next
+  free time or wandering, in her own voice. There is no separate notice and
+  no thought of its own (run 1's offer is gone).
+- At most four rows are shown, hers to act on first, then the least often
+  shown unchanged.
+- **Reading a linked row is a look:** the block shows the board as she would
+  see it, and the plugin records her look.
+- `in_the_middle_of` (list, done, let_go with a reason, update) is private
+  (operator-trust), since the list holds rows from every conversation.
+- The funnel is kept on the row: times shown, shown unchanged, last showing
+  thought, chosen thought, plus `middle.advanced` events when where it
+  stands changes between showings.

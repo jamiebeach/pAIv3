@@ -1,15 +1,24 @@
 (in-package #:pai-v3.mind)
 
-;;; Holding what you joined (docs/design/holding-what-you-joined.md, run 1).
+;;; What she is in the middle of (docs/design/momentum.md, Stage A; it grew
+;;; out of holding-what-you-joined.md, run 1).
 ;;;
 ;;; When a conversation ends, its scene summary (scenes.lisp) also names the
-;;; threads left open that she is in the middle of: things she joined,
-;;; started or promised that the conversation did not finish. No categories:
-;;; a game, a joint piece of work and a promise are all one plain line. Each
-;;; finished conversation records exactly one of: nothing open, open lines all
-;;; already held, or offered to her (once, in a private thought of hers, where
-;;; she holds each or lets it go). Nothing here runs on a clock or knows what
-;;; any activity is.
+;;; threads it left open. A line is hers only when she has a part in it that
+;;; nobody else will do (a seat: a player, the one who said she would write
+;;; it up); talking about something is not a seat (Angel, 12-11). Such a line
+;;; becomes a row of her own list, kept as evidence beside activities, not as
+;;; one: no limit of one at a time, and nothing is started. Each row keeps
+;;; where it stands and who acts next; a row with a link is read through it
+;;; when shown, so its state is the thing's, not the summary's paraphrase.
+;;;
+;;; The list is shown inside turns that are already hers (free time and quiet
+;;; wandering), in her own voice; doing something else is a full answer. No
+;;; clock is on any row: waiting on someone lowers a row in the list, never
+;;; its status. Letting go is remembered with its reason, so a later
+;;; conversation does not hand the same thing back. The funnel (available,
+;;; surfaced, chosen, advanced) is kept from what she does, with no report
+;;; to anyone.
 ;;;
 ;;; What she already holds is matched here, on her side, never passed into the
 ;;; summary call: a room conversation's summary goes back to the room, and her
@@ -38,6 +47,50 @@
                   (sql-exec db "UPDATE scene_open SET state=?1, thought_id=?2, settled_at=?3 WHERE event_id=?4"
                             (obj-get p "outcome") (obj-get p "thought_id") (event-at e) (obj-get p "open_event_id"))))))
 
+;;; Her list
+
+(define-event-type "middle.added"
+  :schema (("item_id" :string) ("what" :string) ("my_part" :string) ("audience" :string)
+           ("where" :string :optional) ("next" :string :optional) ("link" :string :optional)
+           ("scene_event_id" :integer :optional)))
+
+(define-event-type "middle.changed"
+  :schema (("item_id" :string) ("state" :string :optional) ("where" :string :optional)
+           ("next" :string :optional) ("reason" :string :optional) ("thought_id" :integer :optional)))
+
+(define-event-type "middle.surfaced"
+  :schema (("thought_id" :integer) ("items" :array)))
+
+(define-event-type "middle.chosen"
+  :schema (("item_id" :string) ("thought_id" :integer)))
+
+(define-event-type "middle.advanced"
+  :schema (("item_id" :string) ("from" :string :optional) ("to" :string :optional)))
+
+(define-projection "middle_items"
+  :kind :inline
+  :consumes ("middle.added" "middle.changed" "middle.surfaced" "middle.chosen")
+  :tables ("CREATE TABLE IF NOT EXISTS middle_items (item_id TEXT PRIMARY KEY, what TEXT NOT NULL, my_part TEXT NOT NULL, place TEXT NOT NULL, where_text TEXT, next_actor TEXT, link TEXT, state TEXT NOT NULL, reason TEXT, scene_event_id INTEGER, created_at TEXT NOT NULL, updated_at TEXT NOT NULL, shown_state TEXT, shown_unchanged INTEGER NOT NULL DEFAULT 0, times_shown INTEGER NOT NULL DEFAULT 0, shown_at TEXT, shown_thought INTEGER, chosen_thought INTEGER)"
+           "CREATE INDEX IF NOT EXISTS middle_items_state_idx ON middle_items(state,updated_at)"
+           "CREATE INDEX IF NOT EXISTS middle_items_shown_idx ON middle_items(shown_thought)")
+  :entity (lambda (e) (declare (ignore e)) "middle")
+  :reduce (lambda (db e)
+            (let ((p (event-payload e)))
+              (cond
+                ((equal (event-type e) "middle.added")
+                 (sql-exec db "INSERT OR IGNORE INTO middle_items(item_id,what,my_part,place,where_text,next_actor,link,state,scene_event_id,created_at,updated_at) VALUES(?1,?2,?3,?4,?5,?6,?7,'open',?8,?9,?9)"
+                           (obj-get p "item_id") (obj-get p "what") (obj-get p "my_part") (obj-get p "audience")
+                           (obj-get p "where") (obj-get p "next") (obj-get p "link") (obj-get p "scene_event_id") (event-at e)))
+                ((equal (event-type e) "middle.changed")
+                 (sql-exec db "UPDATE middle_items SET state=coalesce(?2,state), where_text=coalesce(?3,where_text), next_actor=coalesce(?4,next_actor), reason=coalesce(?5,reason), shown_unchanged=0, updated_at=?6 WHERE item_id=?1"
+                           (obj-get p "item_id") (obj-get p "state") (obj-get p "where") (obj-get p "next") (obj-get p "reason") (event-at e)))
+                ((equal (event-type e) "middle.chosen")
+                 (sql-exec db "UPDATE middle_items SET chosen_thought=?2 WHERE item_id=?1" (obj-get p "item_id") (obj-get p "thought_id")))
+                (t
+                 (dolist (it (coerce (or (obj-get p "items") '()) 'list))
+                   (sql-exec db "UPDATE middle_items SET shown_unchanged=CASE WHEN shown_state=?2 THEN shown_unchanged+1 ELSE 0 END, shown_state=?2, times_shown=times_shown+1, shown_at=?3, shown_thought=?4 WHERE item_id=?1"
+                             (obj-get it "item_id") (or (obj-get it "state") "") (event-at e) (obj-get p "thought_id"))))))))
+
 ;;; The noticing lives in the scene summary's own instruction (scenes.lisp,
 ;;; +open-threads-instruction+); this splits its answer.
 
@@ -59,26 +112,79 @@ OPEN: line the whole text is the recap and nothing is recorded as open."
                             for l = (string-trim '(#\Space #\Tab #\Return #\- #\* #\•) raw)
                             when (and (plusp (length l))
                                       (not (string-equal (string-right-trim "." l) "none")))
-                              collect (subseq l 0 (min 300 (length l))))))
+                              collect (subseq l 0 (min 500 (length l))))))
           (values recap (subseq lines 0 (min 6 (length lines))) t)))))
 
+(defun %none-p (s)
+  (or (null s) (zerop (length s))
+      (member (string-downcase (string-right-trim "." s)) '("none" "no" "n/a" "nothing" "-") :test #'string=)))
+
+(defun parse-open-line (line)
+  "One OPEN line, \"what || my part: .. || where: .. || next: .. || link: ..\",
+as a plist (:what :my-part :where :next :link); fields left out or none are NIL.
+A line without the separators is all :what, with no part."
+  (let* ((parts (mapcar (lambda (x) (string-trim '(#\Space #\Tab) x))
+                        (let ((out '()) (start 0))
+                          (loop for i = (search "||" line :start2 start)
+                                do (push (subseq line start (or i (length line))) out)
+                                   (if i (setf start (+ i 2)) (return)))
+                          (nreverse out))))
+         (plist (list :what (first parts))))
+    (dolist (f (rest parts) plist)
+      (let ((colon (position #\: f)))
+        (when colon
+          (let ((key (string-downcase (string-trim " " (subseq f 0 colon))))
+                (val (string-trim '(#\Space #\Tab) (subseq f (1+ colon)))))
+            (unless (%none-p val)
+              (let ((k (cond ((member key '("my part" "part" "my_part") :test #'string=) :my-part)
+                             ((string= key "where") :where)
+                             ((string= key "next") :next)
+                             ((string= key "link") :link))))
+                (when k (setf (getf plist k) (subseq val 0 (min 300 (length val)))))))))))))
+
+(defun %new-item-id ()
+  (format nil "m-~(~36r~)" (+ (* (get-universal-time) 1000) (random 1000))))
+
 (defun record-open-threads (kernel audience last-event-id lines)
-  "Record what the scene left open; no LINES is recorded too, as nothing open."
-  (let ((o (obj "audience" audience "last_event_id" last-event-id)))
-    (when lines (setf (gethash "lines" o) lines))
-    (append! kernel "scene.open" o)))
+  "Record what the scene left open (no LINES is recorded too, as nothing open),
+and put on her list each line she has a part in that she does not already
+hold, have on the list, or have let go. Returns the scene.open event id."
+  (let* ((o (obj "audience" audience "last_event_id" last-event-id))
+         (eid (progn (when lines (setf (gethash "lines" o) lines))
+                     (event-id (append! kernel "scene.open" o)))))
+    (when lines
+      (let* ((mine (remove-if-not (lambda (p) (getf p :my-part)) (mapcar #'parse-open-line lines)))
+             (held (and mine (append (held-texts kernel) (middle-texts kernel))))
+             (added 0))
+        (dolist (p mine)
+          (let ((line (format nil "~a ~a" (getf p :what) (getf p :my-part))))
+            (unless (already-held-p line held)
+              (incf added)
+              (push line held)
+              (append! kernel "middle.added"
+                       (let ((a (obj "item_id" (%new-item-id)
+                                     "what" (getf p :what) "my_part" (getf p :my-part)
+                                     "audience" audience "scene_event_id" eid)))
+                         (when (getf p :where) (setf (gethash "where" a) (getf p :where)))
+                         (when (getf p :next) (setf (gethash "next" a) (getf p :next)))
+                         (when (getf p :link) (setf (gethash "link" a) (getf p :link)))
+                         a)))))
+        (settle-open-scene kernel eid (cond ((plusp added) "listed")
+                                            (mine "already-held")
+                                            (t "not-mine")))))
+    eid))
 
 ;;; What she already holds, matched by meaning words (cheap, no model)
 
 (defparameter +open-stopwords+
   '("that" "this" "with" "from" "about" "have" "will" "would" "there" "their" "they" "them"
     "what" "when" "were" "been" "into" "your" "just" "than" "then" "also" "some" "still"
-    "game" "thing" "things" "next" "time" "back" "keep" "said"))
+    "game" "thing" "things" "next" "time" "back" "keep" "said" "part" "where"))
 
 (defun %open-words (text)
   (let ((words '()))
     (dolist (w (uiop:split-string (string-downcase (or text ""))
-                                  :separator '(#\Space #\Tab #\Newline #\, #\. #\; #\: #\! #\? #\( #\) #\" #\' #\/ #\-)))
+                                  :separator '(#\Space #\Tab #\Newline #\, #\. #\; #\: #\! #\? #\( #\) #\" #\' #\/ #\- #\|)))
       (when (and (> (length w) 3) (not (member w +open-stopwords+ :test #'string=)))
         (pushnew w words :test #'string=)))
     words))
@@ -93,6 +199,13 @@ items and docket work. Each source is read only if present."
               (q "SELECT what FROM carried_items WHERE state='open' LIMIT 50")
               (q "SELECT title FROM docket_items WHERE state IN ('active','waiting') LIMIT 30")))))
 
+(defun middle-texts (kernel)
+  "What is on her list or was let go from it: neither is handed back to her."
+  (ignore-errors
+   (mapcar (lambda (r) (format nil "~a ~a" (first r) (second r)))
+           (sql-rows (kernel-db kernel)
+                     "SELECT what,my_part FROM middle_items WHERE state IN ('open','released') ORDER BY updated_at DESC LIMIT 200"))))
+
 (defun %overlap (a b) (length (intersection a b :test #'string=)))
 
 (defun already-held-p (line held)
@@ -103,28 +216,138 @@ shared, and at least half of the line's own."
                                 (and (>= n 2) (>= (/ n (length lw)) 1/2))))
                   held))))
 
-(defun related-held (lines held &key (limit 5))
-  "Held items sharing any meaning word with LINES, for her to see beside them."
-  (let ((lw (reduce #'union (mapcar #'%open-words lines) :initial-value '())))
-    (let ((r (remove-if-not (lambda (h) (plusp (%overlap lw (%open-words h)))) held)))
-      (subseq r 0 (min limit (length r))))))
-
-(defun open-scenes (kernel &key (limit 3))
-  "Open, unsettled scenes as (event-id audience lines)."
-  (mapcar (lambda (r) (list (first r) (second r) (coerce (or (ignore-errors (json-parse (third r))) '()) 'list)))
-          (sql-rows (kernel-db kernel) "SELECT event_id,audience,lines FROM scene_open WHERE state='open' ORDER BY event_id LIMIT ?1" limit)))
-
-(defun open-threads-prompt (audience lines related)
-  (format nil "A conversation ~a has finished, and these threads in it look open, things you were in the middle of:~%~{- ~a~%~}~@[~%What you already hold that may be related:~%~{- ~a~%~}~]~%For each, hold it or let it go. Letting go is a complete answer. To hold something you share with someone, remember_to anchored on that person works best (about: their name; do: what you mean to do). For something you are doing over several sittings, an activity. Say plainly what you decided for each, and why if it matters."
-          (cond ((equal audience "operator") "with the operator")
-                ((room-audience-p audience) "in the shared room")
-                ((peer-audience-p audience) "with a crewmate")
-                (t "you were in"))
-          lines related))
-
 (defun settle-open-scene (kernel open-event-id outcome &key thought-id held-matches)
   (append! kernel "scene.open.settled"
            (let ((o (obj "open_event_id" open-event-id "outcome" outcome)))
              (when thought-id (setf (gethash "thought_id" o) thought-id))
              (when held-matches (setf (gethash "held_matches" o) held-matches))
              o)))
+
+;;; Reading a row through its link: "<kind> <id>", read by whatever registered
+;;; that kind (a plugin's tool does, for its own things). Nothing here knows
+;;; what any kind is.
+
+(defvar *middle-link-readers* '()
+  "Alist of (kind . function (kernel id) -> a short line on where it stands, or NIL).")
+
+(defun register-middle-link-reader (kind fn)
+  (let ((k (string-downcase kind)))
+    (setf *middle-link-readers* (acons k fn (remove k *middle-link-readers* :key #'car :test #'string=)))))
+
+(defun %link-parts (link)
+  "(values kind id) of a link \"<kind> <id>\", or NIL."
+  (when (stringp link)
+    (let* ((s (string-trim " " link)) (sp (position #\Space s)))
+      (when sp
+        (values (string-downcase (subseq s 0 sp)) (string-trim " " (subseq s sp)))))))
+
+(defun %read-link (kernel link)
+  (multiple-value-bind (kind id) (%link-parts link)
+    (let ((reader (and kind (cdr (assoc kind *middle-link-readers* :test #'string=)))))
+      (when (and reader (plusp (length id)))
+        (let ((s (ignore-errors (funcall reader kernel id))))
+          (and (stringp s) (plusp (length s)) (subseq s 0 (min 300 (length s)))))))))
+
+;;; Shown in her own quiet turns
+
+(defparameter *middle-most-shown* 4)
+
+(defun %next-is-me-p (next)
+  (or (null next) (member (string-downcase (string-right-trim "." next)) '("me" "i" "mine" "my move" "my turn") :test #'string=)))
+
+(defun open-middle-items (kernel)
+  "Open rows as (id what part where next link unchanged): hers to act on first,
+then the least often shown unchanged."
+  (let ((rows (sql-rows (kernel-db kernel)
+                        "SELECT item_id,what,my_part,where_text,next_actor,link,shown_unchanged FROM middle_items WHERE state='open' ORDER BY updated_at DESC LIMIT 40")))
+    (stable-sort (copy-list rows) #'<
+                 :key (lambda (r) (+ (if (%next-is-me-p (fifth r)) 0 10) (or (seventh r) 0))))))
+
+(defun %settle-funnel (kernel)
+  "Record chosen for rows last shown in a thought that has ended and acted on
+them: a call naming the row's link id, or the list tool on the row."
+  (let ((db (kernel-db kernel)))
+    (dolist (r (sql-rows db "SELECT m.item_id,m.link,m.shown_thought FROM middle_items m JOIN thoughts t ON t.id=m.shown_thought WHERE m.shown_thought>0 AND t.status='ended' AND (m.chosen_thought IS NULL OR m.chosen_thought<>m.shown_thought) LIMIT 20"))
+      (destructuring-bind (id link tid) r
+        (let ((link-id (nth-value 1 (%link-parts link)))
+              (calls (sql-rows db "SELECT coalesce(tool,''),coalesce(arguments,'') FROM thought_steps WHERE thought_id=?1 AND kind='tool_call' LIMIT 100" tid)))
+          (when (some (lambda (c) (or (and link-id (plusp (length link-id)) (search link-id (second c)))
+                                      (and (equal (first c) "in_the_middle_of") (search id (second c)))))
+                      calls)
+            (append! kernel "middle.chosen" (obj "item_id" id "thought_id" tid))))))))
+
+(defun middle-block (kernel)
+  "(values text shown) for her quiet turn: what she is in the middle of, in her
+own voice, or NIL. SHOWN is a list of (item-id state) to record once the
+thought exists."
+  (ignore-errors (%settle-funnel kernel))
+  (let* ((rows (open-middle-items kernel))
+         (rows (subseq rows 0 (min *middle-most-shown* (length rows))))
+         (shown '()) (lines '()))
+    (dolist (r rows)
+      (destructuring-bind (id what part where next link unchanged) r
+        (declare (ignore unchanged))
+        (let* ((state (or (%read-link kernel link) where ""))
+               (before (sql-value (kernel-db kernel) "SELECT shown_state FROM middle_items WHERE item_id=?1 LIMIT 1" id)))
+          (when (and (stringp before) (plusp (length before)) (plusp (length state)) (not (equal before state)))
+            (append! kernel "middle.advanced" (obj "item_id" id "from" before "to" state)))
+          (push (list id state) shown)
+          (push (format nil "- ~a: you were going to ~a.~@[ Where it stands: ~a~]~:[ Waiting on ~a.~;~*~] (~a)"
+                        what part (and (plusp (length state)) state)
+                        (%next-is-me-p next) next id)
+                lines))))
+    (when lines
+      (values (format nil "You are in the middle of these, from conversations you had:~%~{~a~%~}Take one up now if it draws you, or do something else; that is a full answer too. If one is finished or no longer yours, in_the_middle_of can say so (done, or let_go with your reason)."
+                      (nreverse lines))
+              (nreverse shown)))))
+
+(defun record-middle-surfaced (kernel thought-id shown)
+  (when (and thought-id shown)
+    (append! kernel "middle.surfaced"
+             (obj "thought_id" thought-id
+                  "items" (mapcar (lambda (s) (obj "item_id" (first s) "state" (second s))) shown)))))
+
+;;; Her own hand on the list
+
+(define-tool "in_the_middle_of"
+  :description "What you are in the middle of: threads from your conversations where you have a part nobody else will do (a game you are playing, a piece you said you would write). list shows them. done (id) when it is finished; let_go (id, reason) when it is no longer yours, and the reason is kept so it is not handed back; update (id, where and/or next) to note where it stands now and who acts next."
+  :summary "See or settle what you are in the middle of."
+  :available :operator-trust
+  :parameters (obj "type" "object"
+                   "properties" (obj "action" (obj "type" "string" "enum" (list "list" "done" "let_go" "update"))
+                                     "id" (obj "type" "string") "reason" (obj "type" "string")
+                                     "where" (obj "type" "string") "next" (obj "type" "string"))
+                   "required" (list "action"))
+  :run (lambda (kernel thought-id args)
+         (let* ((action (obj-get args "action")) (id (obj-get args "id"))
+                (row (and (stringp id) (sql-row (kernel-db kernel) "SELECT what,state FROM middle_items WHERE item_id=?1 LIMIT 1" id)))
+                (text (lambda (k) (let ((v (obj-get args k))) (and (stringp v) (plusp (length (string-trim " " v))) (string-trim " " v))))))
+           (cond
+             ((equal action "list")
+              (let ((rows (open-middle-items kernel)))
+                (if rows
+                    (format nil "~{~a~%~}" (mapcar (lambda (r) (format nil "~a: ~a; your part: ~a~@[; where: ~a~]~@[; next: ~a~]~@[; link: ~a~]"
+                                                                    (first r) (second r) (third r) (fourth r) (fifth r) (sixth r)))
+                                                   rows))
+                    "Nothing on your list.")))
+             ((not (member action '("done" "let_go" "update") :test #'equal)) "Name an action: list, done, let_go, update.")
+             ((null row) (format nil "No item ~a; list shows the ids." (or id "")))
+             ((not (equal (second row) "open")) (format nil "~a is already ~a." id (second row)))
+             ((equal action "done")
+              (append! kernel "middle.changed" (obj "item_id" id "state" "done" "thought_id" thought-id))
+              (format nil "Done: ~a." (first row)))
+             ((equal action "let_go")
+              (let ((reason (funcall text "reason")))
+                (if (null reason)
+                    "Say why you are letting it go, in a few words; it is kept so the same thing is not handed back to you."
+                    (progn (append! kernel "middle.changed" (obj "item_id" id "state" "released" "reason" reason "thought_id" thought-id))
+                           (format nil "Let go: ~a." (first row))))))
+             (t
+              (let ((where (funcall text "where")) (next (funcall text "next")))
+                (if (not (or where next))
+                    "Say where it stands (where) or who acts next (next)."
+                    (let ((o (obj "item_id" id "thought_id" thought-id)))
+                      (when where (setf (gethash "where" o) where))
+                      (when next (setf (gethash "next" o) next))
+                      (append! kernel "middle.changed" o)
+                      (format nil "Noted: ~a." (first row))))))))))

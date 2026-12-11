@@ -38,3 +38,19 @@
                        (err (format nil "The board could not be reached: ~a" err))
                        ((and (hash-table-p res) (stringp (obj-get res "text"))) (obj-get res "text"))
                        (t "The board gave no answer.")))))))
+
+;;; A row of her list linked "game <id>" (open-threads.lisp) is read through
+;;; the board when shown, so where it stands is the board's, not a summary's.
+;;; Reading it is a look: it is her seeing the board.
+(register-middle-link-reader
+ "game"
+ (lambda (kernel id)
+   (multiple-value-bind (res err) (%safe-room-call *room-plugin-fn* kernel "chess" "look" (obj "game_id" id))
+     (let ((text (and (null err) (hash-table-p res) (obj-get res "text"))))
+       (when (stringp text)
+         (let* ((lines (uiop:split-string text :separator '(#\Newline)))
+                (turn (find-if (lambda (l) (or (search " to move" l) (search "Finished:" l))) lines))
+                (moves (find-if (lambda (l) (eql 0 (search "Moves: " l))) lines))
+                (toks (and moves (uiop:split-string (subseq moves 7) :separator '(#\Space))))
+                (last-two (and toks (last toks (min 3 (length toks))))))
+           (format nil "~@[last moves ~{~a~^ ~}; ~]~a" last-two (or turn ""))))))))
