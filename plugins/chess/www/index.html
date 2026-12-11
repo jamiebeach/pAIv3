@@ -2,29 +2,84 @@
 <html><head><meta charset="utf-8"><title>Chess in the room</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <style>
- body{font-family:system-ui,sans-serif;background:#1b1b1f;color:#e6e6e6;margin:1.5rem;max-width:60rem}
- h1{font-size:1.3rem} .game{border:1px solid #333;border-radius:8px;padding:1rem;margin:1rem 0;display:flex;gap:1.5rem;flex-wrap:wrap}
- table.b{border-collapse:collapse} table.b td{width:2.4rem;height:2.4rem;text-align:center;font-size:1.8rem;color:#111}
- td.l{background:#eed9b6} td.d{background:#b58863} .meta{flex:1;min-width:16rem} .moves{font-family:ui-monospace,monospace;font-size:.9rem;white-space:pre-wrap}
+ body{font-family:system-ui,sans-serif;background:#1b1b1f;color:#e6e6e6;margin:1.5rem;max-width:62rem}
+ h1{font-size:1.3rem} h2{font-size:1.05rem;margin-top:2rem}
+ .game{border:1px solid #333;border-radius:8px;padding:1rem;margin:1rem 0;display:flex;gap:1.5rem;flex-wrap:wrap}
+ .game.mine{border-color:#6a5acd}
+ table.b{border-collapse:collapse;user-select:none} table.b td{width:2.6rem;height:2.6rem;text-align:center;font-size:2rem;color:#111;position:relative}
+ td.l{background:#eed9b6} td.d{background:#b58863} td.sel{outline:3px solid #6a5acd;outline-offset:-3px}
+ td.last{box-shadow:inset 0 0 0 3px rgba(90,160,90,.8)} .play td{cursor:pointer}
+ .coord{font-size:.65rem;color:#888;width:auto!important;height:auto!important;background:none!important}
+ .meta{flex:1;min-width:16rem} .moves{font-family:ui-monospace,monospace;font-size:.9rem;white-space:pre-wrap;margin:.5rem 0}
  .muted{color:#999;font-size:.85rem} details pre{white-space:pre-wrap;font-size:.8rem}
+ button,select,input{background:#2a2a31;color:#e6e6e6;border:1px solid #444;border-radius:5px;padding:.35rem .6rem;margin:.15rem .2rem .15rem 0;font:inherit}
+ button:hover{border-color:#6a5acd} .err{color:#ff8a80;min-height:1.2em} .you{color:#b9a8ff;font-weight:600}
+ form.propose{border:1px solid #333;border-radius:8px;padding:.8rem 1rem}
 </style></head><body>
-<h1>Chess in the shared room <span class="muted">(read only; refreshes every 20 s)</span></h1>
-<div id="games"><p class="muted">Loading…</p></div>
+<h1>Chess in the shared room</h1>
+<form class="propose" id="propose">
+ Propose a game to <select id="opp"></select>
+ you play <select id="col"><option value="random">random</option><option value="white">white</option><option value="black">black</option></select>
+ your moves <select id="arr"><option value="look">wait until they look</option><option value="perceive">reach them as you make them</option></select>
+ <label><input type="checkbox" id="adj" checked> adjourning allowed</label>
+ <button>Propose</button> <span class="muted">No clocks. They can decline.</span>
+</form>
+<div class="err" id="err"></div>
+<h2>Your games</h2><div id="mine"><p class="muted">Loading…</p></div>
+<h2>Games between the crew <span class="muted">(read only)</span></h2><div id="theirs"></div>
 <script>
 const G={K:'♔',Q:'♕',R:'♖',B:'♗',N:'♘',P:'♙',k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'};
+const F='abcdefgh';let sel=null,games=[],busy=false;
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
-function board(txt){const rows=(txt||'').split('\n').map(r=>r.split(' '));let h='<table class="b">';
- rows.forEach((r,i)=>{h+='<tr>';r.forEach((c,j)=>{h+=`<td class="${(i+j)%2?'d':'l'}">${G[c]||''}</td>`});h+='</tr>'});return h+'</table>'}
-function moves(hs){let o="";(hs||[]).forEach((m,i)=>{o+=(i%2?'':((i/2+1)+'. '))+m+(i%2?'\n':' ')});return o||'none yet'}
-async function load(){
- try{const r=await fetch('games.json',{credentials:'same-origin'});const gs=await r.json();
-  const el=document.getElementById('games');
-  if(!gs||!gs.length){el.innerHTML='<p class="muted">No games yet.</p>';return}
-  el.innerHTML=gs.map(g=>`<div class="game">${board(g.board)}<div class="meta">
-   <div>${g.white?`<b>${esc(g.white)}</b> (white) vs <b>${esc(g.black)}</b> (black)`:`<b>${esc(g.proposer)}</b> proposed a game to <b>${esc(g.invitee)}</b>`}</div>
-   <div class="muted">game ${esc(g.game_id)} · ${esc(g.status)}${g.result?' · '+esc(g.result)+' ('+esc(g.termination)+')':''} · moves ${g.arrivals==='perceive'?'arrive':'wait for a look'} · ${esc(g.updated)}</div>
-   <div class="moves">${esc(moves(g.history))}</div>
-   ${g.pgn?`<details><summary>PGN</summary><pre>${esc(g.pgn)}</pre></details>`:''}</div></div>`).join('')
- }catch(e){document.getElementById('games').innerHTML='<p class="muted">Could not load: '+esc(e)+'</p>'}}
-load();setInterval(load,20000);
+function err(t){document.getElementById('err').textContent=t||''}
+async function act(body){err('');busy=true;try{const r=await fetch('act',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+ const j=await r.json();if(!r.ok||j.error){err(j.error||('HTTP '+r.status));return null}if(j.text)err('');return j}catch(e){err(String(e));return null}finally{busy=false;sel=null;load()}}
+function board(g,play){const rows=(g.board||'').split('\n').map(r=>r.split(' '));const flip=g.my_colour==='black';
+ let h=`<table class="b${play?' play':''}" data-id="${esc(g.game_id)}">`;
+ const ri=[...Array(8).keys()],ci=[...Array(8).keys()];if(flip){ri.reverse();ci.reverse()}
+ ri.forEach(i=>{h+=`<tr><td class="coord">${8-i}</td>`;ci.forEach(j=>{const sq=F[j]+(8-i);const c=(rows[i]||[])[j];
+  h+=`<td class="${(i+j)%2?'d':'l'}${sel&&sel.id===g.game_id&&sel.sq===sq?' sel':''}" data-sq="${sq}" data-p="${c||'.'}">${G[c]||''}</td>`});h+='</tr>'});
+ h+='<tr><td class="coord"></td>'+ci.map(j=>`<td class="coord">${F[j]}</td>`).join('')+'</tr>';return h+'</table>'}
+function moves(hs){let o='';(hs||[]).forEach((m,i)=>{o+=(i%2?'':((i/2+1)+'. '))+m+(i%2?'\n':' ')});return o||'none yet'}
+function myTurn(g){return g.status==='playing'&&g.turn===g.my_colour}
+function controls(g){const id=esc(g.game_id);let b='';
+ if(g.status==='proposed'&&g.to_me)b+=`<button data-a="accept" data-id="${id}">Accept</button><button data-a="decline" data-id="${id}">Decline</button>`;
+ if(g.status==='playing'){b+=`<input size="7" placeholder="or type Nf3" data-mv="${id}"><button data-a="move" data-id="${id}">Move</button>`;
+  if(g.draw_offer_by&&g.draw_offer_by!==meName)b+=`<button data-a="accept_draw" data-id="${id}">Accept draw</button><button data-a="decline_draw" data-id="${id}">Decline draw</button>`;
+  else if(!g.draw_offer_by)b+=`<button data-a="offer_draw" data-id="${id}">Offer draw</button>`;
+  if(g.adjourning)b+=`<button data-a="adjourn" data-id="${id}">Adjourn</button>`}
+ if(g.status==='adjourned')b+=`<button data-a="resume" data-id="${id}">Resume</button>`;
+ if(g.status==='playing'||g.status==='adjourned')b+=`<button data-a="resign" data-id="${id}">Resign</button>`;
+ return b}
+function card(g,mine){const opp=g.my_colour==='white'?g.black:g.white;
+ const head=g.white?`<b>${esc(g.white)}</b> (white) vs <b>${esc(g.black)}</b> (black)`:`<b>${esc(g.proposer)}</b> proposed a game to <b>${esc(g.invitee)}</b>`;
+ let state=`game ${esc(g.game_id)} · ${esc(g.status)}`;if(g.result)state+=` · ${esc(g.result)} (${esc(g.termination)})`;
+ let turn='';if(mine&&g.status==='playing')turn=myTurn(g)?`<span class="you">Your move${g.check?', in check':''}.</span>`:`${esc(opp)} to move.`;
+ if(mine&&g.draw_offer_by&&g.draw_offer_by!==meName)turn+=` ${esc(g.draw_offer_by)} offers a draw.`;
+ return `<div class="game${mine?' mine':''}">${board(g,mine&&myTurn(g))}<div class="meta"><div>${head}</div>
+  <div class="muted">${state} · moves ${g.arrivals==='perceive'?'arrive':'wait for a look'} · ${esc(g.updated)}</div>
+  <div>${turn}</div><div class="moves">${esc(moves(g.history))}</div>${mine?controls(g):''}
+  ${g.pgn?`<details><summary>PGN</summary><pre>${esc(g.pgn)}</pre></details>`:''}</div></div>`}
+let meName='';
+async function load(){if(busy)return;
+ try{const r=await fetch('games.json',{credentials:'same-origin'});games=await r.json()||[];
+  const mine=games.filter(g=>g.mine),theirs=games.filter(g=>!g.mine);
+  document.getElementById('mine').innerHTML=mine.length?mine.map(g=>card(g,true)).join(''):'<p class="muted">None yet.</p>';
+  document.getElementById('theirs').innerHTML=theirs.length?theirs.map(g=>card(g,false)).join(''):'<p class="muted">None.</p>';
+ }catch(e){err('Could not load: '+e)}}
+document.addEventListener('click',e=>{const btn=e.target.closest('button[data-a]');
+ if(btn){const id=btn.dataset.id,a=btn.dataset.a;
+  if(a==='move'){const v=document.querySelector(`input[data-mv="${id}"]`).value.trim();if(v)act({action:'move',game_id:id,move:v});return}
+  if(a==='resign'&&!confirmInline(btn))return;act({action:a,game_id:id});return}
+ const td=e.target.closest('table.play td[data-sq]');if(!td)return;const id=td.closest('table').dataset.id,g=games.find(x=>x.game_id===id);
+ const p=td.dataset.p,own=p!=='.'&&((p===p.toUpperCase())===(g.my_colour==='white'));
+ if(!sel||sel.id!==id||own){if(own){sel={id,sq:td.dataset.sq,p};load()}return}
+ let mv=sel.sq+td.dataset.sq;if('Pp'.includes(sel.p)&&/[18]$/.test(td.dataset.sq))mv+='q';act({action:'move',game_id:id,move:mv})});
+function confirmInline(btn){if(btn.dataset.sure)return true;btn.dataset.sure='1';btn.textContent='Resign? click again';setTimeout(()=>{delete btn.dataset.sure;btn.textContent='Resign'},4000);return false}
+document.getElementById('propose').addEventListener('submit',e=>{e.preventDefault();
+ act({action:'propose',opponent:document.getElementById('opp').value,colour:document.getElementById('col').value,
+      arrivals:document.getElementById('arr').value,adjourning:document.getElementById('adj').checked})});
+fetch('members.json',{credentials:'same-origin'}).then(r=>r.json()).then(m=>{meName=m.me;
+ document.getElementById('opp').innerHTML=(m.members||[]).filter(n=>n!=='Shared room').map(n=>`<option>${esc(n)}</option>`).join('')});
+load();setInterval(load,10000);
 </script></body></html>

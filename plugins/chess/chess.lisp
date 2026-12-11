@@ -43,13 +43,26 @@
 
 ;;; Who is who
 
+(defparameter +operator+ pai-v3.api::+room-operator+
+  "The operator plays from the chess page, as the room already knows him.")
+
 (defun %name (kernel member)
-  (or (second (find member (pai-v3.api::fleet-peers kernel) :key #'first :test #'equal)) member))
+  (if (equal member +operator+)
+      (pai-v3.api::%room-member-name kernel member)
+      (or (second (find member (pai-v3.api::fleet-peers kernel) :key #'first :test #'equal)) member)))
 
 (defun %member-named (kernel name)
   (let ((n (string-trim " " (or name ""))))
-    (or (first (find n (pai-v3.api::fleet-peers kernel) :key #'second :test #'string-equal))
-        (%refuse "There is no member called ~a." (if (plusp (length n)) n "that")))))
+    (cond ((and (plusp (length n))
+                (or (string-equal n (%name kernel +operator+)) (string-equal n "operator")))
+           +operator+)
+          ((first (find n (pai-v3.api::fleet-peers kernel) :key #'second :test #'string-equal)))
+          (t (%refuse "There is no member called ~a." (if (plusp (length n)) n "that"))))))
+
+(defun %push (kernel to text tag id)
+  "One line to TO. The operator's page reads the board itself, so nothing is pushed to him."
+  (unless (equal to +operator+)
+    (pai-v3.api::room-plugin-push kernel "chess" to text :tag tag :detail (obj "game_id" id))))
 
 ;;; Games
 
@@ -86,7 +99,7 @@
 (defun %tell (kernel g to text tag)
   "One line to TO about game G, only when the game's players agreed arrivals reach them."
   (when (equal (getf g :arrivals) "perceive")
-    (pai-v3.api::room-plugin-push kernel "chess" to text :tag tag :detail (obj "game_id" (getf g :id)))))
+    (%push kernel to text tag (getf g :id))))
 
 (defun %reply (text &rest more) (let ((o (obj "text" text))) (loop for (k v) on more by #'cddr do (setf (gethash k o) v)) o))
 
@@ -118,12 +131,12 @@
                 id member invitee colour arrivals adjourning (iso8601 (now)))
       (%act kernel id "proposed" member (format nil "to ~a, proposer ~a, arrivals ~a, adjourning ~a" invitee colour arrivals adjourning))
       ;; The proposal always reaches the one asked: otherwise she could never know.
-      (pai-v3.api::room-plugin-push kernel "chess" invitee
+      (%push kernel invitee
                                     (format nil "~a proposes a game of chess: ~a plays ~a, no clocks, ~a~a. Game ~a; accept or decline."
                                             (%name kernel member) (%name kernel member) colour
                                             (if (equal arrivals "perceive") "moves arrive as they are made" "moves wait until you look")
                                             (if (= adjourning 1) ", adjourning allowed" "") id)
-                                    :tag "proposal" :detail (obj "game_id" id))
+                                    "proposal" id)
       (%reply (format nil "Proposed to ~a as game ~a." (%name kernel invitee) id) "game_id" id))))
 
 (defun %answer (kernel member args accept)
@@ -243,9 +256,9 @@
                (%tell kernel g (%other g member) (format nil "Game ~a: ~a adjourned it; the position is kept." (getf g :id) (%name kernel member)) "adjourn-request")
                (%reply "Adjourned; the position is kept.")))))
 
-(pai-v3.api::define-room-plugin-route "chess" (kernel member method subpath args)
+(defun %dispatch (kernel member method a args)
   (%ensure kernel)
-  (let ((a subpath))
+  (progn
     (cond ((equal a "games") (%games kernel member))
           ((not (eq method :post)) (%refuse "Use POST."))
           ((equal a "propose") (%propose kernel member args))
@@ -261,12 +274,29 @@
           ((equal a "resume") (%adjourn kernel member args t))
           (t (%refuse "The board has no ~a." a)))))
 
+(pai-v3.api::define-room-plugin-route "chess" (kernel member method subpath args)
+  (%dispatch kernel member method subpath args))
+
 ;;; The operator's view: read only
 
 (pai-v3.api:define-plugin-route "chess" (agent method subpath origin)
   (let ((kernel (pai-v3.api:agent-kernel agent)))
     (%ensure kernel)
-    (if (equal subpath "games.json")
+    (cond
+      ((equal subpath "act")
+       (if (not (eq method :post))
+           (pai-v3.api:plugin-reply "application/json" (json-encode (obj "error" "use POST")) :status 405)
+           (let ((args (or (ignore-errors (json-parse (hunchentoot:raw-post-data :force-text t))) (obj))))
+             (handler-case
+                 (pai-v3.api:plugin-reply "application/json"
+                                          (json-encode (%dispatch kernel +operator+ :post (or (obj-get args "action") "") args)))
+               (pai-v3.api::room-error (e)
+                 (pai-v3.api:plugin-reply "application/json" (json-encode (obj "error" (pai-v3.api::room-error-reason e))) :status 400))))))
+      ((equal subpath "members.json")
+       (pai-v3.api:plugin-reply "application/json"
+                                (json-encode (obj "me" (%name kernel +operator+)
+                                                  "members" (mapcar #'second (pai-v3.api::fleet-peers kernel))))))
+      ((equal subpath "games.json")
         (pai-v3.api:plugin-reply
          "application/json"
          (json-encode
@@ -277,13 +307,20 @@
                            "black" (and (getf g :black) (%name kernel (getf g :black)))
                            "proposer" (%name kernel (getf g :proposer)) "invitee" (%name kernel (getf g :invitee))
                            "arrivals" (getf g :arrivals) "result" (or (getf g :result) :null)
+                           "mine" (if (member +operator+ (list (getf g :proposer) (getf g :invitee)) :test #'equal) t :false)
+                           "my_colour" (if (and (getf g :white) (member +operator+ (list (getf g :white) (getf g :black)) :test #'equal))
+                                           (%colour-of g +operator+) :null)
+                           "to_me" (if (equal (getf g :invitee) +operator+) t :false)
+                           "turn" (or (obj-get p "turn") :null) "check" (if (eq t (obj-get p "check")) t :false)
+                           "draw_offer_by" (if (getf g :draw) (%name kernel (getf g :draw)) :null)
+                           "adjourning" (if (getf g :adjourning) t :false)
                            "termination" (or (getf g :termination) :null) "board" (obj-get p "board")
                            "history" (or (obj-get p "history") '()) "updated" (getf g :updated)
                            "pgn" (if (getf g :white)
                                      (obj-get (%rules "pgn" (getf g :moves) (%name kernel (getf g :white)) (%name kernel (getf g :black))
                                                       (or (getf g :result) "*") (subseq (getf g :created) 0 10)) "pgn")
                                      :null))))
-                  (sql-rows (kernel-db kernel) (format nil "SELECT ~a FROM chess_games ORDER BY created_at DESC LIMIT 20" +cols+)))))
-        (pai-v3.api:plugin-static (merge-pathnames "www/" *root*) subpath))))
+                  (sql-rows (kernel-db kernel) (format nil "SELECT ~a FROM chess_games ORDER BY created_at DESC LIMIT 20" +cols+))))))
+      (t (pai-v3.api:plugin-static (merge-pathnames "www/" *root*) subpath)))))
 
 (pai-v3.api:plugin-menu-entry "chess" "Chess")

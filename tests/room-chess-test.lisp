@@ -118,4 +118,24 @@
       (is (search "Resigned" (chess-text k "p-angel" "resign" "game_id" id)))
       (is (search "1-0" (chess-text k "p-aria" "look" "game_id" id)) "Angel played black; white wins"))))
 
+(deftest the-operator-plays-from-his-page-and-is-never-pushed-to
+  (with-board (k heard)
+    (let ((op pai-v3.api::+room-operator+))
+      ;; He proposes; Aria is told once.
+      (let ((id (obj-get (pai-chess::%dispatch k op :post "propose" (obj "opponent" "Aria" "colour" "white" "arrivals" "perceive")) "game_id")))
+        (is (equal "p-aria" (car (first heard))) "his proposal reaches her")
+        (chess k "p-aria" "accept" "game_id" id)
+        (setf heard '())
+        (is (search "Played" (obj-get (pai-chess::%dispatch k op :post "move" (obj "game_id" id "move" "e2e4")) "text")))
+        (is (equal "move" (obj-get (cdr (first heard)) "tag")) "his move reaches her as any move does")
+        (setf heard '())
+        (chess k "p-aria" "move" "game_id" id "move" "e5")
+        (is (null heard) "nothing is pushed to him: his page reads the board")))
+    ;; Aria proposes to him by the name the room knows him by.
+    (setf heard '())
+    (let ((id (obj-get (chess k "p-aria" "propose" "opponent" "operator") "game_id")))
+      (is (stringp id))
+      (is (null heard))
+      (is (search "Accepted" (obj-get (pai-chess::%dispatch k pai-v3.api::+room-operator+ :post "accept" (obj "game_id" id)) "text"))))))
+
 (run-suite "room-chess")

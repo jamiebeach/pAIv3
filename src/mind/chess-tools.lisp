@@ -16,7 +16,7 @@
   :parameters (obj "type" "object"
                    "properties" (obj "action" (obj "type" "string" "enum" +chess-actions+)
                                      "game_id" (obj "type" "string" "description" "The game, as games or propose gave it.")
-                                     "opponent" (obj "type" "string" "description" "Who to propose a game to, by name.")
+                                     "opponent" (obj "type" "string" "description" "Who to propose a game to, by name: another member, or the operator.")
                                      "colour" (obj "type" "string" "enum" (list "white" "black" "random"))
                                      "arrivals" (obj "type" "string" "enum" (list "perceive" "look"))
                                      "adjourning" (obj "type" "boolean")
