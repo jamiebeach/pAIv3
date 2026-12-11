@@ -21,7 +21,7 @@ async function load(){
   const el=document.getElementById('games');
   if(!gs||!gs.length){el.innerHTML='<p class="muted">No games yet.</p>';return}
   el.innerHTML=gs.map(g=>`<div class="game">${board(g.board)}<div class="meta">
-   <div><b>${esc(g.white||g.proposer)}</b> (white) vs <b>${esc(g.black||g.invitee)}</b> (black)</div>
+   <div>${g.white?`<b>${esc(g.white)}</b> (white) vs <b>${esc(g.black)}</b> (black)`:`<b>${esc(g.proposer)}</b> proposed a game to <b>${esc(g.invitee)}</b>`}</div>
    <div class="muted">game ${esc(g.game_id)} · ${esc(g.status)}${g.result?' · '+esc(g.result)+' ('+esc(g.termination)+')':''} · moves ${g.arrivals==='perceive'?'arrive':'wait for a look'} · ${esc(g.updated)}</div>
    <div class="moves">${esc(moves(g.history))}</div>
    ${g.pgn?`<details><summary>PGN</summary><pre>${esc(g.pgn)}</pre></details>`:''}</div></div>`).join('')
