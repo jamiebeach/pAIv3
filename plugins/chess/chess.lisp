@@ -93,10 +93,18 @@
   (let ((r (and (stringp id) (sql-row (%db kernel) (format nil "SELECT ~a FROM chess_games WHERE game_id=?1" +cols+) id))))
     (and r (%row->game r))))
 
+(defun %open-ids (kernel member)
+  (mapcar #'first (sql-rows (%db kernel) "SELECT game_id FROM chess_games WHERE (proposer=?1 OR invitee=?1) AND status IN ('proposed','playing','adjourned') ORDER BY created_at" member)))
+
 (defun %my-game (kernel member id)
-  (let ((g (%game kernel id)))
+  "MEMBER's game ID. With no id given and exactly one open game, that one;
+a wrong or missing id is refused with the ids that are hers."
+  (let* ((id (if (and (stringp id) (plusp (length (string-trim " " id)))) (string-trim " " id) nil))
+         (open (%open-ids kernel member))
+         (id (or id (and (= 1 (length open)) (first open))))
+         (g (%game kernel id)))
     (unless (and g (member member (list (getf g :proposer) (getf g :invitee)) :test #'equal))
-      (%refuse "You have no game ~a." (or id "by that id; games lists yours")))
+      (%refuse "~:[Name a game~;You have no game ~:*~a~]. ~:[You have no open games.~;Your open games: ~:*~{~a~^, ~}.~]" id open))
     g))
 
 (defun %other (g member) (if (equal member (getf g :proposer)) (getf g :invitee) (getf g :proposer)))
@@ -119,13 +127,13 @@
 (defun %reply (text &rest more) (let ((o (obj "text" text))) (loop for (k v) on more by #'cddr do (setf (gethash k o) v)) o))
 
 (defun %describe (kernel g member)
-  (format nil "~a with ~a (you play ~a; ~a~@[; adjourning allowed~]), game ~a"
-          (getf g :status) (%name kernel (%other g member))
+  (format nil "Game ~a: ~a with ~a (you play ~a; ~a~@[; adjourning allowed~])"
+          (getf g :id) (getf g :status) (%name kernel (%other g member))
           (cond ((getf g :white) (%colour-of g member))
                 ((equal member (getf g :proposer)) (or (getf g :colour) "random"))
                 (t (let ((c (getf g :colour))) (cond ((equal c "white") "black") ((equal c "black") "white") (t "random")))))
           (if (equal (getf g :arrivals) "perceive") "moves arrive" "moves wait until you look")
-          (getf g :adjourning) (getf g :id)))
+          (getf g :adjourning)))
 
 ;;; Acts
 

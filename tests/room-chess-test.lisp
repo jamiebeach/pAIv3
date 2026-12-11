@@ -145,4 +145,13 @@
       (chess k "p-angel" "look" "game_id" id)
       (is (search "Angel last looked" (chess-text k "p-aria" "look" "game_id" id))))))
 
+(deftest a-game-is-found-without-its-id-when-it-is-the-only-one
+  (with-board (k heard)
+    (let ((id (start-game k "look")))
+      (is (search (format nil "Game ~a:" id) (chess-text k "p-aria" "games")) "games leads with the id")
+      (is (search "Played" (chess-text k "p-aria" "move" "move" "e4")) "no id, one open game: that one")
+      (is (search id (or (refused (lambda () (chess k "p-aria" "look" "game_id" "T"))) "")) "a wrong id is refused with her ids")
+      (start-game k "look")
+      (is (search "Name a game" (or (refused (lambda () (chess k "p-aria" "look"))) "")) "two open games: she must say which"))))
+
 (run-suite "room-chess")
