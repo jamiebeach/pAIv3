@@ -275,6 +275,58 @@ alternation, quiet starters, or rumination). Returns thought-id or NIL."
   :context-recipe "situation-focus"
   :preemption-policy :allow)
 
+;;; Open threads (holding-what-you-joined.md 1b): a finished conversation that
+;;; left her in the middle of something she does not already hold is offered
+;;; to her once, in a private thought, when she is quiet. Durable: the
+;;; scene_open row, not a scratch percept. No clock on the thread itself.
+
+(pai-v3.mind:define-focus-policy "open-threads"
+  ;; Above quiet-think (40): what a conversation just left open is offered
+  ;; before free time, once; below every arrival (forum 60 and up).
+  :priority 45
+  :concurrency-group "events:open"
+  :max-concurrent 1
+  :settle-cooldown-s 60
+  :in-flight-fn #'%quiet-busy-p
+  :budget-fn #'%quiet-budget-ok-p
+  :context-recipe "situation-focus"
+  :preemption-policy :allow)
+
+(defun %settle-held-open-scenes (kernel)
+  "Settle open scenes whose every line she already holds; return the rest as
+(event-id audience unheld-lines held)."
+  (let* ((scenes (pai-v3.mind::open-scenes kernel))
+         (held (and scenes (pai-v3.mind::held-texts kernel)))
+         (out '()))
+    (dolist (sc scenes (nreverse out))
+      (destructuring-bind (eid aud lines) sc
+        (let ((unheld (remove-if (lambda (l) (pai-v3.mind::already-held-p l held)) lines)))
+          (if unheld
+              (push (list eid aud unheld held) out)
+              (pai-v3.mind::settle-open-scene kernel eid "already-held" :held-matches lines)))))))
+
+(pai-v3.mind:define-candidate-source "open-threads" (kernel now)
+  (when (loop-owns-p kernel "quiet")
+    (let ((first (first (%settle-held-open-scenes kernel))))
+      (when first
+        (destructuring-bind (eid aud lines held) first
+          (list (pai-v3.mind:make-focus-candidate
+                 :id (format nil "open:~a" eid)
+                 :policy-ref "open-threads"
+                 :priority 45
+                 :salience 0.40d0
+                 :submitted-at now
+                 :audience-ref "operator"
+                 :evidence-refs (list (format nil "scene-open:~a" eid))
+                 :execute-fn (lambda (k cand)
+                               (declare (ignore cand))
+                               (let ((tid (request-thought k "introspection"
+                                                           (pai-v3.mind::open-threads-prompt
+                                                            aud lines (pai-v3.mind::related-held lines held))
+                                                           :audience "operator")))
+                                 (pai-v3.mind::settle-open-scene k eid "offered" :thought-id tid)
+                                 tid)))))))))
+
 (pai-v3.mind:define-candidate-source "events" (kernel now)
   (when (loop-owns-p kernel "events")
     (let ((items (pai-v3.mind:situation-pending kernel :now now))

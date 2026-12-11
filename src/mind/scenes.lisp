@@ -25,6 +25,12 @@
   :type :number :min 0 :max 100 :default 0.25d0 :group "Context"
   :description "Most scene summarization may spend in a UTC day (on its own scenes lane, separate from episode sealing).")
 
+;;; Holding what you joined (open-threads.lisp): the same call names what she
+;;; is in the middle of
+
+(defparameter +open-threads-instruction+
+  "After the recap, on a new line, write OPEN: and then each thread this conversation left open that I am in the middle of, one per line starting with \"- \", in the first person and naming who else is in it if anyone. That means something I joined, started or promised here that the conversation did not finish. Only what I am in the middle of, not what was merely mentioned: commenting on something is not joining it, and an open question is not a thread. If there is none, write OPEN: none.")
+
 (define-event-type "scene.summarized"
   :schema (("audience" :string)
            ("kind" :string)
@@ -222,8 +228,8 @@ first-person sentences recapping a finished conversation."
             (incf used toks)
             (push line lines)))))
     (list (obj "role" "system"
-               "content" (format nil "You write a brief first-person recap of a finished conversation (~:[with ~a~;with the operator~]) so you can pick up naturally when you next talk. Write 2 to 4 plain sentences of coherent prose in the first person ('I', naming the other person), strictly in past tense throughout — any intention or plan you held then is past too (e.g. 'I meant to greet them in the morning', never present-tense 'I want to'). Keep the concrete topics, decisions, commitments, and anything left open. Never invent details that were not in the conversation, and never include event IDs or raw timestamps."
-                                 (equal audience "operator") audience))
+               "content" (format nil "You write a brief first-person recap of a finished conversation (~:[with ~a~;with the operator~]) so you can pick up naturally when you next talk. Write 2 to 4 plain sentences of coherent prose in the first person ('I', naming the other person), strictly in past tense throughout — any intention or plan you held then is past too (e.g. 'I meant to greet them in the morning', never present-tense 'I want to'). Keep the concrete topics, decisions, commitments, and anything left open. Never invent details that were not in the conversation, and never include event IDs or raw timestamps. ~a"
+                                 (equal audience "operator") audience +open-threads-instruction+))
           (obj "role" "user"
                "content" (format nil "Finished conversation:~%~{~a~^~%~}~%~%Write the brief first-person recap."
                                  (nreverse lines))))))
@@ -330,7 +336,8 @@ kind=\"between\" summary, else NIL."
              (let* ((profile (profile-for kernel "summary"))
                     (reply (complete kernel profile (%conversation-summary-messages kernel closed audience)
                                      :work-id (getf work :id) :lane "scenes"))
-                    (text (string-trim '(#\Space #\Newline #\Tab) (obj-get reply "content" ""))))
+                    (raw (string-trim '(#\Space #\Newline #\Tab) (obj-get reply "content" ""))))
+               (multiple-value-bind (text open found) (split-recap-and-open raw)
                (when (zerop (length text))
                  (error 'handler-failure :class :model :reason "the model returned an empty scene summary"))
                (append! kernel "scene.summarized"
@@ -340,7 +347,10 @@ kind=\"between\" summary, else NIL."
                              "from_at" (or from-at (now-iso8601)) "to_at" (or to-at (now-iso8601))
                              "turns" (length closed) "text" text
                              "model" (provider-profile-model profile)))
-               (obj "kind" "conversation" "last_event_id" (dialogue-row-event-id (car (last closed)))))))))
+               ;; What she is in the middle of, from the same call (open-threads.lisp).
+               (when found
+                 (record-open-threads kernel audience (dialogue-row-event-id (car (last closed))) open))
+               (obj "kind" "conversation" "last_event_id" (dialogue-row-event-id (car (last closed))))))))))
       ((string= kind "between")
        (let ((pending (%pending-scene-between kernel audience)))
          (when pending

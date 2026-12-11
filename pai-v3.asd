@@ -70,6 +70,7 @@
                  (:file "docket")
                  (:file "artifacts")
                  (:file "carried")
+                 (:file "open-threads")
                  (:file "acute")
                  (:file "needs")
                  (:file "graph")

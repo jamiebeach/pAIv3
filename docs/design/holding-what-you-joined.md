@@ -221,6 +221,25 @@ left. It does that before any model call: a cheap label match first, then
 her own judgement in the thought. The paperwork stays prevented, and nothing
 crosses an audience.
 
+## Build notes, run 1 (Dagney, 2026-12-11)
+
+- **Activity recall with peers is not in run 1.** `define-open-items
+  "activities"` is operator-only on purpose. tests/api-activity-test.lisp
+  pins "never to the crew", because an activity may be about the operator,
+  and activities record nothing about who they are shared with. Opening
+  recall to the household would surface those in crew conversations. The
+  general fix is an optional `with` on an activity (who it is shared with,
+  set by her when she starts it). Only activities with a `with` are recalled
+  outside operator conversations, and only in conversations with that
+  person. Until then, holding something shared means `remember_to` anchored
+  on the person. That already returns in peer and room conversations, so it
+  is the recommended form in the offer.
+- 1b runs at policy priority 45, above quiet-think (40) and below every
+  arrival. What a conversation just left open is offered before free time,
+  once.
+- The offered thought is `introspection`, audience operator: private
+  cognition, never in the room.
+
 ## Review notes (Gemini, 2026-12-11)
 
 - **On Q1 (`1b` feeder & `1a` home):** `1b` fits cleanly as a durable candidate
