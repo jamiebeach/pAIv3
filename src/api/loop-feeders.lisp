@@ -286,7 +286,7 @@ alternation, quiet starters, or rumination). Returns thought-id or NIL."
                (percept (and (stringp ref) (pai-v3.mind:bus-by-observation-id kernel ref)))
                (rec (and percept (obj-get percept "receptor")))
                (ev (and percept (pai-v3.mind:lookup-loop-event ref))))
-          (when (and percept ev (member rec '("schedule" "carried" "forum" "watch" "embodied") :test #'equal))
+          (when (and percept ev (member rec '("schedule" "carried" "forum" "watch" "embodied" "room-plugin") :test #'equal))
             (let* ((r ref)
                    (reason (or (getf ev :reason) ""))
                    (aud (or (getf ev :audience) "operator"))

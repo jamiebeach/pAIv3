@@ -295,8 +295,18 @@ crew), so its source tier is household."
         (tag (%clip (let ((v (obj-get parsed "tag"))) (and (stringp v) v)) 40))
         (text (%clip (let ((v (obj-get parsed "text"))) (and (stringp v) v)) 600)))
     (when (zerop (length text)) (%room-refuse "Nothing was said."))
-    (append! kernel "room.plugin.heard" (obj "plugin" plugin "tag" tag "text" text))
-    (request-thought kernel "noticing" (format nil "From the shared room's ~a: ~a" plugin text) :audience "operator")
+    (let* ((ev (append! kernel "room.plugin.heard" (obj "plugin" plugin "tag" tag "text" text)))
+           (reason (format nil "From the shared room's ~a: ~a" plugin text)))
+      ;; Through the loop like any other arrival when it owns events, so it
+      ;; competes for her attention instead of starting a thought on its own.
+      (if (and (fboundp 'loop-owns-p) (funcall 'loop-owns-p kernel "events"))
+          (pai-v3.mind:queue-loop-event kernel "room-plugin" "event"
+                                        :observation-id (format nil "room-plugin:~a" (event-id ev))
+                                        ;; Its own place and kind: never taken for speech in the room.
+                                        :place "room-plugin" :source-tier "household"
+                                        :origin "noticing" :audience "operator" :reason reason
+                                        :source-event-id (event-id ev))
+          (request-thought kernel "noticing" reason :audience "operator")))
     (obj "status" "heard")))
 
 (defun room-heard (kernel peer parsed)

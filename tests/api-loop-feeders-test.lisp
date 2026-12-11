@@ -141,4 +141,15 @@
         (is (notany (lambda (it) (search "forum:m" (or (obj-get it "ref") ""))) pending)
             "sibling forum posts on the same thread coalesce and are absorbed")))))
 
+(deftest a-room-plugin-line-goes-through-the-loop
+  (with-temp-kernel (k :agent-id "feeders-plugin-test")
+    (let ((op (obj "principal_type" "operator")))
+      (setf (gethash (kernel-agent-id k) pai-v3.api::*loop-cursor*) 0)
+      (change-setting k "loop.enabled" t :origin op :reason "test")
+      (pai-v3.api::%room-plugin-heard k (obj "kind" "plugin" "plugin" "chess" "tag" "move" "text" "SYNTHETIC Aria played e5."))
+      (is (null (sql-value (kernel-db k) "SELECT 1 FROM thoughts LIMIT 1")) "no thought starts on arrival")
+      (pai-v3.api::loop-pass k)
+      (is (search "SYNTHETIC Aria played e5" (or (sql-value (kernel-db k) "SELECT reason FROM thoughts ORDER BY id DESC LIMIT 1") ""))
+          "the loop starts it on its pass"))))
+
 (run-suite "api-loop-feeders")
