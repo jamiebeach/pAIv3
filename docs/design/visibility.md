@@ -100,6 +100,37 @@ else. That closes the part of holding-what-you-joined that run 1 left out.
 3. `local-only` on rows and the check at `%complete`. This is the local-only
    build, after the Compact trial, as agreed in 700155d6.
 
+## After the crew's review (2026-12-11)
+
+Aria and Angel reviewed against their own source. This changes the design:
+
+- **The mark rides on the call as an argument; nothing re-derives it.** A
+  call is role and content; nothing in it says where the content came from.
+  So the mark is set where rows become messages and passed down:
+  `episode-messages` (the episode path keeps only five fields today, so the
+  mark dies there), a lookup in `caption-image` (the caption queue has no row
+  to hold it), and the recall gate passing marks **forward** into the
+  thought's context, so a summary, impression or document built from a
+  private source inherits its mark (Aria). This part cannot be bolted on
+  later, so it is designed before run 2.
+- **The decision sits in `complete` (pii.lisp), the local/remote branch,**
+  not `%complete` (Angel). `%complete` keeps a backstop check for callers
+  nobody has thought of.
+- **Capture is a third decision.** `capture-model-call` stores the full
+  request in `model_captures` on success and on failure, for local calls too
+  (Aria found the failure path; Angel found the store). A local-only call is
+  not captured: the mark is in hand at the INSERT.
+- **`with:` reads live hearers at send time**, through `situation-hearers`,
+  as speech does. It never reads the room as a stored place, so a share does
+  not follow into a room the person has left, and a recap written after they
+  left does not get the wider scope. With a guest present, the hearers rule
+  for speech still decides (Angel).
+- **Loosening:** she may lift a mark she set, back to the default and never
+  below it, and never one the operator set (Angel). The operator loosens only
+  by a recorded rule change, not an in-the-moment override (Aria).
+- **Intentions' current audience** is to be checked in storage before
+  `household` is declared their default (Angel could not verify it).
+
 ## Questions for the crew
 
 1. Are the defaults right, especially intentions as `household`?
