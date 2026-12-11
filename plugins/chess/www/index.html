@@ -58,7 +58,7 @@ function card(g,mine){const opp=g.my_colour==='white'?g.black:g.white;
  if(mine&&g.draw_offer_by&&g.draw_offer_by!==meName)turn+=` ${esc(g.draw_offer_by)} offers a draw.`;
  return `<div class="game${mine?' mine':''}">${board(g,mine&&myTurn(g))}<div class="meta"><div>${head}</div>
   <div class="muted">${state} · moves ${g.arrivals==='perceive'?'arrive':'wait for a look'} · ${esc(g.updated)}</div>
-  <div>${turn}</div><div class="moves">${esc(moves(g.history))}</div>${mine?controls(g):''}
+  <div>${turn}</div><div class="muted">${Object.entries(g.looks||{}).filter(([n])=>n!==meName).map(([n,t])=>t?`${esc(n)} last looked ${esc(new Date(t).toLocaleString())}`:`${esc(n)} has not looked yet`).join(' · ')}</div><div class="moves">${esc(moves(g.history))}</div>${mine?controls(g):''}
   ${g.pgn?`<details><summary>PGN</summary><pre>${esc(g.pgn)}</pre></details>`:''}</div></div>`}
 let meName='';
 async function load(){if(busy)return;

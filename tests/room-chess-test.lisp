@@ -138,4 +138,11 @@
       (is (null heard))
       (is (search "Accepted" (obj-get (pai-chess::%dispatch k pai-v3.api::+room-operator+ :post "accept" (obj "game_id" id)) "text"))))))
 
+(deftest each-player-sees-when-the-other-last-looked
+  (with-board (k heard)
+    (let ((id (start-game k "look")))
+      (is (search "Angel has not looked" (chess-text k "p-aria" "look" "game_id" id)))
+      (chess k "p-angel" "look" "game_id" id)
+      (is (search "Angel last looked" (chess-text k "p-aria" "look" "game_id" id))))))
+
 (run-suite "room-chess")

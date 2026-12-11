@@ -7,7 +7,9 @@
 ;;; remind, hint, evaluate, hurry, or repeat itself. A proposal reaches the one
 ;;; asked, once. After that, whether each move, offer or answer reaches a
 ;;; player on its own or waits until she looks is a term the two agreed
-;;; ("arrivals": perceive or look). A quiet game simply waits.
+;;; ("arrivals": perceive or look). A quiet game simply waits. Not the room's
+;;; own arrivals (who came and went, docs/design/shared-room.md): here it only
+;;; means whether a game's acts are sent or wait to be looked at.
 ;;;
 ;;; State: the chess_games table here; the record: chess.* events in the
 ;;; room's ledger, one per act, from which the table can be rebuilt by hand.
@@ -24,7 +26,20 @@
   (sql-exec (%db kernel)
             "CREATE TABLE IF NOT EXISTS chess_games(game_id TEXT PRIMARY KEY, proposer TEXT, invitee TEXT,
                white TEXT, black TEXT, colour TEXT, arrivals TEXT, adjourning INTEGER, status TEXT,
-               moves TEXT, result TEXT, termination TEXT, draw_offer_by TEXT, created_at TEXT, updated_at TEXT)"))
+               moves TEXT, result TEXT, termination TEXT, draw_offer_by TEXT, created_at TEXT, updated_at TEXT)")
+  ;; When each player last looked: a fact about the board, shown to both, so a
+  ;; proposal or move that was seen is not the same blank as one that was not.
+  (sql-exec (%db kernel) "CREATE TABLE IF NOT EXISTS chess_looks(game_id TEXT, member TEXT, at TEXT, PRIMARY KEY(game_id, member))"))
+
+(defun %last-look (kernel id member)
+  (sql-value (%db kernel) "SELECT at FROM chess_looks WHERE game_id=?1 AND member=?2" id member))
+
+(defun %seen-line (kernel g member)
+  "When the other player last looked, as a plain fact, or that they have not."
+  (let* ((other (%other g member)) (at (%last-look kernel (getf g :id) other)))
+    (format nil "~a ~a." (%name kernel other)
+            (if at (format nil "last looked at the board ~a" (or (ignore-errors (pai-v3.mind::local-stamp kernel at)) at))
+                "has not looked at the board"))))
 
 (defun %refuse (fmt &rest args) (apply #'pai-v3.api::%room-refuse fmt args))
 
@@ -166,7 +181,9 @@
          (p (%rules "look" (getf g :moves)))
          (hist (obj-get p "history")))
     (%act kernel (getf g :id) "looked" member)
-    (%reply (format nil "Game ~a, ~a. You play ~a against ~a.~%~a~%~a~%Moves: ~a~@[~%~a offers a draw.~]"
+    (sql-exec (%db kernel) "INSERT INTO chess_looks(game_id,member,at) VALUES(?1,?2,?3) ON CONFLICT(game_id,member) DO UPDATE SET at=excluded.at"
+              (getf g :id) member (iso8601 (now)))
+    (%reply (format nil "Game ~a, ~a. You play ~a against ~a.~%~a~%~a~%Moves: ~a~@[~%~a offers a draw.~]~%~a"
                     (getf g :id) (getf g :status) (if (getf g :white) (%colour-of g member) "-")
                     (%name kernel (%other g member))
                     (obj-get p "board")
@@ -179,7 +196,8 @@
                     (if hist (format nil "~{~a~^ ~}" (loop for m in hist for i from 0
                                                            collect (if (evenp i) (format nil "~d.~a" (1+ (floor i 2)) m) m)))
                         "none yet")
-                    (and (getf g :draw) (not (equal (getf g :draw) member)) (%name kernel (getf g :draw))))
+                    (and (getf g :draw) (not (equal (getf g :draw) member)) (%name kernel (getf g :draw)))
+                    (%seen-line kernel g member))
             "fen" (obj-get p "fen"))))
 
 (defun %playing (kernel member args)
@@ -314,6 +332,9 @@
                            "turn" (or (obj-get p "turn") :null) "check" (if (eq t (obj-get p "check")) t :false)
                            "draw_offer_by" (if (getf g :draw) (%name kernel (getf g :draw)) :null)
                            "adjourning" (if (getf g :adjourning) t :false)
+                           "looks" (let ((o (obj)))
+                                     (dolist (m (list (getf g :proposer) (getf g :invitee)) o)
+                                       (setf (gethash (%name kernel m) o) (or (%last-look kernel (getf g :id) m) :null))))
                            "termination" (or (getf g :termination) :null) "board" (obj-get p "board")
                            "history" (or (obj-get p "history") '()) "updated" (getf g :updated)
                            "pgn" (if (getf g :white)
