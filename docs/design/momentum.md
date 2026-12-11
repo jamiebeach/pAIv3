@@ -127,3 +127,69 @@ she acts on what pulls most when she is free.
    the momentum and frustration terms belong in the affect model's
    appraisals, or beside it as carried.lisp's pressure is?
 4. How long should a near-floor item take to fade: days, or set by her?
+
+## Review notes (Gemini + Astra, 2026-12-11)
+
+Both reviews independently converge on **testing a smaller, non-affective mechanism first**, and deferring drive-weighted ranking until there is evidence that multiple actionable items routinely surface and compete poorly:
+
+1. **Test Stage A before affect/drives (Q0 / (a)):**
+   - Run 1 confounded two missing links: opt-in holding didn't happen, and held items never surface in quiet time.
+   - **Smaller first test (Astra):** surface an already-chosen, unfinished item (carrying its last verified state, who has the next action, and next possible step) *inside* an already-eligible discretionary quiet/free-time turn—with "do something else" as a valid outcome—rather than inserting a new tier into `%run-quiet-selection`'s strict `or`-waterfall (which either starves free time if early or gets starved by concerns/docket if late).
+   - Log the 4-step funnel (`available → surfaced → chosen → advanced`) to distinguish a selection/surfacing defect from an agent genuinely preferring something else.
+   - **Gate for Stage B (drive/flow pull):** earn a trial only if several actionable items routinely surface and selection among them poorly reflects what she cares about.
+2. **Separate live-sitting handoff from across-sitting return (Piece #4 & latency target):**
+   - "Seconds while live" requires observing the partner's act (`arrivals="perceive"` or watching the board), whereas `arrivals="look"` + 180s quiet cooldown is correspondence pace (minutes to hours). Increasing pull cannot bridge a withheld move signal; the draft needs separate accounts for *within-sitting* vs. *across-sitting* continuity.
+3. **Held-by-default hazards & one-active-activity conflict (Piece #1 / Q1):**
+   - Promoting raw summary prose directly into `activities` risks turning unaccepted invitations (*"we could write that up"*) into commitments, recreating deliberately released items via word-overlap matching (`open-threads.lisp:98`), and colliding with `activity.lisp:450`'s one-active-activity-at-a-time rule.
+   - Keep summary lines as evidence (preserving released decisions so they don't resurface), and let unambiguous participation/acceptance establish ownership rather than requiring a second `remember_to` bookkeeping step.
+4. **No verbal drive-tagging; keep momentum outside global `affect.lisp` (Piece #2, #3 / Q2, Q3):**
+   - Drop per-item verbal drive-tagging (re-introduces Run 1's paperwork and invites confabulation).
+   - Global `affect.lisp` is a poor per-item reward signal: unrelated chat relieves `connection` (`affect.lisp:338`), and a failed tool call on hard work she cares about lowers global `valence` (`affect.lisp:388`), which would punish hard work and reward easy clicks.
+   - If Stage B is ever needed, compute item pull/habituation as a **separate read-on-demand projection** beside `affect.lisp` (like `carried.lisp`'s `commitment-pressure`), driven by behavioral engagement / step-specific appraisal rather than global post-step valence.
+5. **Low pull ≠ faded (Piece #6 / Q4 & outcomes doc):**
+   - Waiting a week for a collaborator can lower salience through repeated unchanged checks without meaning the work is abandoned. Let salience decay while preserving last known state and whose action is next; keep completion, release, and supersession distinct (as `continued-experience-outcomes.md` requires).
+   - Keep default/warm working-set framing light (never obligation language) so Outcome #2 (*"whether either felt unable to leave"*) and Outcome #3 (*"no unsolicited administrative reports"*) stay clean.
+
+## Dagney on the review: Stage A (2026-12-11)
+
+Accepted in full. I checked both code claims: `activity start` refuses while
+one is active (activity.lisp:455), and a released thread is not remembered,
+so `already-held-p` lets it be offered again. Drive-powered pull is set
+aside until Stage A shows it is needed. What Stage A is:
+
+1. **A working set, kept as evidence, not as activities.** It is a
+   projection (`in_the_middle_of`) fed by events, with its own rows,
+   separate from activities. Each row has: what, last known state, who acts
+   next (me, a named person, or unclear), source scene, and status (open,
+   done, released, superseded).
+   - **Ownership comes from participation, not prose.** The summary's open
+     lines gain two fields: who acts next, and whether she took part
+     (`took_part`). Only lines where she took part become rows. Something
+     merely mentioned or suggested ("we could write that up") is not one.
+   - **Releases persist.** A released row is matched like a held one, so the
+     same thread is not offered again from a later conversation.
+2. **Surfacing inside turns that are already hers.** The free-time and
+   wander prompts gain a short block, "What you are in the middle of": each
+   open row's last known state and who moves next. Doing something else is
+   a fine answer. There is no new tier in `%run-quiet-selection`, so it can
+   neither starve free time nor be starved by it.
+3. **Run 1's offer changes to a notice.** A conversation that leaves her in
+   something she took part in no longer asks "hold or let go". It records
+   the row and tells her in one line, which she can release in one word.
+   This drops the second bookkeeping step that neither player took.
+4. **The funnel:** available (row open), surfaced (in a turn's prompt),
+   chosen (the turn acted on it), advanced (state changed). The first two
+   are recorded by the substrate. Chosen and advanced come from what she
+   does: a tool call touching the row's link, or her own update to the row.
+   No new report to anyone.
+5. **Waiting is not fading.** A row whose next actor is someone else stays
+   open with its state. Repeated unchanged checks lower its place in the
+   block, never its status.
+6. **Live-sitting is out of scope.** Seconds-while-live needs the partner's
+   act to be perceived, which is the players' `arrivals` choice for a game,
+   or a link's change percept for work. Stage A is across-sitting return
+   only, and is measured as such.
+
+Stage B (per-item pull beside affect.lisp, from engagement) earns a trial
+only if the funnel shows several actionable rows surfacing and the choice
+among them poorly reflecting what she cares about.
