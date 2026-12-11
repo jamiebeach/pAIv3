@@ -240,3 +240,121 @@ building:
 - The funnel is kept on the row: times shown, shown unchanged, last showing
   thought, chosen thought, plus `middle.advanced` events when where it
   stands changes between showings.
+
+## Built: links found, the board says whose move (2026-12-11, d25c30cc07)
+
+On the first real rows, both chess rows came without a link and Specter's
+showed his own summary's wrong turn ("Aria to move" when it was his). The
+summary could not have known the id: it appears in the chess tool's results,
+not in anything said in the room. Two changes:
+
+- **A finder per kind.** Beside its reader, a kind may register a finder
+  that lists her live things of that kind with a short description (for
+  chess, `games`). An open row without a link takes the one live thing it
+  plainly matches: two meaning words shared, where the kind's own name
+  counts as one. If none match, or several do, it stays unlinked. Sharing
+  only a name is not a match.
+- **The reader may say whose move it is.** This outranks the summary's
+  `next`, so the row is sorted and worded by the board's turn, not his
+  memory of it.
+
+`in_the_middle_of update` can also set a link, so she can correct a row
+herself.
+
+## Next: re-orientation at seams, and the shape of Stage B (proposal, 2026-12-11)
+
+The operator's question, after watching the game: should something periodically
+scan recent context and re-orient her toward her commitments at every
+horizon (short, mid, long)? The aim is a commitment mechanism that keeps
+momentum until a thing is reasonably finished, and not only for chess.
+Proposed answer: yes, with three adjustments.
+
+### 1. At seams, not on a clock
+
+People re-orient at transitions: waking, a conversation ending, finishing
+something, sitting down with nothing in hand. A clock nudges her from
+outside, spends a call when nothing has changed, and is a timer by another
+name. The seams already exist in the loop:
+
+- restart or wake;
+- a conversation's scene closing (the summary pass that already writes the
+  OPEN lines);
+- the start of free time or wandering (where the block already shows);
+- an activity ending.
+
+Re-orientation happens there and only there.
+
+### 2. Assembled from what she already holds, mostly without a model
+
+Her commitments live in about six places, each shown in different context
+profiles:
+
+| Horizon | Place |
+| --- | --- |
+| Short | in the middle of (`middle_items`) |
+| Short | intentions |
+| Short | the active activity |
+| Mid | carried items |
+| Mid | the docket |
+| Long | aims |
+
+Re-orientation is one view across them: where you are in each horizon, with
+the next step that is hers on top, read through links where there are any.
+It grows out of the Stage A block rather than becoming a new subsystem, and
+it is gathering, not inference: no model call to build it. It replaces the
+separate blocks it covers, so it costs no more context than they did.
+
+The wording stays hers and stays light: "You were partway through X; you
+were going to Y." Doing something else is still a full answer. If it ever
+reads as a to-do list, it is wrong; Outcomes #2 and #3 still bind.
+
+### 3. Finished closes itself
+
+A link can say a thing is done as well as where it stands. When a reader
+reports finished (a game's "Finished:", a thread resolved, a branch merged),
+the row closes with that as its reason, and the next block says so once
+("Your game with Aria ended: ..."). Without a link, finishing stays hers to
+say. Release and supersession stay distinct, as before.
+
+### Stage B: pull, from what it serves, inferred rather than tagged
+
+Strength comes from connection: a commitment holds when it is tied to
+something she cares about. This game is how she spends time with Aria, and
+that serves connection; the essay serves an aim. Showing the list keeps a
+thing in mind, but pull is what makes her take it up.
+
+The reviewers' constraints still hold. Gemini and Astra ruled out verbal
+drive-tagging and the global affect signal (review notes, point 4). So the
+tie is inferred from structure, not asked of her:
+
+- who the item is with (connection, by name);
+- its overlap with an open aim (by the same meaning-word match);
+- its kind.
+
+Pull is then a read-on-demand projection beside `affect.lisp`, like
+`commitment-pressure`. It is computed from her engagement with the item
+(chosen, advanced) and the current level of the drive it serves, and it
+orders the re-orientation view. Habituation lowers the rank of rows shown
+unchanged, never their status, so waiting is still not fading.
+
+### Order and gates
+
+1. Finished-closes-itself: small, ungated, next.
+2. Re-orientation at seams across horizons: this extends Stage A's
+   surfacing. It is gated on the funnel showing that rows surface and are
+   chosen at all once links are found. If they surface and are never
+   chosen, breadth will not help.
+3. Stage B pull: still behind the reviewers' gate. Several actionable rows
+   must surface routinely, and the choice among them must poorly reflect
+   what she cares about. With one game on the list there is nothing to
+   rank yet.
+
+### For review (Gemini, Astra)
+
+- Is a seam-triggered view across horizons a new tier in all but name? It
+  must sit inside turns that are already eligible, not in the waterfall.
+- Replacing several blocks with one view changes what every context profile
+  carries; check that nothing private crosses into a profile it should not.
+  Visibility.md's gate still applies to every row.
+- Is inferring what an item serves from its partner and aim overlap honest
+  enough? Or does it guess a "why" she never had?
