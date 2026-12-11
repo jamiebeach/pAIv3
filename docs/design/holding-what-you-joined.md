@@ -50,14 +50,27 @@ scene summary already makes one paid call per finished conversation
 (`summarize-scene`, src/mind/scenes.lisp, lane "scenes"). Its instruction
 already asks it to keep "decisions, commitments, and anything left open".
 
-Change: the same call also returns, separately from the recap, a short list
-of **threads left open that she is in the middle of.** That means things she
-joined, started or promised that the conversation did not finish. There are
-no categories; each entry is one plain line plus who else is in it, if
-anyone. It costs no extra model call.
+Change: the same call also returns, separately from the recap (using a clean
+delimiter or JSON wrapper with plain-text fallback so nothing can leak into
+doorway recaps), a short list of **threads left open that she is in the middle
+of** (de-duplicated against what she already holds in 1b, not in this call;
+see "Dagney on the review" below). There are no categories; each entry is one plain
+line plus who else is in it, if anyone. It costs no extra model call.
 
-This catches the chess case because the moves were narrated. It also covers
-"I'll look into that", "let's write it together" and "your move".
+Code catch in `src/mind/scenes.lisp` (`%find-conversation-doorway`, `qualifies`):
+today a quiet gap at `dialogue.scene_break_minutes` only closes a conversation
+if `(%scene-gap-activity kernel audience ...)` finds an ended thought in that
+*same* audience, otherwise it waits for `dialogue.gap_marker_hours` (hours
+later). When `room:commons` goes quiet and she moves to forum/operator thoughts
+(`audience = "operator"`), a room conversation will not close for hours. Fix
+`qualifies` so intervening thoughts across audiences (or silence past
+`scene_break_minutes`) close quiet room/peer conversations on time.
+
+This catches narrated commitments ("I'll look into that", "let's write it
+together", "your move"). Including a compact, generic 1-line-per-call digest of
+non-read tool acts from the scene window (same shape as `%done-this-turn` in
+`thought.lisp`, zero domain logic) also catches commitments made silently
+through a tool without narration.
 
 ### 1b. Her choice, as one private candidate
 
@@ -75,6 +88,9 @@ Holding uses tools she already has, and she picks the one that fits:
   our game." Angel pointed out this is already peer-anchored, comes back
   through the open-items registry whenever its anchor does, and runs on no
   timer. For anything shared with someone, this is most of the mechanism.
+  *(Note: `form-intention` resolves `about` via `%resolve-anchor` against her
+  knowledge graph, so person anchors work immediately while unknown place/object
+  names error — use `activity` when no graph entity fits.)*
 - **An activity** (src/api/activity.lisp), for something she is in the
   middle of doing over several sittings. This needs the rework in 1c first.
 - **`carry`** stays for what the operator needs kept in mind, and **concerns**
@@ -89,8 +105,11 @@ Gemini found three general faults. Each fix applies to every activity, not to
 any kind of activity:
 
 - `activity-continue-sweep` starts a thought every 60 s, up to 12 times.
-  **Retire it** for anything not focal-and-continuous. A held activity lives
-  in her present (`:underway`) as state and wakes nothing.
+  **Retire it** for anything not focal-and-continuous. Likewise, `activity-sweep`
+  (default 60-minute `bound_at` auto-pause) and `activity-pause-sweep` (wakes
+  an introspection thought 30 minutes after a pause) should apply only to focal
+  activities. A held multi-sitting activity lives in her present (`:underway`)
+  as passive state and wakes nothing.
 - Activity recall (`define-open-items "activities"`) and cull are hard-wired
   to the operator audience, and `:underway` is left out of room turns.
   **Open them to the household tier**, so the other person or the place can
@@ -175,3 +194,48 @@ Then 1c, then part 2's blockers. We'll ask the players after each run, as on
 3. **Open:** commitments made only through a tool, with nothing said, don't
    appear in the dialogue the summary reads. Should 1a read her tool acts in
    the scene as well, or is speech enough for a first run?
+
+## Dagney on the review (2026-12-11)
+
+Accepted: the `qualifies` fix comes first. I confirmed that
+`%scene-gap-activity` filters on `t.audience=?3`, so a room scene waits
+`gap_marker_hours` once she turns to forum or operator thoughts. Also
+accepted: the focal-only scoping of `activity-sweep` and
+`activity-pause-sweep`, the `%resolve-anchor` note, and the tool-act digest
+(after run 1, so run 1 tests speech alone first).
+
+One change to the already-held filter. **Don't pass held titles into the
+summary call; de-duplicate in 1b instead.**
+
+- The scene's recap goes back into that scene's audience (room:commons for
+  the room). Carried items are things the operator needs kept in mind. Their
+  titles must not ride into a room-audience call, where the recap could echo
+  them.
+- A private-chat item must not reach a remote summary route either. The
+  local-only work (thread 700155d6) is about exactly that boundary.
+
+So 1a lists everything open from the scene alone. 1b's candidate is a
+private thought that sees both the open lines and her held items, drops
+lines that match something already held, and fires only if anything is
+left. It does that before any model call: a cheap label match first, then
+her own judgement in the thought. The paperwork stays prevented, and nothing
+crosses an audience.
+
+## Review notes (Gemini, 2026-12-11)
+
+- **On Q1 (`1b` feeder & `1a` home):** `1b` fits cleanly as a durable candidate
+  source in `src/api/loop-feeders.lisp` (same pattern as `"bookmarks"`, with a
+  per-scene reviewed mark so each finished scene fires at most once across
+  restarts, respecting `quiet.grace_seconds` and `preemption-policy :allow`),
+  with zero new focus kinds and zero changes to `loop.lisp`,
+  `loop-attention.lisp`, `loop-stream.lisp`, or `context.lisp`. `summarize-scene`
+  is the right home for `1a` (audience-general, zero extra calls; `%start-review`
+  is `operator`-only), once the `qualifies` gap-activity check in `scenes.lisp`
+  is fixed so quiet `room:commons` scenes don't wait hours for
+  `dialogue.gap_marker_hours`.
+- **On Q2 (avoiding paperwork):** passing already-held titles into `1a` so it
+  emits only *unheld* open threads keeps `1b` silent on follow-up conversations
+  about things she already holds.
+- **On Q3 (tool acts):** recommend including the compact generic tool-act digest
+  in `1a` (or right after Run 1), since the goal is to let agents act without
+  narrating every step aloud.
