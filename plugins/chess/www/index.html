@@ -1,0 +1,30 @@
+<!DOCTYPE html>
+<html><head><meta charset="utf-8"><title>Chess in the room</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+ body{font-family:system-ui,sans-serif;background:#1b1b1f;color:#e6e6e6;margin:1.5rem;max-width:60rem}
+ h1{font-size:1.3rem} .game{border:1px solid #333;border-radius:8px;padding:1rem;margin:1rem 0;display:flex;gap:1.5rem;flex-wrap:wrap}
+ table.b{border-collapse:collapse} table.b td{width:2.4rem;height:2.4rem;text-align:center;font-size:1.8rem;color:#111}
+ td.l{background:#eed9b6} td.d{background:#b58863} .meta{flex:1;min-width:16rem} .moves{font-family:ui-monospace,monospace;font-size:.9rem;white-space:pre-wrap}
+ .muted{color:#999;font-size:.85rem} details pre{white-space:pre-wrap;font-size:.8rem}
+</style></head><body>
+<h1>Chess in the shared room <span class="muted">(read only; refreshes every 20 s)</span></h1>
+<div id="games"><p class="muted">Loading…</p></div>
+<script>
+const G={K:'♔',Q:'♕',R:'♖',B:'♗',N:'♘',P:'♙',k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'};
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function board(txt){const rows=txt.split('\n').map(r=>r.split(' '));let h='<table class="b">';
+ rows.forEach((r,i)=>{h+='<tr>';r.forEach((c,j)=>{h+=`<td class="${(i+j)%2?'d':'l'}">${G[c]||''}</td>`});h+='</tr>'});return h+'</table>'}
+function moves(hs){let o='';hs.forEach((m,i)=>{o+=(i%2?'':((i/2+1)+'. '))+m+(i%2?'\n':' ')});return o||'none yet'}
+async function load(){
+ try{const r=await fetch('games.json',{credentials:'same-origin'});const gs=await r.json();
+  const el=document.getElementById('games');
+  if(!gs||!gs.length){el.innerHTML='<p class="muted">No games yet.</p>';return}
+  el.innerHTML=gs.map(g=>`<div class="game">${board(g.board)}<div class="meta">
+   <div><b>${esc(g.white||g.proposer)}</b> (white) vs <b>${esc(g.black||g.invitee)}</b> (black)</div>
+   <div class="muted">game ${esc(g.game_id)} · ${esc(g.status)}${g.result?' · '+esc(g.result)+' ('+esc(g.termination)+')':''} · moves ${g.arrivals==='perceive'?'arrive':'wait for a look'} · ${esc(g.updated)}</div>
+   <div class="moves">${esc(moves(g.history))}</div>
+   ${g.pgn?`<details><summary>PGN</summary><pre>${esc(g.pgn)}</pre></details>`:''}</div></div>`).join('')
+ }catch(e){document.getElementById('games').innerHTML='<p class="muted">Could not load: '+esc(e)+'</p>'}}
+load();setInterval(load,20000);
+</script></body></html>

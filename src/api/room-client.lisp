@@ -69,6 +69,8 @@ or else HOST (this request's, as host[:port]) on the room's port 8093."
                                      (%room-call kernel "/room/pin" o)))
       pai-v3.mind::*room-unpin-fn* (lambda (kernel pin-id) (%room-call kernel "/room/unpin" (obj "pin_id" pin-id)))
       pai-v3.mind::*room-examine-pin-fn* (lambda (kernel pin-id) (%room-call kernel "/room/examine-pin" (obj "pin_id" pin-id)))
+      pai-v3.mind::*room-plugin-fn* (lambda (kernel plugin subpath args)
+                                      (%room-call kernel (format nil "/room/plugin/~a/~a" plugin subpath) args))
       ;; A look renders in a headless browser on the room: give it time.
       pai-v3.mind::*room-glance-fn* (lambda (kernel at)
                                       (%room-call kernel "/room/glance" (let ((o (obj))) (when at (setf (gethash "at" o) at)) o)
@@ -284,6 +286,19 @@ crew), so its source tier is household."
                               :measurement (obj "from_role" role "from" who "name" (obj-get parsed "name"))
                               :text-ref (format nil "heard:~a" (event-id heard)))))
 
+(define-event-type "room.plugin.heard"
+  :schema (("plugin" :string) ("tag" :string) ("text" :string)))
+
+
+(defun %room-plugin-heard (kernel parsed)
+  (let ((plugin (%clip (let ((v (obj-get parsed "plugin"))) (and (stringp v) v)) 40))
+        (tag (%clip (let ((v (obj-get parsed "tag"))) (and (stringp v) v)) 40))
+        (text (%clip (let ((v (obj-get parsed "text"))) (and (stringp v) v)) 600)))
+    (when (zerop (length text)) (%room-refuse "Nothing was said."))
+    (append! kernel "room.plugin.heard" (obj "plugin" plugin "tag" tag "text" text))
+    (request-thought kernel "noticing" (format nil "From the shared room's ~a: ~a" plugin text) :audience "operator")
+    (obj "status" "heard")))
+
 (defun room-heard (kernel peer parsed)
   "The room pushed something heard or seen. Only the paired room may push,
 and the line reaches her only while her body is in the room."
@@ -291,6 +306,11 @@ and the line reaches her only while her body is in the room."
     (unless (and room (equal (first room) (first peer)))
       (%room-refuse "Only the shared room pushes to /room/heard."))
     (let* ((kind (obj-get parsed "kind")))
+      ;; A room plugin's line (a move on the chess board): kept in her record and
+      ;; perceived once, as a noticing thought with the line as its reason. The
+      ;; plugin sends it only when the game's players agreed moves should arrive.
+      (when (equal kind "plugin")
+        (return-from room-heard (%room-plugin-heard kernel parsed)))
       ;; Stage 1 of one-loop: the agent's room receptor records what arrived,
       ;; alongside the paths below, which still decide everything.
       (ignore-errors (%room-receptor-publish kernel parsed))

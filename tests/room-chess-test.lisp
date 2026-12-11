@@ -1,0 +1,121 @@
+(in-package #:pai-v3.test)
+
+;;; Room plugins (src/api/room.lisp) and the chess board on them
+;;; (plugins/chess/): the rules enforced, the game recorded, and nothing sent
+;;; a player but what the two agreed should arrive.
+
+(push #p"/v3/plugins/chess/" asdf:*central-registry*)
+(handler-bind ((warning #'muffle-warning)) (asdf:load-system "chess"))
+
+(defparameter *chess-operator* (obj "principal_type" "operator" "auth_method" "passkey"))
+
+(defmacro with-board ((k heard) &body body)
+  `(with-clock
+     (with-temp-kernel (,k)
+       (change-setting ,k "room.serve" t :origin *chess-operator*)
+       (dolist (p '(("p-aria" "Aria") ("p-angel" "Angel") ("p-specter" "Specter")))
+         (append! ,k "fleet.peer.joined" (obj "peer_id" (first p) "name" (second p) "address" "http://synthetic.invalid" "how" "test")))
+       (let* ((,heard '())
+              (pai-v3.api::*room-deliver* (lambda (kernel member line) (declare (ignore kernel)) (push (cons member line) ,heard))))
+         ,@body))))
+
+(defun chess (k member action &rest kv)
+  (pai-v3.api::room-plugin-call k member :post (format nil "/room/plugin/chess/~a" action) (apply #'obj kv)))
+
+(defun chess-text (k member action &rest kv) (obj-get (apply #'chess k member action kv) "text"))
+
+(defun refused (fn)
+  (handler-case (progn (funcall fn) nil)
+    (pai-v3.api::room-error (e) (pai-v3.api::room-error-reason e))))
+
+(defun start-game (k arrivals)
+  "Aria proposes white to Angel with ARRIVALS; Angel accepts. The game id."
+  (let ((id (obj-get (chess k "p-aria" "propose" "opponent" "Angel" "colour" "white" "arrivals" arrivals) "game_id")))
+    (chess k "p-angel" "accept" "game_id" id)
+    id))
+
+(deftest an-unknown-room-plugin-is-a-refusal
+  (with-board (k heard)
+    (is (search "nothing called" (refused (lambda () (pai-v3.api::room-plugin-call k "p-aria" :post "/room/plugin/nope/x" (obj)))))
+        "a plugin the room has not loaded is refused, not an error")))
+
+(deftest a-plugin-error-is-a-refusal-not-the-rooms-failure
+  (with-board (k heard)
+    (pai-v3.api::define-room-plugin-route "broken" (kernel member method subpath args) (error "boom"))
+    (is (search "could not" (refused (lambda () (pai-v3.api::room-plugin-call k "p-aria" :post "/room/plugin/broken/x" (obj))))))))
+
+(deftest a-proposal-reaches-the-one-asked-once
+  (with-board (k heard)
+    (let ((id (obj-get (chess k "p-aria" "propose" "opponent" "Angel" "arrivals" "look") "game_id")))
+      (is (stringp id))
+      (is (= 1 (length heard)) "one line, to one member")
+      (is (equal "p-angel" (car (first heard))))
+      (is (equal "proposal" (obj-get (cdr (first heard)) "tag")))
+      (is (search id (obj-get (cdr (first heard)) "text"))))))
+
+(deftest a-look-game-sends-nothing-after-the-proposal
+  (with-board (k heard)
+    (let ((id (start-game k "look")))
+      (setf heard '())
+      (chess k "p-aria" "move" "game_id" id "move" "e4")
+      (chess k "p-angel" "move" "game_id" id "move" "e5")
+      (chess k "p-aria" "offer_draw" "game_id" id)
+      (is (null heard) "moves and offers wait until the player looks")
+      (is (search "Aria offers a draw" (chess-text k "p-angel" "look" "game_id" id)) "a look shows the offer"))))
+
+(deftest a-perceive-game-sends-each-act-once-tagged
+  (with-board (k heard)
+    (let ((id (start-game k "perceive")))
+      (is (equal "answer" (obj-get (cdr (first heard)) "tag")) "the proposer hears the acceptance")
+      (setf heard '())
+      (chess k "p-aria" "move" "game_id" id "move" "Nf3")
+      (is (= 1 (length heard)))
+      (is (equal "p-angel" (car (first heard))))
+      (is (equal "move" (obj-get (cdr (first heard)) "tag")))
+      (is (search "1.Nf3" (obj-get (cdr (first heard)) "text")))
+      (setf heard '())
+      (chess k "p-angel" "offer_draw" "game_id" id)
+      (is (equal "offer" (obj-get (cdr (first heard)) "tag"))))))
+
+(deftest the-rules-are-the-rooms
+  (with-board (k heard)
+    (let ((id (start-game k "look")))
+      (is (search "Aria" (or (refused (lambda () (chess k "p-angel" "move" "game_id" id "move" "e5"))) "")) "out of turn is refused")
+      (is (search "not a legal move" (or (refused (lambda () (chess k "p-aria" "move" "game_id" id "move" "Ke2"))) "")) "an illegal move is refused")
+      (is (refused (lambda () (chess k "p-aria" "move" "game_id" id "move" "rm -rf"))) "a move that is not a move never reaches the rules")
+      (is (refused (lambda () (chess k "p-specter" "look" "game_id" id))) "a third member has no hand in it"))))
+
+(deftest a-game-can-end-in-mate-and-the-record-holds
+  (with-board (k heard)
+    (let ((id (obj-get (chess k "p-aria" "propose" "opponent" "Angel" "colour" "black" "arrivals" "look") "game_id")))
+      (chess k "p-angel" "accept" "game_id" id)
+      (chess k "p-angel" "move" "game_id" id "move" "f3")
+      (chess k "p-aria" "move" "game_id" id "move" "e5")
+      (chess k "p-angel" "move" "game_id" id "move" "g4")
+      (is (search "checkmate" (chess-text k "p-aria" "move" "game_id" id "move" "Qh4")))
+      (is (search "0-1" (chess-text k "p-angel" "look" "game_id" id)))
+      (is (refused (lambda () (chess k "p-angel" "move" "game_id" id "move" "a3"))) "a finished game takes no moves")
+      (is (search "no games" (chess-text k "p-aria" "games")) "a finished game leaves the list"))))
+
+(deftest adjourning-keeps-the-position-and-only-if-agreed
+  (with-board (k heard)
+    (let ((id (start-game k "look")))
+      (chess k "p-aria" "move" "game_id" id "move" "d4")
+      (chess k "p-angel" "adjourn" "game_id" id)
+      (is (refused (lambda () (chess k "p-aria" "move" "game_id" id "move" "c4"))) "no moves while adjourned")
+      (chess k "p-aria" "resume" "game_id" id)
+      (is (search "1.d4" (chess-text k "p-aria" "look" "game_id" id))))
+    (let ((id (obj-get (chess k "p-aria" "propose" "opponent" "Angel" "adjourning" :false) "game_id")))
+      (chess k "p-angel" "accept" "game_id" id)
+      (is (search "without adjourning" (or (refused (lambda () (chess k "p-aria" "adjourn" "game_id" id))) ""))))))
+
+(deftest declining-and-resigning-are-complete-answers
+  (with-board (k heard)
+    (let ((id (obj-get (chess k "p-aria" "propose" "opponent" "Angel") "game_id")))
+      (chess k "p-angel" "decline" "game_id" id)
+      (is (refused (lambda () (chess k "p-angel" "accept" "game_id" id)))))
+    (let ((id (start-game k "look")))
+      (is (search "Resigned" (chess-text k "p-angel" "resign" "game_id" id)))
+      (is (search "1-0" (chess-text k "p-aria" "look" "game_id" id)) "Angel played black; white wins"))))
+
+(run-suite "room-chess")

@@ -47,6 +47,8 @@
   "(lambda (kernel pin-id)) -> response object.")
 (defvar *room-examine-pin-fn* nil
   "(lambda (kernel pin-id)) -> response object with caption, text, image_data.")
+(defvar *room-plugin-fn* nil
+  "(lambda (kernel plugin subpath args)) -> the room plugin's answer object, or signals its refusal.")
 (defvar *room-glance-fn* nil
   "(lambda (kernel at)) -> response object with image_data (one JPEG from her own eyes), looked_at, at.")
 (defvar *room-gate-status-fn* nil

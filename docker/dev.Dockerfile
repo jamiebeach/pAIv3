@@ -21,7 +21,14 @@ FROM debian:bookworm-slim@sha256:7b140f374b289a7c2befc338f42ebe6441b7ea838a042bb
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         ca-certificates curl libsqlite3-0 sqlite3 sbcl chromium fonts-liberation poppler-utils \
+        python3 \
     && rm -rf /var/lib/apt/lists/*
+
+# python-chess for the room's chess board (plugins/chess/rules.py): pure Python,
+# imported from the pinned wheel itself; Debian 12 does not package it.
+RUN mkdir -p /opt/pychess \
+    && curl -fsSL https://files.pythonhosted.org/packages/bf/9f/21f94e62f427b3861cff277841239756a067fe6e6877abf7b3a17b9a1146/chess-2.0.0-py3-none-any.whl -o /opt/pychess/chess-2.0.0-py3-none-any.whl \
+    && echo "9380ec671a1a3234cbbded1605381f5e7ff3a975fdf276b28bff1faa73c65033  /opt/pychess/chess-2.0.0-py3-none-any.whl" | sha256sum -c -
 
 COPY docker/quicklisp.lock /tmp/quicklisp.lock
 

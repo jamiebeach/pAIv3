@@ -89,6 +89,7 @@
                  (:file "spatial-map")
                  (:file "space")
                  (:file "space-tools")
+                 (:file "chess-tools")
                  (:file "embodied")))
    (:module "src/trust"
     :serial t

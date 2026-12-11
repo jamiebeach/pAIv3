@@ -720,6 +720,45 @@ headline metadata. Never anything that was said."
         (setf (gethash "radio" res) radio))
       res)))
 
+;;; Room plugins (the chess board first, operator 2026-12-10): a plugin loaded
+;;; by the room answers its members under /room/plugin/<name>/..., signed like
+;;; every other room call, and may push one thing to one member. The room's own
+;;; code knows nothing of what a plugin does; a plugin can refuse, never steer.
+
+(defvar *room-plugin-routes* (make-hash-table :test 'equal)
+  "Plugin name -> (lambda (kernel member method subpath args)) returning a JSON object.")
+
+(defmacro define-room-plugin-route (name (kernel member method subpath args) &body body)
+  "Answer signed member calls to /room/plugin/NAME/SUBPATH. MEMBER is the
+calling peer's id; ARGS the posted JSON object. Refuse with %room-refuse."
+  `(setf (gethash ,name *room-plugin-routes*)
+         (lambda (,kernel ,member ,method ,subpath ,args)
+           (declare (ignorable ,kernel ,member ,method ,subpath ,args))
+           ,@body)))
+
+(defun room-plugin-call (kernel member method path args)
+  "Hand /room/plugin/<name>/<subpath> to the plugin that registered NAME. A
+plugin's own error is a refusal, never the room's failure."
+  (let* ((rest (subseq path (length "/room/plugin/")))
+         (slash (position #\/ rest))
+         (name (subseq rest 0 (or slash (length rest))))
+         (subpath (if slash (subseq rest (1+ slash)) ""))
+         (handler (gethash name *room-plugin-routes*)))
+    (unless handler (%room-refuse "The room has nothing called ~a." name))
+    (handler-case (funcall handler kernel member method subpath args)
+      (room-error (e) (error e))
+      (error (e)
+        (format *error-output* "~&room: plugin ~a failed: ~a~%" name e)
+        (finish-output *error-output*)
+        (%room-refuse "~a could not do that just now." name)))))
+
+(defun room-plugin-push (kernel plugin member text &key (tag "event") detail)
+  "Push one plain line from PLUGIN to MEMBER (kind \"plugin\"); best effort, never
+repeated. TAG says what it is (a move, an offer...). Returns T when it reached her."
+  (let ((payload (obj "kind" "plugin" "plugin" plugin "tag" tag "text" text "at" (iso8601 (now)))))
+    (when detail (setf (gethash "detail" payload) detail))
+    (values (%room-deliver-logged *room-deliver* kernel member payload))))
+
 ;;; Routes: fleet-signed, answered only when room.serve is on
 
 (defun room-route (kernel peer method path body)
@@ -740,6 +779,7 @@ headline metadata. Never anything that was said."
                  (reply 404 (obj "status" "not-found")))))
           ((not (eq t (setting kernel "room.serve"))) (reply 404 (obj "status" "not-found")))
           ((string= path "/room/state") (reply 200 (room-state kernel member)))
+          ((uiop:string-prefix-p "/room/plugin/" path) (reply 200 (room-plugin-call kernel member method path args)))
           ((not (eq method :post)) (reply 405 (obj "status" "rejected" "reason" "use POST")))
           ((string= path "/room/join") (reply 200 (room-join kernel member)))
           ((string= path "/room/leave") (reply 200 (room-leave kernel member)))
