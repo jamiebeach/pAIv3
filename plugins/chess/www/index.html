@@ -13,9 +13,9 @@
 <script>
 const G={K:'♔',Q:'♕',R:'♖',B:'♗',N:'♘',P:'♙',k:'♚',q:'♛',r:'♜',b:'♝',n:'♞',p:'♟'};
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
-function board(txt){const rows=txt.split('\n').map(r=>r.split(' '));let h='<table class="b">';
+function board(txt){const rows=(txt||'').split('\n').map(r=>r.split(' '));let h='<table class="b">';
  rows.forEach((r,i)=>{h+='<tr>';r.forEach((c,j)=>{h+=`<td class="${(i+j)%2?'d':'l'}">${G[c]||''}</td>`});h+='</tr>'});return h+'</table>'}
-function moves(hs){let o='';hs.forEach((m,i)=>{o+=(i%2?'':((i/2+1)+'. '))+m+(i%2?'\n':' ')});return o||'none yet'}
+function moves(hs){let o="";(hs||[]).forEach((m,i)=>{o+=(i%2?'':((i/2+1)+'. '))+m+(i%2?'\n':' ')});return o||'none yet'}
 async function load(){
  try{const r=await fetch('games.json',{credentials:'same-origin'});const gs=await r.json();
   const el=document.getElementById('games');
