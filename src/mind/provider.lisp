@@ -254,6 +254,13 @@ of the tag waits for the next piece."
                               finally (return 0))))
               (cons (subseq all 0 (- (length all) keep)) (subseq all (- (length all) keep))))))))
 
+(defvar *callable-tool-specs* nil
+  "Specs of every tool the current thought may use, in hand or not (bound by
+thought.lisp). The runner already runs a structured call to any of them; a
+call written as text to one is taken the same way, and checked the same way.
+Aria, 2026-12-11: chess was usable but not in hand, so her written call was
+dropped and the thought ended with nothing done.")
+
 (defun salvage-text-tool-calls (text tools)
   "Tool calls written as text in TEXT, for tools that were offered.
 Returns (values calls remaining-text); CALLS is NIL when there are none."
@@ -502,7 +509,8 @@ once with more room (GROWN marks that second ask)."
                                           (or (obj-get stream-error "message") "unknown"))))
         (let ((text (get-output-stream-string content)))
           (when (null tool-calls)
-            (multiple-value-bind (salvaged rest) (salvage-text-tool-calls text tools)
+            (multiple-value-bind (salvaged rest)
+                (salvage-text-tool-calls text (and tools (append tools *callable-tool-specs*)))
               (when salvaged
                 (setf tool-calls salvaged text rest finish "tool_calls"))))
           (when (and (zerop (length text)) (null tool-calls))

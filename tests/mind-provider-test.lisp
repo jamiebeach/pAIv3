@@ -406,6 +406,22 @@
       (is (equal "" (obj-get r "content"))))))
 
 
+(deftest a-text-call-to-a-usable-tool-not-in-hand-is-taken
+  ;; Aria, 12-11: chess was usable in her thought but not in hand (only the
+  ;; index line), so her written call was dropped. The runner runs a
+  ;; structured call to such a tool; a written one is taken the same way.
+  (with-temp-kernel (k)
+    (let* ((chess (obj "type" "function" "function" (obj "name" "chess" "parameters" (obj "type" "object" "properties" (obj "action" (obj "type" "string"))))))
+           (r (let ((pai-v3.mind::*callable-tool-specs* (list chess)))
+                (complete k (profile (fake 200 (ok-body (format nil "<tool_call>~%<function=chess>~%<parameter=action>~%look~%</parameter>~%</function>~%</tool_call>"))))
+                          (user "look at the board") :tools (%tt-tools)))))
+      (is (equal "tool_calls" (obj-get r "finish_reason")))
+      (is (equal "chess" (obj-get (obj-get (first (obj-get r "tool_calls")) "function") "name")))
+      (is (equal "look" (obj-get (json-parse (obj-get (obj-get (first (obj-get r "tool_calls")) "function") "arguments")) "action"))))
+    (let ((r (complete k (profile (fake 200 (ok-body "<tool_call><function=chess><parameter=action>look</parameter></function></tool_call>")))
+                       (user "look") :tools (%tt-tools))))
+      (is (null (obj-get r "tool_calls")) "a tool this thought may not use stays text"))))
+
 (deftest a-streamed-text-tool-call-is-not-shown
   (let ((shown '()))
     (with-temp-kernel (k)

@@ -1353,6 +1353,7 @@ TOOLS NIL asks for an answer with no tools offered."
                (let ((*progress-hook* (lambda (detail) (%activity-detail thought "progress" detail))))
                  (%activity thought "model-request" "message_count" (length all)
                             "message_characters" (%messages-chars all))
+                 (let ((*callable-tool-specs* (and hand (tool-specs (set-difference tools hand)))))
                  (complete kernel profile
                          all
                          :tools (and hand (tool-specs hand))
@@ -1370,7 +1371,7 @@ TOOLS NIL asks for an answer with no tools offered."
                                          (when (%interrupted-p id) (error 'thought-interrupted))
                                          (write-string text spoken)
                                          (when *reply-delta-hook* (funcall *reply-delta-hook* id text)))
-                                       (lambda (text) (declare (ignore text))))))
+                                       (lambda (text) (declare (ignore text)))))))
              (thought-interrupted ()
                (let ((said (get-output-stream-string spoken)))
                  (%record-text kernel id "model" said)
