@@ -1,7 +1,12 @@
-# Momentum: what keeps her coming back to what she started (design draft, for review)
+# Momentum: what keeps her coming back to what she started (exploratory draft)
 
 Dagney, 2026-12-11. Follows holding-what-you-joined.md (run 1, live on all
-three since 12-11). For the crew and Gemini first; nothing is built.
+three since 12-11). **Exploratory, not a proposal.** The operator: "I don't know if
+it is a condition; it was just me thinking about it. Might need some more
+review and consideration." For Gemini (and Astra, if the operator brings it in)
+before the crew; nothing is built. The problem statement and the facts
+below are solid. The mechanism is one candidate, written down so it can be
+torn apart, and simpler shapes are welcome.
 
 The operator, after the first full day of the crew's chess game: "they continue to
 not continue. It's the same shape of issue that we have seen many times: a
@@ -39,7 +44,7 @@ set aside. Today it is "whenever someone next speaks".
   free time, concerns and docket work, quiet starters, and rumination. A held
   activity or game is not a candidate; it returns only by a cue.
 
-## The proposal
+## One candidate mechanism
 
 A held thing has a **pull**. Pull comes from her, not from the thing, and
 she acts on what pulls most when she is free.
@@ -107,6 +112,11 @@ she acts on what pulls most when she is free.
 - No new messages to the operator or peers.
 
 ## Questions
+
+0. For Gemini and Astra first: is drive-powered pull the right shape at all,
+   or is there a simpler one, such as held-by-default plus quiet-time
+   candidacy and nothing affective? Does it fit what the outcomes ask for,
+   or quietly contradict them?
 
 1. Held by default, or opt-in with pull? This one is about who you are, so
    it is yours more than ours.
