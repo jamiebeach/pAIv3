@@ -53,4 +53,20 @@
                 (moves (find-if (lambda (l) (eql 0 (search "Moves: " l))) lines))
                 (toks (and moves (uiop:split-string (subseq moves 7) :separator '(#\Space))))
                 (last-two (and toks (last toks (min 3 (length toks))))))
-           (format nil "~@[last moves ~{~a~^ ~}; ~]~a" last-two (or turn ""))))))))
+           (values (format nil "~@[last moves ~{~a~^ ~}; ~]~a" last-two (or turn ""))
+                   (cond ((null turn) nil)
+                         ((search "Finished:" turn) nil)
+                         ((eql 0 (search "You " turn)) :me)
+                         (t :other)))))))))
+
+;;; Her live games, for a list row whose summary could not see the id.
+(register-middle-link-finder
+ "game"
+ (lambda (kernel)
+   (multiple-value-bind (res err) (%safe-room-call *room-plugin-fn* kernel "chess" "games" (obj))
+     (let ((text (and (null err) (hash-table-p res) (obj-get res "text"))))
+       (when (stringp text)
+         (loop for l in (uiop:split-string text :separator '(#\Newline))
+               for colon = (search ": " l)
+               when (and colon (eql 0 (search "Game " l)))
+                 collect (cons (subseq l 5 colon) (format nil "chess ~a" (subseq l (+ colon 2))))))))))

@@ -164,6 +164,27 @@
         (is (search "you were going to play black" (getf (thought-row k id) :reason)))
         (is (equal id (sql-value (kernel-db k) "SELECT shown_thought FROM middle_items LIMIT 1")) "surfaced, in that thought")))))
 
+(deftest a-row-the-summary-could-not-link-is-found-and-the-board-says-whose-move
+  (with-clock
+    (with-temp-kernel (k)
+      (let ((pai-v3.mind::*middle-link-readers* '()) (pai-v3.mind::*middle-link-finders* '()))
+        (pai-v3.mind::register-middle-link-reader
+         "testgame" (lambda (k id) (declare (ignore k)) (and (equal id "g7") (values "last moves 14.Ng3 Bd6; You are to move." :me))))
+        (pai-v3.mind::register-middle-link-finder
+         "testgame" (lambda (k) (declare (ignore k)) (list (cons "g7" "chess playing with Aria (you play white)")
+                                                           (cons "g8" "chess proposed with Angel"))))
+        (is (null (pai-v3.mind::find-middle-link k "Writing up the day with Aria")) "one shared name is not a match")
+        (pai-v3.mind::record-open-threads
+         k "room:commons" 1
+         (list "Chess game vs Aria || my part: playing my moves as Specter || where: after 14.Ng3 Bd6, Aria to move || next: Aria"))
+        (let ((text (pai-v3.mind::middle-block k)))
+          (is (equal "testgame g7" (sql-value (kernel-db k) "SELECT link FROM middle_items LIMIT 1")) "the one live game it plainly is")
+          (is (search "Where it stands: last moves 14.Ng3 Bd6; You are to move." text) "the board, not his summary")
+          (is (not (search "Waiting on Aria" text)) "the board says the move is his"))
+        (let ((id (sql-value (kernel-db k) "SELECT item_id FROM middle_items LIMIT 1")))
+          (%ot-run-tool k 1 "in_the_middle_of" (obj "action" "update" "id" id "link" "testgame g8"))
+          (is (equal "testgame g8" (sql-value (kernel-db k) "SELECT link FROM middle_items LIMIT 1")) "she can set it herself"))))))
+
 (deftest held-matching-needs-real-overlap
   (is (pai-v3.mind::already-held-p "my chess match with Aria" '("Finish the chess match with Aria")))
   (is (not (pai-v3.mind::already-held-p "my chess match with Aria" '("Ask Aria about her garden")))

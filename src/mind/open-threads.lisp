@@ -56,7 +56,8 @@
 
 (define-event-type "middle.changed"
   :schema (("item_id" :string) ("state" :string :optional) ("where" :string :optional)
-           ("next" :string :optional) ("reason" :string :optional) ("thought_id" :integer :optional)))
+           ("next" :string :optional) ("reason" :string :optional) ("link" :string :optional)
+           ("thought_id" :integer :optional)))
 
 (define-event-type "middle.surfaced"
   :schema (("thought_id" :integer) ("items" :array)))
@@ -82,8 +83,8 @@
                            (obj-get p "item_id") (obj-get p "what") (obj-get p "my_part") (obj-get p "audience")
                            (obj-get p "where") (obj-get p "next") (obj-get p "link") (obj-get p "scene_event_id") (event-at e)))
                 ((equal (event-type e) "middle.changed")
-                 (sql-exec db "UPDATE middle_items SET state=coalesce(?2,state), where_text=coalesce(?3,where_text), next_actor=coalesce(?4,next_actor), reason=coalesce(?5,reason), shown_unchanged=0, updated_at=?6 WHERE item_id=?1"
-                           (obj-get p "item_id") (obj-get p "state") (obj-get p "where") (obj-get p "next") (obj-get p "reason") (event-at e)))
+                 (sql-exec db "UPDATE middle_items SET state=coalesce(?2,state), where_text=coalesce(?3,where_text), next_actor=coalesce(?4,next_actor), reason=coalesce(?5,reason), link=coalesce(?7,link), shown_unchanged=0, updated_at=?6 WHERE item_id=?1"
+                           (obj-get p "item_id") (obj-get p "state") (obj-get p "where") (obj-get p "next") (obj-get p "reason") (event-at e) (obj-get p "link")))
                 ((equal (event-type e) "middle.chosen")
                  (sql-exec db "UPDATE middle_items SET chosen_thought=?2 WHERE item_id=?1" (obj-get p "item_id") (obj-get p "thought_id")))
                 (t
@@ -242,11 +243,47 @@ shared, and at least half of the line's own."
         (values (string-downcase (subseq s 0 sp)) (string-trim " " (subseq s sp)))))))
 
 (defun %read-link (kernel link)
+  "(values line whose): where it stands, read through the link, and whose move
+it is when the reader knows (:me or :other), else NIL."
   (multiple-value-bind (kind id) (%link-parts link)
     (let ((reader (and kind (cdr (assoc kind *middle-link-readers* :test #'string=)))))
       (when (and reader (plusp (length id)))
-        (let ((s (ignore-errors (funcall reader kernel id))))
-          (and (stringp s) (plusp (length s)) (subseq s 0 (min 300 (length s)))))))))
+        (multiple-value-bind (s whose) (ignore-errors (funcall reader kernel id))
+          (when (and (stringp s) (plusp (length s)))
+            (values (subseq s 0 (min 300 (length s))) (and (member whose '(:me :other)) whose))))))))
+
+;;; Finding the link a summary could not see: the conversation rarely carries
+;;; the id (it lives in the tool's results), so a kind's finder lists her live
+;;; things of that kind, each with a short description, and a row takes a link
+;;; only when exactly one of them plainly matches it.
+
+(defvar *middle-link-finders* '()
+  "Alist of (kind . function (kernel) -> list of (id . description) of her live things of that kind).")
+
+(defun register-middle-link-finder (kind fn)
+  (let ((k (string-downcase kind)))
+    (setf *middle-link-finders* (acons k fn (remove k *middle-link-finders* :key #'car :test #'string=)))))
+
+(defun find-middle-link (kernel text)
+  "\"<kind> <id>\" of the one live thing that plainly matches TEXT (two meaning
+words shared, the kind's own name counting), or NIL when none or several do."
+  (let ((tw (%open-words text)) (hits '()))
+    (when tw
+      (dolist (f *middle-link-finders*)
+        (dolist (c (ignore-errors (funcall (cdr f) kernel)))
+          (when (and (consp c) (stringp (car c)) (plusp (length (car c))))
+            (let ((cw (%open-words (format nil "~a ~a" (car f) (or (cdr c) "")))))
+              (when (or (search (car c) text)
+                        (>= (+ (%overlap tw cw) (if (search (car f) (string-downcase text)) 1 0)) 2))
+                (pushnew (format nil "~a ~a" (car f) (car c)) hits :test #'string=)))))))
+    (and (= 1 (length hits)) (first hits))))
+
+(defun %link-unlinked (kernel)
+  "Give each open row without a link the one live thing it plainly is, if any."
+  (dolist (r (sql-rows (kernel-db kernel) "SELECT item_id,what,my_part,coalesce(where_text,'') FROM middle_items WHERE state='open' AND (link IS NULL OR link='') LIMIT 40"))
+    (let ((link (find-middle-link kernel (format nil "~a ~a ~a" (second r) (third r) (fourth r)))))
+      (when link
+        (append! kernel "middle.changed" (obj "item_id" (first r) "link" link))))))
 
 ;;; Shown in her own quiet turns
 
@@ -281,14 +318,22 @@ them: a call naming the row's link id, or the list tool on the row."
 own voice, or NIL. SHOWN is a list of (item-id state) to record once the
 thought exists."
   (ignore-errors (%settle-funnel kernel))
-  (let* ((rows (open-middle-items kernel))
+  (ignore-errors (when *middle-link-finders* (%link-unlinked kernel)))
+  (let* ((rows (mapcar (lambda (r)
+                         ;; Read through the link first: the board's word on
+                         ;; whose move it is outranks the summary's.
+                         (multiple-value-bind (line whose) (%read-link kernel (sixth r))
+                           (append (list (first r) (second r) (third r) (or line (fourth r) ""))
+                                   (list (case whose (:me nil) (:other (or (fifth r) "the other side")) (t (fifth r))))
+                                   (nthcdr 5 r))))
+                       (open-middle-items kernel)))
+         (rows (stable-sort rows #'< :key (lambda (r) (+ (if (%next-is-me-p (fifth r)) 0 10) (or (seventh r) 0)))))
          (rows (subseq rows 0 (min *middle-most-shown* (length rows))))
          (shown '()) (lines '()))
     (dolist (r rows)
-      (destructuring-bind (id what part where next link unchanged) r
-        (declare (ignore unchanged))
-        (let* ((state (or (%read-link kernel link) where ""))
-               (before (sql-value (kernel-db kernel) "SELECT shown_state FROM middle_items WHERE item_id=?1 LIMIT 1" id)))
+      (destructuring-bind (id what part state next link unchanged) r
+        (declare (ignore unchanged link))
+        (let* ((before (sql-value (kernel-db kernel) "SELECT shown_state FROM middle_items WHERE item_id=?1 LIMIT 1" id)))
           (when (and (stringp before) (plusp (length before)) (plusp (length state)) (not (equal before state)))
             (append! kernel "middle.advanced" (obj "item_id" id "from" before "to" state)))
           (push (list id state) shown)
@@ -310,13 +355,14 @@ thought exists."
 ;;; Her own hand on the list
 
 (define-tool "in_the_middle_of"
-  :description "What you are in the middle of: threads from your conversations where you have a part nobody else will do (a game you are playing, a piece you said you would write). list shows them. done (id) when it is finished; let_go (id, reason) when it is no longer yours, and the reason is kept so it is not handed back; update (id, where and/or next) to note where it stands now and who acts next."
+  :description "What you are in the middle of: threads from your conversations where you have a part nobody else will do (a game you are playing, a piece you said you would write). list shows them. done (id) when it is finished; let_go (id, reason) when it is no longer yours, and the reason is kept so it is not handed back; update (id, where, next and/or link) to note where it stands now, who acts next, or what it is."
   :summary "See or settle what you are in the middle of."
   :available :operator-trust
   :parameters (obj "type" "object"
                    "properties" (obj "action" (obj "type" "string" "enum" (list "list" "done" "let_go" "update"))
                                      "id" (obj "type" "string") "reason" (obj "type" "string")
-                                     "where" (obj "type" "string") "next" (obj "type" "string"))
+                                     "where" (obj "type" "string") "next" (obj "type" "string")
+                                     "link" (obj "type" "string" "description" "What it is, as \"<kind> <id>\", such as game 1f4bkz1zx, so where it stands is read from the thing itself."))
                    "required" (list "action"))
   :run (lambda (kernel thought-id args)
          (let* ((action (obj-get args "action")) (id (obj-get args "id"))
@@ -343,11 +389,12 @@ thought exists."
                     (progn (append! kernel "middle.changed" (obj "item_id" id "state" "released" "reason" reason "thought_id" thought-id))
                            (format nil "Let go: ~a." (first row))))))
              (t
-              (let ((where (funcall text "where")) (next (funcall text "next")))
-                (if (not (or where next))
-                    "Say where it stands (where) or who acts next (next)."
+              (let ((where (funcall text "where")) (next (funcall text "next")) (link (funcall text "link")))
+                (if (not (or where next link))
+                    "Say where it stands (where), who acts next (next), or what it is (link)."
                     (let ((o (obj "item_id" id "thought_id" thought-id)))
                       (when where (setf (gethash "where" o) where))
                       (when next (setf (gethash "next" o) next))
+                      (when link (setf (gethash "link" o) link))
                       (append! kernel "middle.changed" o)
                       (format nil "Noted: ~a." (first row))))))))))
