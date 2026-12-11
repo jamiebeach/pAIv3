@@ -28,6 +28,13 @@
            (if (not (member action +chess-actions+ :test #'equal))
                (format nil "Name an action: ~{~a~^, ~}." +chess-actions+)
                (multiple-value-bind (res err) (%safe-room-call *room-plugin-fn* kernel "chess" action args)
-                 (cond (err (format nil "The board did not answer: ~a" err))
+                 ;; A refusal is the board's answer, not a failure to reach it:
+                 ;; "did not answer ... 400: not a legal move" led Specter
+                 ;; (12-11) to read a rule as a server fault and a stale display.
+                 (cond ((and err (search " answered 4" err))
+                        (let ((at (search ": " err :start2 (search " answered 4" err))))
+                          (format nil "Refused by the board (nothing changed): ~a"
+                                  (if at (subseq err (+ at 2)) err))))
+                       (err (format nil "The board could not be reached: ~a" err))
                        ((and (hash-table-p res) (stringp (obj-get res "text"))) (obj-get res "text"))
                        (t "The board gave no answer.")))))))
