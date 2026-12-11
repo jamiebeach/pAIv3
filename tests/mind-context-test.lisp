@@ -702,6 +702,28 @@
           (is (not (search "Morning note one" (obj-get (fourth chat) "content")))
               "leading notices collapsed into summary card, not left as live assistant turns"))))))
 
+(deftest a-room-scene-closes-when-she-has-moved-on-to-another-audience
+  ;; 12-11: a room conversation followed only by forum/private thoughts waited
+  ;; dialogue.gap_marker_hours to close, because only same-audience thoughts
+  ;; counted. Any ended thought shows she moved on.
+  (with-clock
+    (with-temp-kernel (k)
+      (let ((*thought-provider*
+              (make-provider-profile :name "test" :base-url "http://fake" :model "small-summary-m"
+                                     :transport (%fake-scene-transport (lambda (msgs) (declare (ignore msgs)) "Aria and I talked in the room."))))
+            (*budget* (list :daily-microusd 100000000 :operator-reserve 0.2)))
+        (receive-turn k :channel "room" :audience "room:commons" :speaker "Aria"
+                      :text "Your move." :origin (obj "principal_type" "peer"))
+        (deliver-reply k :channel "room" :audience "room:commons" :text "I played e5.")
+        (advance (* 10 60))
+        (let ((tid (request-thought k "work" "A forum post to read." :audience "operator")))
+          (append! k "thought.ended" (obj "thought_id" tid "outcome" "concluded" "summary" "Read the forum thread and replied.")))
+        (advance (* 50 60))
+        (request-scene-summaries k)
+        (%drain-scene-work k)
+        (is (latest-scene-summary k "room:commons" "conversation")
+            "closed after the break, not after gap_marker_hours")))))
+
 (deftest doorway-queries-use-indexes-and-limit
   ;; Query-plan compliance: both scene_summaries and thoughts gap queries use indexes, never full table scans.
   (with-temp-kernel (k)

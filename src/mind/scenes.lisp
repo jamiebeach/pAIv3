@@ -110,13 +110,19 @@ independent stretch with no prior conversation), optionally bounded by BEFORE-AT
 
 ;;; Conversation-break detection (shared by periodic summarizer & doorway card)
 
-(defun %scene-gap-activity (kernel audience from-at to-at &key (exclude 0) (limit 24))
+(defun %scene-gap-activity (kernel audience from-at to-at &key (exclude 0) (limit 24) any-audience)
   "Non-mechanical top-level ended thoughts for AUDIENCE in (FROM-AT, TO-AT).
 Returns (values substantive-rows any-ended-p), where SUBSTANTIVE-ROWS carry
-non-empty, non-bare-status recorded conclusions (never hollow stubs)."
-  (let* ((rows (sql-rows (kernel-db kernel)
-                         "SELECT t.id,t.reason,coalesce(nullif(s.conclusion,''),t.outcome),t.status,t.updated_at FROM thoughts t LEFT JOIN self_activity s ON s.thought_id=t.id WHERE t.status='ended' AND t.updated_at>?1 AND t.updated_at<=?2 AND t.audience=?3 AND t.id<>?4 AND t.parent_id IS NULL ORDER BY t.updated_at ASC LIMIT ?5"
-                         from-at to-at audience exclude limit))
+non-empty, non-bare-status recorded conclusions (never hollow stubs). With
+ANY-AUDIENCE, thoughts of every audience count: she moved on to something,
+wherever it was."
+  (let* ((rows (if any-audience
+                   (sql-rows (kernel-db kernel)
+                             "SELECT t.id,t.reason,coalesce(nullif(s.conclusion,''),t.outcome),t.status,t.updated_at FROM thoughts t LEFT JOIN self_activity s ON s.thought_id=t.id WHERE t.status='ended' AND t.updated_at>?1 AND t.updated_at<=?2 AND t.id<>?3 AND t.parent_id IS NULL ORDER BY t.updated_at ASC LIMIT ?4"
+                             from-at to-at exclude limit)
+                   (sql-rows (kernel-db kernel)
+                             "SELECT t.id,t.reason,coalesce(nullif(s.conclusion,''),t.outcome),t.status,t.updated_at FROM thoughts t LEFT JOIN self_activity s ON s.thought_id=t.id WHERE t.status='ended' AND t.updated_at>?1 AND t.updated_at<=?2 AND t.audience=?3 AND t.id<>?4 AND t.parent_id IS NULL ORDER BY t.updated_at ASC LIMIT ?5"
+                             from-at to-at audience exclude limit)))
          (real (remove-if (lambda (r) (%mechanical-activity-p (second r))) rows))
          (substantive (remove-if-not #'%doing-substance real)))
     (values substantive (not (null real)))))
@@ -145,7 +151,10 @@ or NIL when continuous."
                           (gap (and t1 t2 (- t2 t1))))
                      (when (and gap (>= gap break-sec))
                        (multiple-value-bind (substantive any-ended)
-                           (%scene-gap-activity kernel audience from-at to-at :exclude exclude-thought-id)
+                           ;; Any audience: a room scene closes when she has gone on to
+                           ;; forum or private thoughts, not hours later (Gemini, 12-11).
+                           (%scene-gap-activity kernel audience from-at to-at :exclude exclude-thought-id
+                                                                              :any-audience t)
                          (declare (ignore substantive))
                          (when (or any-ended (>= gap long-sec))
                            gap)))))))
