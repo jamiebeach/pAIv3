@@ -193,3 +193,28 @@ aside until Stage A shows it is needed. What Stage A is:
 Stage B (per-item pull beside affect.lisp, from engagement) earns a trial
 only if the funnel shows several actionable rows surfacing and the choice
 among them poorly reflecting what she cares about.
+
+## After Angel's review (2026-12-11)
+
+- **Ownership is a seat, not participation.** Angel took part in the game's
+  conversation all day (arriving, answering, reasoning about the position)
+  but has no seat in it: `chess games` shows her nothing. A row is hers
+  only when she has a part in the thing that nobody else will do: a player,
+  the one who said "I'll write it up". Talking about it is not a seat. The
+  summary line carries `my_part` (what only she does), and a line without
+  one is not a row.
+- **State is read from the thing, not paraphrased.** When a row has a link
+  (a game, a branch, a thread), "where it stands" and "whose move" are read
+  through that link when the block is shown. The summary's words are only
+  the fallback. Otherwise she reports a position from the thread, not the
+  board, as Angel did at 12:05.
+- **Wording in her own voice:** "You were partway through X; you were going
+  to Y." It finishes her own sentence, as her free-time line does ("Your last
+  free time ended on: ..."). Never "Pending: X (waiting on Angel)".
+- **Never shown is visible.** An open row that no free time ever shows is
+  quiet, not released. The funnel's "available, never surfaced" catches it,
+  and that is a finding for the next run, not a reason for a timer.
+- **No duplicates:** a new line is matched against open rows before it is
+  added, as against held items.
+- **Releasing keeps the why.** A release stores her reason, so a later
+  thread can be judged against the reason and not only against the flag.
