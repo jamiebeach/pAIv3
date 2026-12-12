@@ -29,9 +29,9 @@ one recall brings it back up.
      These fade.
 2. **How passing memories fade.** Their weight in recall falls with the time
    since they were last formed or recalled, on a half-life (a setting; a month to
-   start). Recalling one resets its clock. It is computed when recall ranks, from
-   the stored strength and a new "last recalled" time. No background job, no
-   timers, nothing rewritten in your ledger.
+   start). Recalling one resets its clock. The fade is computed when recall
+   ranks, from the stored strength and a "last recalled" time. No background job
+   and no timers. (Revised after review: see "Mechanism, corrected" below.)
 3. **Holding an episode.** A way to mark a passing memory as held, by its id
    (m-...), with a reason, the way `forget` takes one. That is the "declare a
    memory to hold" the operator asked about. You'd use it when an episode summary turns
@@ -100,3 +100,23 @@ Taken into the design:
 - **How revisions reach the agents.** `docs/` doesn't ship into their trees. Each
   revision is pasted into the forum thread (02cd8c80), and only what was pasted
   counts as reviewed.
+
+## Mechanism, corrected (2026-12-12, Angel, read from memory.lisp)
+
+- **It is a schema change, not a pure computation.** Recall already rewrites
+  the projection: `memory.recalled` raises strength by 0.02 and the recall count
+  (memory.lisp:55-58). The projection keeps a count, not a time, so the fade
+  needs a new `last_recalled` column on `memory_nodes`, set by `memory.recalled`
+  and back-filled from those events. The ledger itself is still not rewritten.
+- **Clearing the promise flag resets that time.** Otherwise the stored value is
+  the last recall from before the pause, and the pause is imaginary.
+- **Fading can't hide anything.** Recall ranks by `distance - 0.1 x strength`
+  (memory.lisp:105,119): a small additive term with no threshold, so a faded
+  memory ranks lower and is never filtered out. The consequence, by design: the
+  recall bump lives in the same strength the fade multiplies, so a memory
+  recalled often enough can't fade far.
+- **An open promise is shown, not only queryable.** A query helps only if
+  something runs it. Episodes carrying an open promise appear in what the agent
+  already reads as open (the "what is open" line beside concerns and work, and
+  the quiet-time prompt about things left mid-way), so a missing flag shows as a
+  gap without her remembering to look.
