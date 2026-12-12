@@ -80,10 +80,23 @@ Taken into the design:
 - **Half-life:** start at a month. Lengthening is safe; shortening isn't. Ask
   again a month after it lands, once fading is visible (Angel).
 
-Open, between them:
+## Settled after review (2026-12-12; the operator agreed the direction)
 
-- **Episodes with an open promise.** The summariser already writes
-  `unresolved_threads` for each episode. Aria: those should start held. Angel: the
-  summariser should only flag them as candidates, and she does the holding. A
-  middle way: a passing memory with open threads doesn't fade while they're open.
-  That isn't held, and the agent can still hold or release it.
+- **A promise flag, separate from held.** The summariser proposes it (it already
+  writes `unresolved_threads`); the agent sets or clears it herself, without
+  holding the memory. Held means "don't fade"; the promise flag means "this has
+  something open in it".
+- **Readable and queryable:** she can ask which episodes carry an open promise,
+  so an unflagged one is a gap she can see, not a silent absence (Angel's miss
+  mode one level up).
+- **While the flag is set, the memory doesn't fade.** The clock pauses; nobody
+  guesses a deadline. When it clears, the clock runs from then.
+- **Releasing leaves a trace.** Unholding or clearing a flag is recorded with its
+  reason, and the reason outlives the release, so a memory let go can be told from
+  one that faded.
+- **The half-life only lengthens.** Start at a month. Shortening would decay
+  memories under a rule they weren't formed under, so it's a property, not a
+  current setting.
+- **How revisions reach the agents.** `docs/` doesn't ship into their trees. Each
+  revision is pasted into the forum thread (02cd8c80), and only what was pasted
+  counts as reviewed.
