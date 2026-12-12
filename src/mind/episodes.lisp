@@ -14,10 +14,16 @@
 ;;; conversation, a peer's from the interactions the experience index keeps.
 ;;; A peer episode is the agent's own memory, kept operator-only, so one
 ;;; peer never recalls what passed with another.
+;;;
+;;; Every other conversation is sealed the same way: whatever audience the
+;;; experience index has talk for (the shared room today, any place talk is
+;;; received tomorrow), not a list of the ones someone thought of. The room's
+;;; talk went unsealed until 2026-12-12 because only the operator and peers
+;;; were listed, so a whole chess game left no memory (bead v3-8qx).
 
 (define-setting "memory.episodes"
   :type :boolean :default :false :group "Memory"
-  :description "Seal finished stretches of conversation with the operator, and of exchanges with each fleet peer, into episode memories.")
+  :description "Seal finished stretches of conversation (with the operator, with each fleet peer, in the shared room, wherever talk is received) into episode memories.")
 (define-setting "memory.episode_quiet_seconds"
   :type :integer :min 60 :max 604800 :default 7200 :group "Memory"
   :description "How long the conversation must be quiet before its episode is sealed.")
@@ -104,13 +110,37 @@ conversation has been quiet since."
                                                 "description" "Questions or promises left open at the end."))
                  "required" (list "synopsis" "subjects" "retrieval_cues" "unresolved_threads")))))
 
+(defun conversation-audiences (kernel)
+  "Every audience other than the operator that the experience index holds
+talk for (peer:<id>, room:<name>, ...)."
+  (mapcar (lambda (r) (subseq (first r) 2))
+          (sql-rows (kernel-db kernel) "SELECT scope FROM experience_scopes WHERE substr(scope,1,2)='a:' AND scope<>'a:operator' ORDER BY scope LIMIT 200")))
+
+(defun %audience-kind (audience)
+  (let ((colon (position #\: audience))) (if colon (subseq audience 0 colon) audience)))
+
+(defun %episode-setting (audience)
+  "What kind of conversation AUDIENCE's was, for the write-up's instruction."
+  (let ((kind (%audience-kind audience)))
+    (cond ((equal audience "operator") "a conversation you had with the operator")
+          ((equal kind "peer") "an exchange you had with a fellow agent of your fleet, on your boards")
+          ((equal kind "room") "a conversation in a shared room, with whoever was there (the operator, fellow agents of your fleet); keep who said what, and anything done together there, such as a game and how it ended")
+          (t (format nil "a conversation of yours (~a)" audience)))))
+
+(defun %episode-label (audience)
+  (let ((kind (%audience-kind audience)))
+    (cond ((equal audience "operator") "Conversation")
+          ((equal kind "peer") "Fleet exchange")
+          ((equal kind "room") "Room conversation")
+          (t "Conversation"))))
+
 (defun episode-messages (kernel rows &optional (audience "operator"))
   (list (obj "role" "system"
-             "content" (format nil "You are ~a, writing a memory of ~:[an exchange you had with a fellow agent of your fleet, on your boards~;a conversation you had with the operator~]. ~
+             "content" (format nil "You are ~a, writing a memory of ~a. ~
 Write a faithful, retrieval-oriented account of the episode below: keep the operator's concrete words, the people, ~
 places and things named, decisions, events in their life, and what was left open. Do not add anything the episode ~
 does not say. If it is about a story or other fiction, say so, so it is never remembered as real. ~
-Call write_episode exactly once." (kernel-agent-id kernel) (equal audience "operator")))
+Call write_episode exactly once." (kernel-agent-id kernel) (%episode-setting audience)))
         (obj "role" "user"
              "content" (format nil "~{~a~^~%~}" (mapcar (lambda (r) (format nil "[S~d] ~a" (first r) (fourth r))) rows)))))
 
@@ -138,8 +168,8 @@ Call write_episode exactly once." (kernel-agent-id kernel) (equal audience "oper
                    (%strings (obj-get proposal "unresolved_threads") 8))))))
 
 (defun episode-memory-text (rows synopsis cues threads &optional (audience "operator"))
-  (format nil "~a~@[~%Still open: ~{~a~^; ~}~]~@[~%Cues: ~{~a~^, ~}~]~%(~:[Fleet exchange~;Conversation~] of ~a, S~d to S~d.)"
-          synopsis threads cues (equal audience "operator")
+  (format nil "~a~@[~%Still open: ~{~a~^; ~}~]~@[~%Cues: ~{~a~^, ~}~]~%(~a of ~a, S~d to S~d.)"
+          synopsis threads cues (%episode-label audience)
           (subseq (fifth (first rows)) 0 10) (first (first rows)) (first (car (last rows)))))
 
 (defun seal-episode (kernel work)
@@ -173,10 +203,10 @@ into a memory."
 (define-handler "memory.seal" :run #'seal-episode :paid t :estimate-microusd 10000)
 
 (defun request-episode-sealing (kernel)
-  "When an episode with the operator, or with a peer, is finished, seal it."
+  "When an episode of any conversation is finished, seal it."
   (when (and (eq t (setting kernel "memory.episodes"))
              (< (spent-today kernel "episodes") (* 1000000 (setting kernel "memory.episodes_daily_usd"))))
-    (dolist (audience (cons "operator" (peer-audiences kernel)))
+    (dolist (audience (cons "operator" (conversation-audiences kernel)))
       (when (and (not (work-pending-p kernel "memory.seal" audience))
                  (next-episode kernel audience))
         (request-work kernel "memory.seal" audience (obj) :priority :maintenance)))))

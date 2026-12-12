@@ -92,6 +92,28 @@
       (is (equal "operator-only" (second row)) "kept as the agent's own memory"))
     (is (null (pai-v3.mind::next-episode k "peer:peer-9")) "sealed once")))
 
+(deftest talk-in-the-shared-room-becomes-a-memory-too
+  ;; Bead v3-8qx: a whole chess game in the room left no memory, because only
+  ;; the operator and peers were sealed. Any audience with talk is sealed now.
+  (with-episodes (k)
+    (receive-turn k :channel "room" :audience "room:commons" :speaker "Aria"
+                    :text "[peer] 44...Kg3, and I think that's the game." :origin (obj "principal_type" "peer"))
+    (deliver-reply k :channel "room" :audience "room:commons" :text "It is. I resign. Well played.")
+    (advance 7300)
+    (pai-v3.mind::request-episode-sealing k)
+    (is (work-pending-p k "memory.seal" "room:commons") "a finished stretch of room talk is sealed on its own")
+    (let ((*thought-provider* (episode-provider (obj "synopsis" "Aria and I finished our chess game in the room; I resigned after 44...Kg3."
+                                                     "subjects" (list "chess" "Aria") "retrieval_cues" (list "resigned")
+                                                     "unresolved_threads" '()))))
+      (pai-v3.mind::seal-episode k (list :id nil :entity "room:commons")))
+    (let ((row (sql-row (kernel-db k) "SELECT content,sensitivity FROM memory_nodes WHERE kind=?1 LIMIT 1" "episode")))
+      (is (search "I resigned after 44...Kg3" (first row)))
+      (is (search "Room conversation of" (first row)) "labelled as the room's")
+      (is (equal "operator-only" (second row)) "kept as the agent's own memory"))
+    (is (search "in a shared room" (obj-get (first (pai-v3.mind::episode-messages k nil "room:commons")) "content"))
+        "the write-up is told where the talk was")
+    (is (null (pai-v3.mind::next-episode k "room:commons")) "sealed once")))
+
 (deftest a-poor-write-up-is-not-kept
   (with-episodes (k)
     (say k "Short one.")
