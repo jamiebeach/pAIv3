@@ -154,4 +154,14 @@
       (start-game k "look")
       (is (search "Name a game" (or (refused (lambda () (chess k "p-aria" "look"))) "")) "two open games: she must say which"))))
 
+(deftest played-is-said-only-after-the-record-has-the-move
+  ;; Angel, 12-11: a test that "Played" appears is not a test that it appears
+  ;; only once the record holds the move (Aria's shape one).
+  (with-board (k heard)
+    (let ((id (start-game k "look")))
+      (is (search "Played" (chess-text k "p-aria" "move" "game_id" id "move" "e4")))
+      (is (search "1.e4" (chess-text k "p-angel" "look" "game_id" id)) "the other side's look already has it")
+      (is (refused (lambda () (chess k "p-angel" "move" "game_id" id "move" "e4"))) "an illegal move is refused")
+      (is (not (search "e4 e4" (chess-text k "p-aria" "look" "game_id" id))) "and leaves the record as it was"))))
+
 (run-suite "room-chess")
