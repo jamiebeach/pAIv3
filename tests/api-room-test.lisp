@@ -332,6 +332,18 @@ for every signed call, which the stub answers."
                (is (= 6 limit))
                (is (= 600 window))
                (is capped-p))
+             ;; Capped, a peer's line waits as a candidate instead of being
+             ;; taken and dropped; the operator's never waits on the peer cap.
+             (pai-v3.mind::bus-publish k "room" "heard" :observation-id "room:line:901" :place "room"
+                                       :source-tier "household" :measurement (obj "from_role" "peer" "name" "aria"))
+             (pai-v3.mind::bus-publish k "room" "heard" :observation-id "room:line:902" :place "room"
+                                       :source-tier "household" :measurement (obj "from_role" "operator" "name" "sam"))
+             (multiple-value-bind (ok why)
+                 (pai-v3.api::%room-reply-budget-ok-p k (pai-v3.mind:make-focus-candidate :id "room:line:901" :policy-ref "room-reply") nil (now))
+               (is (not ok) "a capped peer line waits")
+               (is (search "peer-cap" why)))
+             (is (pai-v3.api::%room-reply-budget-ok-p k (pai-v3.mind:make-focus-candidate :id "room:line:902" :policy-ref "room-reply") nil (now))
+                 "the operator is not held by the peer cap")
              ;; room-heard records distinct peer-cap-reached kind when cap trips
              (let ((room (pai-v3.api::fleet-peer k "room-1")))
                (pai-v3.mind:set-body-pose k :place "commons" :spot "worktable")
@@ -339,6 +351,8 @@ for every signed call, which the stub answers."
                (is (equal "peer-cap-reached" (sql-value (kernel-db k) "SELECT kind FROM room_quiet_log ORDER BY id DESC LIMIT 1"))))
              (advance 700)
              (is (pai-v3.api::room-gate k "Beta" "Still there?") "the cap clears with time")
+             (is (pai-v3.api::%room-reply-budget-ok-p k (pai-v3.mind:make-focus-candidate :id "room:line:901" :policy-ref "room-reply") nil (now))
+                 "and the waiting line is taken up")
              ;; Active peer volley wind-down: after 3 peer wakes in 3m, p0=0.70 winds down quietly
              (setf (gethash (kernel-agent-id k) pai-v3.api::*room-peer-wakes*) nil p0 0.1d0)
              (dotimes (i 3) (pai-v3.api::room-gate k "Beta" "Ping?"))

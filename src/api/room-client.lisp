@@ -916,12 +916,28 @@ The utterance text stays in the heard record (text_ref heard:<event id>)."
   '("approached" "faced-me" "sat-beside" "pin-added")
   "Bus arrival/delta percept kinds that warrant a room notice decision.")
 
+;;; The peer cap delays a reply; it never drops one. Checked only inside the
+;;; gate, a capped line won the turn, paused her quiet thought, was marked
+;;; taken and then went unanswered for good (Specter, 12-11 20:53 and 00:03:
+;;; Aria's "your move" after six quick replies). As a budget, a capped peer
+;;; line stays pending and is taken up when the window frees, or expires with
+;;; the situation's own pending lifetime.
+(defun %room-reply-budget-ok-p (kernel cand pol now)
+  (declare (ignore pol now))
+  (let* ((p (pai-v3.mind:bus-by-observation-id kernel (pai-v3.mind:focus-candidate-id cand)))
+         (role (and p (obj-get (obj-get p "measurement") "from_role"))))
+    (if (and (not (equal role "operator"))
+             (nth-value 3 (room-peer-wake-status kernel)))
+        (values nil "peer-cap: waits for the window")
+        (values t nil))))
+
 (pai-v3.mind:define-focus-policy "room-reply"
   :priority 90
   :concurrency-group "room:reply"
   :max-concurrent 1
   :settle-cooldown-s 4
   :in-flight-fn #'%room-reply-pending-p
+  :budget-fn #'%room-reply-budget-ok-p
   :context-recipe "room-turn"
   :preemption-policy :allow)
 
