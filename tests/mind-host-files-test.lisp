@@ -53,7 +53,15 @@
               "read by folder id")
           (is (search "OFF-SEASON" (obj-get (run "action" "read" "path" (format nil "~afitness_regimen.md" (namestring root))) "text"))
               "read by its absolute path, as she tried")
-          (is (= 0 calls) "neither goes through the bridge")
+          (let ((alias (format nil "/tmp/own-ws-alias-~d" (random 1000000))))
+            ;; Angel's container mounts the workspace at /agent/workspace and
+            ;; /home/pai/workspace: another name for the same directory counts.
+            (sb-posix:symlink (string-right-trim "/" (namestring root)) alias)
+            (is (search "OFF-SEASON" (obj-get (run "action" "read" "path" (format nil "~a/fitness_regimen.md" alias)) "text"))
+                "read by the other name for the workspace")
+            (is (obj-get (run "action" "read" "path" (format nil "~a/../own-ws-out/secret.txt" alias)) "error")
+                "and still no climbing out from it"))
+          (is (= 0 calls) "none goes through the bridge")
           (let ((names (mapcar (lambda (e) (obj-get e "name")) (obj-get (run "action" "list" "folder" "workspace") "entries"))))
             (is (member "fitness_regimen.md" names :test #'equal))
             (is (member "notes" names :test #'equal)))

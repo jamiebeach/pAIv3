@@ -49,9 +49,33 @@ always uses the read token, which the bridge cannot accept for configuration."
     (and (stringp dir) (plusp (length dir))
          (ignore-errors (truename (uiop:ensure-directory-pathname dir))))))
 
+(defun %same-directory-p (a b)
+  "True when directory names A and B are one directory (same device and inode),
+as when the workspace is mounted at two places in the container."
+  #+sbcl (ignore-errors
+          (let ((x (sb-posix:stat (string-right-trim "/" a)))
+                (y (sb-posix:stat (string-right-trim "/" b))))
+            (and (= (sb-posix:stat-dev x) (sb-posix:stat-dev y))
+                 (= (sb-posix:stat-ino x) (sb-posix:stat-ino y)))))
+  #-sbcl (declare (ignore a b)))
+
+(defun %own-workspace-rebase (root path)
+  "An absolute PATH inside ROOT, spelled from ROOT: from ROOT itself, or from
+another name for the same directory. NIL when PATH is not inside the workspace."
+  (let ((prefix (namestring root)))
+    (cond ((not (and (stringp path) (uiop:string-prefix-p "/" path))) nil)
+          ((uiop:string-prefix-p prefix path) path)
+          ((equal (string-right-trim "/" prefix) path) prefix)
+          (t (let ((parts (remove "" (uiop:split-string path :separator "/") :test #'string=)))
+               (loop for n from (length parts) downto 1
+                     for dir = (format nil "/~{~a~^/~}/" (subseq parts 0 n))
+                     when (%same-directory-p dir prefix)
+                       return (format nil "~a~{~a~^/~}" prefix (subseq parts n))))))))
+
 (defun %own-workspace-relative (root path)
   "PATH relative to ROOT: a relative path, or an absolute one inside ROOT."
-  (let ((path (or path "")) (prefix (namestring root)))
+  (let* ((path (or path "")) (prefix (namestring root))
+         (path (or (%own-workspace-rebase root path) path)))
     (cond ((uiop:string-prefix-p prefix path) (subseq path (length prefix)))
           ((equal (string-right-trim "/" prefix) path) "")
           (t path))))
@@ -60,9 +84,7 @@ always uses the read token, which the bridge cannot accept for configuration."
   "True when FOLDER names the workspace, or PATH is absolute inside it."
   (or (equal folder +own-workspace-folder+)
       (let ((root (%own-workspace-root kernel)))
-        (and root (stringp path) (uiop:string-prefix-p "/" path)
-             (or (uiop:string-prefix-p (namestring root) path)
-                 (equal (string-right-trim "/" (namestring root)) path))))))
+        (and root (%own-workspace-rebase root path) t))))
 
 (defun %own-workspace-entry (root real)
   (and real (uiop:string-prefix-p (namestring root) (namestring real)) real))
