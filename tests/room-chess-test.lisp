@@ -175,4 +175,11 @@
         (is (equal "black" (obj-get (view) "turn")) "read straight after the move, no pause")
         (is (equal '("e4") (coerce (obj-get (view) "history") 'list)))))))
 
+(deftest a-word-that-is-not-an-action-says-nothing-was-read
+  ;; Aria, 12-11 10:41: a "status call" remembered as a read of the record.
+  (with-board (k heard)
+    (let ((text (funcall (pai-v3.mind::tool-run (gethash "chess" pai-v3.mind::*tools*)) k 1 (obj "action" "status"))))
+      (is (search "There is no chess action \"status\", so nothing was read or done" text))
+      (is (search "use look" text)))))
+
 (run-suite "room-chess")

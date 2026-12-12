@@ -26,7 +26,10 @@
          (declare (ignore thought-id))
          (let ((action (obj-get args "action")))
            (if (not (member action +chess-actions+ :test #'equal))
-               (format nil "Name an action: ~{~a~^, ~}." +chess-actions+)
+               ;; Said plainly, so the call is not remembered as a read
+               ;; (Aria's "status call", 12-11 10:41, returned only this).
+               (format nil "There is no chess action ~s, so nothing was read or done. To see the board and the moves, use look. Actions: ~{~a~^, ~}."
+                       (or action "") +chess-actions+)
                (multiple-value-bind (res err) (%safe-room-call *room-plugin-fn* kernel "chess" action args)
                  ;; A refusal is the board's answer, not a failure to reach it:
                  ;; "did not answer ... 400: not a legal move" led Specter
