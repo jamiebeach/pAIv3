@@ -231,9 +231,27 @@ shared, and at least half of the line's own."
 (defvar *middle-link-readers* '()
   "Alist of (kind . function (kernel id) -> a short line on where it stands, or NIL).")
 
-(defun register-middle-link-reader (kind fn)
+(defvar *middle-link-tools* '()
+  "Alist of (kind . tool name): the tool she uses on a thing of that kind.")
+
+(defun register-middle-link-reader (kind fn &key tool)
   (let ((k (string-downcase kind)))
-    (setf *middle-link-readers* (acons k fn (remove k *middle-link-readers* :key #'car :test #'string=)))))
+    (setf *middle-link-readers* (acons k fn (remove k *middle-link-readers* :key #'car :test #'string=)))
+    (setf *middle-link-tools* (remove k *middle-link-tools* :key #'car :test #'string=))
+    (when tool (push (cons k tool) *middle-link-tools*))))
+
+(defun %link-tool (link)
+  (let ((kind (%link-parts link)))
+    (and kind (cdr (assoc kind *middle-link-tools* :test #'string=)))))
+
+;; A thought shown a linked row holds that row's tool: taking it up is one call.
+(pushnew (lambda (kernel thought)
+           (remove-duplicates
+            (remove nil (mapcar (lambda (r) (%link-tool (first r)))
+                                (sql-rows (kernel-db kernel) "SELECT link FROM middle_items WHERE shown_thought=?1 AND state='open' AND link IS NOT NULL LIMIT 10"
+                                          (getf thought :id))))
+            :test #'equal))
+         *in-hand-fns*)
 
 (defun %link-parts (link)
   "(values kind id) of a link \"<kind> <id>\", or NIL."
@@ -332,14 +350,14 @@ thought exists."
          (shown '()) (lines '()))
     (dolist (r rows)
       (destructuring-bind (id what part state next link unchanged) r
-        (declare (ignore unchanged link))
+        (declare (ignore unchanged))
         (let* ((before (sql-value (kernel-db kernel) "SELECT shown_state FROM middle_items WHERE item_id=?1 LIMIT 1" id)))
           (when (and (stringp before) (plusp (length before)) (plusp (length state)) (not (equal before state)))
             (append! kernel "middle.advanced" (obj "item_id" id "from" before "to" state)))
           (push (list id state) shown)
-          (push (format nil "- ~a: you were going to ~a.~@[ Where it stands: ~a~]~:[ Waiting on ~a.~;~*~] (~a)"
+          (push (format nil "- ~a: you were going to ~a.~@[ Where it stands: ~a~]~:[ Waiting on ~a.~;~*~]~@[ You can look or act with ~a, in hand now.~] (~a)"
                         what part (and (plusp (length state)) state)
-                        (%next-is-me-p next) next id)
+                        (%next-is-me-p next) next (%link-tool link) id)
                 lines))))
     (when lines
       (values (format nil "You are in the middle of these, from conversations you had:~%~{~a~%~}Take one up now if it draws you, or do something else; that is a full answer too. If one is finished or no longer yours, in_the_middle_of can say so (done, or let_go with your reason)."

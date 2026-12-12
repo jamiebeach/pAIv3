@@ -167,9 +167,10 @@
 (deftest a-row-the-summary-could-not-link-is-found-and-the-board-says-whose-move
   (with-clock
     (with-temp-kernel (k)
-      (let ((pai-v3.mind::*middle-link-readers* '()) (pai-v3.mind::*middle-link-finders* '()))
+      (let ((pai-v3.mind::*middle-link-readers* '()) (pai-v3.mind::*middle-link-finders* '()) (pai-v3.mind::*middle-link-tools* '()))
         (pai-v3.mind::register-middle-link-reader
-         "testgame" (lambda (k id) (declare (ignore k)) (and (equal id "g7") (values "last moves 14.Ng3 Bd6; You are to move." :me))))
+         "testgame" (lambda (k id) (declare (ignore k)) (and (equal id "g7") (values "last moves 14.Ng3 Bd6; You are to move." :me)))
+         :tool "testtool")
         (pai-v3.mind::register-middle-link-finder
          "testgame" (lambda (k) (declare (ignore k)) (list (cons "g7" "chess playing with Aria (you play white)")
                                                            (cons "g8" "chess proposed with Angel"))))
@@ -180,7 +181,14 @@
         (let ((text (pai-v3.mind::middle-block k)))
           (is (equal "testgame g7" (sql-value (kernel-db k) "SELECT link FROM middle_items LIMIT 1")) "the one live game it plainly is")
           (is (search "Where it stands: last moves 14.Ng3 Bd6; You are to move." text) "the board, not his summary")
-          (is (not (search "Waiting on Aria" text)) "the board says the move is his"))
+          (is (not (search "Waiting on Aria" text)) "the board says the move is his")
+          (is (search "You can look or act with testtool, in hand now." text) "she is told she can look"))
+        ;; The thought she was shown it in holds the tool (Specter, 12-12 00:47).
+        (let ((tid (request-thought k "introspection" "Quiet time." :audience "operator")))
+          (pai-v3.mind::record-middle-surfaced k tid (list (list (sql-value (kernel-db k) "SELECT item_id FROM middle_items LIMIT 1") "x")))
+          (is (member "testtool" (pai-v3.mind::%in-hand-extras k (pai-v3.mind::thought-row k tid)) :test #'equal) "in hand in that thought")
+          (let ((other (request-thought k "introspection" "Something else." :audience "operator")))
+            (is (null (pai-v3.mind::%in-hand-extras k (pai-v3.mind::thought-row k other))) "and only there")))
         (let ((id (sql-value (kernel-db k) "SELECT item_id FROM middle_items LIMIT 1")))
           (%ot-run-tool k 1 "in_the_middle_of" (obj "action" "update" "id" id "link" "testgame g8"))
           (is (equal "testgame g8" (sql-value (kernel-db k) "SELECT link FROM middle_items LIMIT 1")) "she can set it herself"))))))

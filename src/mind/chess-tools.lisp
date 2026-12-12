@@ -57,7 +57,8 @@
                    (cond ((null turn) nil)
                          ((search "Finished:" turn) nil)
                          ((eql 0 (search "You " turn)) :me)
-                         (t :other)))))))))
+                         (t :other))))))))
+ :tool "chess")
 
 ;;; Her live games, for a list row whose summary could not see the id.
 (register-middle-link-finder

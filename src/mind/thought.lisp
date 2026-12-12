@@ -1289,6 +1289,16 @@ the parent's tool result, which re-queues the parent."
 
 ;;; Consulting the model
 
+;;; What put something in front of a thought may put its tool in hand too:
+;;; Specter, 12-12 00:47, shown "You are to move" in a wander, left the game
+;;; "until I can look at the board itself", with chess only in the index.
+(defvar *in-hand-fns* '()
+  "Functions (kernel thought) -> tool names to hold in THOUGHT, because what
+it was shown needs them.")
+
+(defun %in-hand-extras (kernel thought)
+  (loop for f in *in-hand-fns* append (ignore-errors (funcall f kernel thought))))
+
 (defun %picked-up (messages)
   "Tool names this thought has described or used: they stay in hand."
   (loop for m in messages
@@ -1342,7 +1352,7 @@ TOOLS NIL asks for an answer with no tools offered."
          ;; it; a profile marked all_tools is given every tool it may use.
          (hand (and tools (if (provider-profile-all-tools profile)
                               tools
-                              (tools-in-hand thought tools (%picked-up messages)))))
+                              (tools-in-hand thought tools (append (%picked-up messages) (%in-hand-extras kernel thought))))))
          (frame (thought-frame kernel thought (tool-index-text tools hand)))
          (spoken (make-string-output-stream))
          (streaming (direct-reply-p thought))
