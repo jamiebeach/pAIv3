@@ -164,4 +164,15 @@
       (is (refused (lambda () (chess k "p-angel" "move" "game_id" id "move" "e4"))) "an illegal move is refused")
       (is (not (search "e4 e4" (chess-text k "p-aria" "look" "game_id" id))) "and leaves the record as it was"))))
 
+(deftest the-operators-view-has-a-move-the-moment-it-is-played
+  ;; The second read path (Angel, 12-12): games.json derives from the row and
+  ;; the rules on each request, with no cache between it and a move.
+  (with-board (k heard)
+    (let ((id (start-game k "look")))
+      (flet ((view () (find id (pai-chess::%games-view k) :key (lambda (g) (obj-get g "game_id")) :test #'equal)))
+        (is (equal "white" (obj-get (view) "turn")))
+        (chess k "p-aria" "move" "game_id" id "move" "e4")
+        (is (equal "black" (obj-get (view) "turn")) "read straight after the move, no pause")
+        (is (equal '("e4") (coerce (obj-get (view) "history") 'list)))))))
+
 (run-suite "room-chess")

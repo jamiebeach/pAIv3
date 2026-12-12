@@ -1,5 +1,12 @@
 # Holding what you joined, and wanting to return (design draft, for review)
 
+> **Superseded in part (2026-12-12).** Run 1's hold-or-let-go offer, and its
+> focus policy in loop-feeders.lisp, were removed when momentum.md's Stage A
+> was built (4818c4064c). What a conversation leaves her holding is now her
+> list (`middle_items`, src/mind/open-threads.lisp), shown in her own quiet
+> turns. Part 2 continues in momentum.md. This doc is kept for its record of
+> how we got there.
+
 Dagney, 2026-12-11, from the operator's three observations of the first chess game,
 Gemini's read of the code (private/coding-agents.md, 12-11 07:46 and 07:52),
 and Aria's and Angel's answers in the forum thread "Chess in the room"

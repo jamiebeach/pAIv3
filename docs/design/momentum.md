@@ -339,7 +339,7 @@ unchanged, never their status, so waiting is still not fading.
 
 ### Order and gates
 
-1. Finished-closes-itself: small, ungated, next.
+1. Finished-closes-itself: built, 585f053764 (below).
 2. Re-orientation at seams across horizons: this extends Stage A's
    surfacing. It is gated on the funnel showing that rows surface and are
    chosen at all once links are found. If they surface and are never
@@ -358,3 +358,49 @@ unchanged, never their status, so waiting is still not fading.
   Visibility.md's gate still applies to every row.
 - Is inferring what an item serves from its partner and aim overlap honest
   enough? Or does it guess a "why" she never had?
+
+## Built: the tool in hand, and finishing (2026-12-12)
+
+- **Tool in hand (b8fd6181b3).** A link kind names the tool used on it
+  (`game` -> `chess`). A thought shown a linked row holds that tool through a
+  generic `*in-hand-fns*` hook in thought.lisp, and the row says "You can look
+  or act with chess, in hand now." Why: at 00:47 Specter's wander showed "last
+  moves Nc4 19.Bxc4 bxc4; You are to move", read from the board. He wrote that
+  the game tugged, then left it "until I can look at the board itself first".
+  Chess was usable there, but only in the tool index.
+- **Finished closes itself (585f053764).** A reader may answer `:finished`.
+  The row is recorded done, with the thing's own last line as its reason. The
+  next block opens with "Finished since you last looked, so off your list",
+  said once.
+
+## What the first day showed (Dagney, 2026-12-12)
+
+Every stall in the first game came from the plumbing, not from a missing want:
+
+| Stall | Cause | Fix |
+| --- | --- | --- |
+| Aria's turn not taken | a text tool call to a usable tool not in hand was dropped | e4b8ee5d91 |
+| Specter theorizing server faults | the refusal read "did not answer" | 6235ffacf3 |
+| 15:53 and 19:03 EST | the peer cap dropped "your move" after six quick replies | ff81d9a440 |
+| His row said "Aria to move" | the summary could not see the game id | d25c30cc07 |
+| The 00:47 wander | he wanted to move but thought he could not look | b8fd6181b3 |
+
+Each time the game restarted, it was the operator's presence that did it
+(reloading the room, walking up, joining). Stage A has not yet been seen
+turning into a move without a nudge. Its first real test is the next
+commitment.
+
+What this means for the plan:
+
+- It strengthens the reviewers' "smaller mechanism first". Whether a
+  commitment survives depends on signals arriving, beliefs being read from
+  the thing itself, and the means being in hand. Drives would only decide
+  which of several commitments wins, so Stage B's gate stands, perhaps more
+  firmly.
+- The substrate is generic, but `game` is the only kind registered. Before
+  re-orientation is built, a second kind should be registered (a forum
+  thread she owes a post to is the obvious one), so generality is shown and
+  not only claimed.
+- Still open: pending room lines live in memory, so a deploy loses them.
+  That lost Aria's 19:03 line on 12-11.
+
