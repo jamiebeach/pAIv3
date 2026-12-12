@@ -262,13 +262,14 @@ shared, and at least half of the line's own."
 
 (defun %read-link (kernel link)
   "(values line whose): where it stands, read through the link, and whose move
-it is when the reader knows (:me or :other), else NIL."
+it is when the reader knows (:me or :other), :finished when the thing itself
+says it is over, else NIL."
   (multiple-value-bind (kind id) (%link-parts link)
     (let ((reader (and kind (cdr (assoc kind *middle-link-readers* :test #'string=)))))
       (when (and reader (plusp (length id)))
         (multiple-value-bind (s whose) (ignore-errors (funcall reader kernel id))
           (when (and (stringp s) (plusp (length s)))
-            (values (subseq s 0 (min 300 (length s))) (and (member whose '(:me :other)) whose))))))))
+            (values (subseq s 0 (min 300 (length s))) (and (member whose '(:me :other :finished)) whose))))))))
 
 ;;; Finding the link a summary could not see: the conversation rarely carries
 ;;; the id (it lives in the tool's results), so a kind's finder lists her live
@@ -337,14 +338,22 @@ own voice, or NIL. SHOWN is a list of (item-id state) to record once the
 thought exists."
   (ignore-errors (%settle-funnel kernel))
   (ignore-errors (when *middle-link-finders* (%link-unlinked kernel)))
-  (let* ((rows (mapcar (lambda (r)
+  (let* ((ended '())
+         (rows (remove nil
+                (mapcar (lambda (r)
                          ;; Read through the link first: the board's word on
-                         ;; whose move it is outranks the summary's.
+                         ;; whose move it is outranks the summary's, and its
+                         ;; word that it is over closes the row (said once).
                          (multiple-value-bind (line whose) (%read-link kernel (sixth r))
-                           (append (list (first r) (second r) (third r) (or line (fourth r) ""))
-                                   (list (case whose (:me nil) (:other (or (fifth r) "the other side")) (t (fifth r))))
-                                   (nthcdr 5 r))))
-                       (open-middle-items kernel)))
+                           (if (eq whose :finished)
+                               (progn (append! kernel "middle.changed"
+                                               (obj "item_id" (first r) "state" "done" "reason" (format nil "finished: ~a" line)))
+                                      (push (format nil "- ~a: it is over. ~a" (second r) line) ended)
+                                      nil)
+                               (append (list (first r) (second r) (third r) (or line (fourth r) ""))
+                                       (list (case whose (:me nil) (:other (or (fifth r) "the other side")) (t (fifth r))))
+                                       (nthcdr 5 r)))))
+                       (open-middle-items kernel))))
          (rows (stable-sort rows #'< :key (lambda (r) (+ (if (%next-is-me-p (fifth r)) 0 10) (or (seventh r) 0)))))
          (rows (subseq rows 0 (min *middle-most-shown* (length rows))))
          (shown '()) (lines '()))
@@ -359,10 +368,12 @@ thought exists."
                         what part (and (plusp (length state)) state)
                         (%next-is-me-p next) next (%link-tool link) id)
                 lines))))
-    (when lines
-      (values (format nil "You are in the middle of these, from conversations you had:~%~{~a~%~}Take one up now if it draws you, or do something else; that is a full answer too. If one is finished or no longer yours, in_the_middle_of can say so (done, or let_go with your reason)."
-                      (nreverse lines))
-              (nreverse shown)))))
+    (when (or lines ended)
+      (let ((over (and ended (format nil "Finished since you last looked, so off your list:~%~{~a~%~}" (nreverse ended))))
+            (current (and lines (format nil "You are in the middle of these, from conversations you had:~%~{~a~%~}Take one up now if it draws you, or do something else; that is a full answer too. If one is finished or no longer yours, in_the_middle_of can say so (done, or let_go with your reason)."
+                                     (nreverse lines)))))
+        (values (format nil "~{~a~^~%~}" (remove nil (list over current)))
+                (nreverse shown))))))
 
 (defun record-middle-surfaced (kernel thought-id shown)
   (when (and thought-id shown)

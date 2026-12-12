@@ -55,7 +55,7 @@
                 (last-two (and toks (last toks (min 3 (length toks))))))
            (values (format nil "~@[last moves ~{~a~^ ~}; ~]~a" last-two (or turn ""))
                    (cond ((null turn) nil)
-                         ((search "Finished:" turn) nil)
+                         ((search "Finished:" turn) :finished)
                          ((eql 0 (search "You " turn)) :me)
                          (t :other))))))))
  :tool "chess")

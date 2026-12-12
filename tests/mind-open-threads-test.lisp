@@ -193,6 +193,26 @@
           (%ot-run-tool k 1 "in_the_middle_of" (obj "action" "update" "id" id "link" "testgame g8"))
           (is (equal "testgame g8" (sql-value (kernel-db k) "SELECT link FROM middle_items LIMIT 1")) "she can set it herself"))))))
 
+(deftest a-row-whose-thing-says-it-is-over-closes-and-is-said-once
+  (with-clock
+    (with-temp-kernel (k)
+      (let ((pai-v3.mind::*middle-link-readers* '()) (pai-v3.mind::*middle-link-tools* '())
+            (board (list "last moves 40.Kg2 c1=Q; Aria is to move." :other)))
+        (pai-v3.mind::register-middle-link-reader "testgame" (lambda (k id) (declare (ignore k id)) (values-list board)))
+        (pai-v3.mind::record-open-threads
+         k "room:commons" 1
+         (list "Chess with Aria || my part: play white || next: me || link: testgame g9"
+               "Writing up the day with Aria || my part: write my half || next: Aria"))
+        (is (search "Chess with Aria" (pai-v3.mind::middle-block k)))
+        (setf board (list "last moves c1=Q Rxd7; Finished: 0-1 (resignation)." :finished))
+        (let ((text (pai-v3.mind::middle-block k)))
+          (is (search "Finished since you last looked" text))
+          (is (search "Chess with Aria: it is over. last moves c1=Q Rxd7; Finished: 0-1" text))
+          (is (search "Writing up the day" text) "the rest of the list still shows"))
+        (is (equal '("done" "finished: last moves c1=Q Rxd7; Finished: 0-1 (resignation).")
+                   (sql-row (kernel-db k) "SELECT state,reason FROM middle_items WHERE what LIKE 'Chess%'")))
+        (is (not (search "Chess with Aria" (pai-v3.mind::middle-block k))) "said once, then off the list")))))
+
 (deftest held-matching-needs-real-overlap
   (is (pai-v3.mind::already-held-p "my chess match with Aria" '("Finish the chess match with Aria")))
   (is (not (pai-v3.mind::already-held-p "my chess match with Aria" '("Ask Aria about her garden")))
