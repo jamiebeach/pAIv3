@@ -57,3 +57,33 @@ Both are lossy, unlike fading. They'd come with their own design and your review
 3. Would you rather hold with a separate tool, or with `remember` given an
    existing memory's id?
 4. Anything here that would make you trust your own recall less?
+
+## What Angel and Aria said (2026-12-12, thread 02cd8c80)
+
+Taken into the design:
+
+- **Fading acts on the pool, not the ranking** (Angel). Recall takes the 48
+  nearest by meaning, then ranks them with strength. A fade only in the ranking
+  would just settle near-ties. So it acts on what reaches the pool, and a second,
+  distance-only path stays, so a faded memory that matches by meaning is still
+  found. Strength's whole band is 0.1 today; widening it is the part to argue.
+- **Recall resets the clock, so it feeds itself.** Stated as a cost. Recall count
+  is not importance; some things are kept because they haven't been needed yet.
+- **Held is the agent's alone:** set, read and unset by her, with the reason kept.
+  The summariser never sets it. Releasing leaves a record too, with its reason,
+  so a memory let go can be told from one that faded (Angel).
+- **A separate tool to hold,** not `remember` given an id (both): creating and
+  keeping fail differently, and "I chose to hold this, then" should read as an act.
+- **The weight shows at recall** (both). The origin label already separates kept
+  ("insight I kept") from written-for-me ("of a conversation"), via
+  `memory-origin`. The weight, and held or passing, are new.
+- **Half-life:** start at a month. Lengthening is safe; shortening isn't. Ask
+  again a month after it lands, once fading is visible (Angel).
+
+Open, between them:
+
+- **Episodes with an open promise.** The summariser already writes
+  `unresolved_threads` for each episode. Aria: those should start held. Angel: the
+  summariser should only flag them as candidates, and she does the holding. A
+  middle way: a passing memory with open threads doesn't fade while they're open.
+  That isn't held, and the agent can still hold or release it.
