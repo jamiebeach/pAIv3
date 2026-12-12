@@ -182,4 +182,20 @@
       (is (search "There is no chess action \"status\", so nothing was read or done" text))
       (is (search "use look" text)))))
 
+(deftest the-operators-view-shows-each-players-mind-in-words
+  ;; The operator, 12-12: icons and a line of mind state per player.
+  (with-board (k heard)
+    (let ((id (start-game k "look")))
+      (bt:with-lock-held (pai-v3.api::*room-member-bodies-lock*)
+        (setf (gethash "p-aria" pai-v3.api::*room-member-bodies*)
+              (obj "spot" "table" "mind" (obj "state" "thinking" "doing" "replying in the room" "about" "the game"))))
+      (unwind-protect
+           (let* ((g (find id (pai-chess::%games-view k) :key (lambda (g) (obj-get g "game_id")) :test #'equal))
+                  (minds (obj-get g "minds")))
+             (is (hash-table-p minds))
+             (is (equal "the game" (obj-get (obj-get minds (pai-chess::%name k "p-aria")) "about")))
+             (is (= 2 (hash-table-count minds)) "one entry per agent player"))
+        (bt:with-lock-held (pai-v3.api::*room-member-bodies-lock*)
+          (remhash "p-aria" pai-v3.api::*room-member-bodies*))))))
+
 (run-suite "room-chess")

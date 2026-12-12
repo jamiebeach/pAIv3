@@ -323,6 +323,16 @@ a wrong or missing id is refused with the ids that are hers."
            "looks" (let ((o (obj)))
                      (dolist (m (list (getf g :proposer) (getf g :invitee)) o)
                        (setf (gethash (%name kernel m) o) (or (%last-look kernel (getf g :id) m) :null))))
+           ;; Each agent player's mind now, in words, as her body last told the room
+           ;; (mind-now, observability.lisp): what kind of thing she is on, never
+           ;; what she thinks (the operator, 2026-12-12).
+           "minds" (let ((o (obj)))
+                     (dolist (m (list (getf g :proposer) (getf g :invitee)) o)
+                       (unless (equal m +operator+)
+                         (let ((b (bt:with-lock-held (pai-v3.api::*room-member-bodies-lock*)
+                                    (gethash m pai-v3.api::*room-member-bodies*))))
+                           (setf (gethash (%name kernel m) o)
+                                 (or (and (hash-table-p b) (obj-get b "mind")) :null))))))
            "termination" (or (getf g :termination) :null) "board" (obj-get p "board")
            "history" (or (obj-get p "history") '()) "updated" (getf g :updated)
            "pgn" (if (getf g :white)

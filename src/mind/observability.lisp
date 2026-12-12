@@ -76,7 +76,8 @@
                                              "status" (if (eq t (f "failed")) "failed" "result recorded")
                                              "characters" (length (or (f "text") "")))))
           ((string= type "thought.requested")
-           (%observe db e hour :series (unless (equal "responding" (f "origin")) "private_cognition")
+           (%observe db e hour :series (cond ((not (equal "responding" (f "origin"))) "private_cognition")
+                                             ((not (equal "operator" (f "audience"))) "conversation"))
                                :type "thought-opened"
                                :payload (obj "origin" (f "origin") "audience" (f "audience")
                                              "thought_id" (event-id e) "reason" (%clip (f "reason") 300))))
@@ -236,6 +237,69 @@ model over them, and the newest events within them."
                                  (getf a :lanes))))
           (or (ignore-errors (active-aims kernel :include-retired t :limit limit)) '())))
 
+;;; What the agent's mind is doing now, in words, from her own records: the
+;;; thought in hand (or waiting), what it is about where that is known, how many
+;;; foci are paused, and the background work queued. No model call, and no
+;;; thought's text: it goes to the room with her body, where peers can read it,
+;;; so it says what kind of thing she is on, never what she is thinking
+;;; (the operator, 2026-12-12: watching the game, one can't tell).
+
+(defun %mind-doing (origin audience)
+  (let ((aud (or audience "")))
+    (cond ((equal origin "responding")
+           (cond ((equal aud "operator") "replying to the operator")
+                 ((uiop:string-prefix-p "room:" aud) "replying in the room")
+                 ((uiop:string-prefix-p "peer:" aud) "replying to a fellow agent")
+                 (t "replying")))
+          ((equal origin "work") "working on a task")
+          ((equal origin "concern") "turning over a concern")
+          ((equal origin "noticing") "noticing something")
+          ((equal origin "reflection") "reflecting")
+          ((equal origin "introspection") "thinking things over")
+          ((equal origin "unbidden") "wandering")
+          (t "thinking"))))
+
+(defun %mind-about (kernel thought-id)
+  "What THOUGHT-ID is about, where the record says: a linked row it was shown
+or the tool it took up, named by kind. NIL when nothing says."
+  (let* ((db (kernel-db kernel))
+         (link (ignore-errors (sql-value db "SELECT link FROM middle_items WHERE shown_thought=?1 AND state='open' AND link IS NOT NULL LIMIT 1" thought-id)))
+         (kind (and (stringp link) (subseq link 0 (or (position #\Space link) (length link)))))
+         (tool (ignore-errors (sql-value db "SELECT tool FROM thought_steps WHERE thought_id=?1 AND kind='tool_call' AND tool IS NOT NULL ORDER BY event_id DESC LIMIT 1" thought-id))))
+    (cond ((and kind (plusp (length kind))) (format nil "the ~a" kind))
+          ((equal tool "chess") "the game")
+          (t nil))))
+
+(defparameter +mind-background+
+  '(("memory.seal" . "forming memories") ("consolidate" . "forming memories") ("graph-form" . "forming memories")
+    ("summary" . "forming memories") ("scene.summarize" . "forming memories")
+    ("affect-appraise" . "feeling") ("reading" . "reading") ("image.caption" . "looking at pictures")))
+
+(defun mind-now (kernel)
+  "The agent's mind now: state (thinking, about to think, free), what she is
+doing and about, paused foci and background work. Safe to show peers."
+  (let* ((db (kernel-db kernel))
+         (open (sql-rows db "SELECT id,origin,audience,status,created_at FROM thoughts WHERE status IN (?1,?2) ORDER BY id DESC LIMIT 50" "queued" "running"))
+         (pick (or (find-if (lambda (r) (and (equal (fourth r) "running") (equal (second r) "responding"))) open)
+                   (find "running" open :key #'fourth :test #'equal)
+                   (car (last open))))
+         (paused (or (ignore-errors (sql-value db "SELECT count(*) FROM focus_bookmarks WHERE status='paused'")) 0))
+         (queued (mapcar #'first (or (ignore-errors (sql-rows db "SELECT DISTINCT handler FROM v3_work WHERE status='queued' LIMIT 40")) '())))
+         (background (remove-duplicates (loop for h in queued for w = (cdr (assoc h +mind-background+ :test #'equal)) when w collect w)
+                                        :test #'equal :from-end t)))
+    (obj "state" (cond ((null pick) "free") ((equal (fourth pick) "running") "thinking") (t "about to think"))
+         "doing" (if pick (%mind-doing (second pick) (third pick)) :null)
+         "about" (or (and pick (%mind-about kernel (first pick))) :null)
+         "since" (if pick (fifth pick) :null)
+         "paused" paused
+         "background" background)))
+
+(defun %operator-turn-p (row)
+  "A thought answering the operator: responding, to the operator. A reply in
+the room or to a peer was counted here too, so the page said the agent was
+answering the operator while she spoke in the room (the operator, 2026-12-12)."
+  (and (string= "responding" (second row)) (equal "operator" (fourth row))))
+
 (defun observed-live (kernel)
   "The page's live snapshot: what is being attended to, the work docket,
 runtime parameters, and messages from coding agents."
@@ -243,8 +307,8 @@ runtime parameters, and messages from coding agents."
          (db (kernel-db kernel))
          (open (sql-rows db "SELECT id,origin,reason,audience,status,steps,created_at,updated_at FROM thoughts WHERE status IN (?1,?2) ORDER BY id DESC LIMIT 50"
                          "queued" "running"))
-         (public (find "responding" open :key #'second :test #'string=))
-         (private (remove "responding" open :key #'second :test #'string=))
+         (public (find-if #'%operator-turn-p open))
+         (private (remove-if #'%operator-turn-p open))
          (focus (find "running" private :key #'fifth :test #'string=))
          (inbox (sql-rows db "SELECT id,source_event_id,status,created_at FROM thoughts WHERE audience=?1 ORDER BY id DESC LIMIT 30"
                           "coding-agent"))
@@ -258,6 +322,7 @@ runtime parameters, and messages from coding agents."
       (setf (gethash "affect" parameters) modulators
             (gethash "drives" parameters) drives))
     (obj "as_of" now
+         "mind" (or (ignore-errors (mind-now kernel)) :null)
          "attention"
          (obj "state" (cond (public "responding") (focus "thinking") (open "queued") (t "idle"))
               "not_ready" (not-ready-warning kernel)

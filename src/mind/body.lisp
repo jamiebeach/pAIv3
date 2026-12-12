@@ -342,6 +342,8 @@ with private-tagged pieces stripped from wearing on this kernel's side."
     (obj "activity" (obj-get b "activity")
          "detail" (obj-get b "detail")
          "thinking" (if thinking t :false)
+         ;; In words, for the room's views (observability.lisp): never a thought's text.
+         "mind" (or (ignore-errors (funcall 'mind-now kernel)) :null)
          "place" (obj-get b "place")
          "spot" (obj-get b "spot")
          "x" (obj-get b "x")

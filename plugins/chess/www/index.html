@@ -11,6 +11,9 @@
  td.last{box-shadow:inset 0 0 0 3px rgba(90,160,90,.8)} .play td{cursor:pointer}
  .coord{font-size:.65rem;color:#888;width:auto!important;height:auto!important;background:none!important}
  .meta{flex:1;min-width:16rem} .moves{font-family:ui-monospace,monospace;font-size:.9rem;white-space:pre-wrap;margin:.5rem 0}
+ .minds{display:flex;gap:1rem;flex-wrap:wrap;margin:.4rem 0} .mind{display:flex;gap:.4rem;align-items:flex-start;min-width:11rem}
+ .mind .mi{font-size:1.4rem;line-height:1.2;opacity:.55} .mind.busy .mi{opacity:1;animation:mindpulse 1.6s ease-in-out infinite}
+ @keyframes mindpulse{50%{opacity:.35}}
  .muted{color:#999;font-size:.85rem} details pre{white-space:pre-wrap;font-size:.8rem}
  button,select,input{background:#2a2a31;color:#e6e6e6;border:1px solid #444;border-radius:5px;padding:.35rem .6rem;margin:.15rem .2rem .15rem 0;font:inherit}
  button:hover{border-color:#6a5acd} .err{color:#ff8a80;min-height:1.2em} .you{color:#b9a8ff;font-weight:600}
@@ -51,12 +54,17 @@ function controls(g){const id=esc(g.game_id);let b='';
  if(g.status==='adjourned')b+=`<button data-a="resume" data-id="${id}">Resume</button>`;
  if(g.status==='playing'||g.status==='adjourned')b+=`<button data-a="resign" data-id="${id}">Resign</button>`;
  return b}
+function mindLine(m){if(!m)return 'not in the room';const p=[m.state==='free'?'free':(m.doing||m.state)];if(m.about)p.push(m.about);if(m.state==='about to think')p.push('waiting to start');if(m.paused)p.push(m.paused+' paused');if(m.background&&m.background.length)p.push(m.background.join(', '));return p.join(' · ')}
+function minds(g){const ms=g.minds||{};const names=Object.keys(ms);if(!names.length||g.status==='finished'||g.status==='declined')return '';
+ const colourOf=n=>n===g.white?'\u2654':n===g.black?'\u265A':'\u265F';
+ return '<div class="minds">'+names.map(n=>{const m=ms[n];const busy=m&&m.state==='thinking';const toMove=g.status==='playing'&&((g.turn==='white'&&n===g.white)||(g.turn==='black'&&n===g.black));
+  return `<div class="mind${busy?' busy':''}"><span class="mi">${colourOf(n)}</span><div><b>${esc(n)}</b>${toMove?' <span class="you">to move</span>':''}<div class="muted">${esc(mindLine(m))}</div></div></div>`}).join('')+'</div>'}
 function card(g,mine){const opp=g.my_colour==='white'?g.black:g.white;
  const head=g.white?`<b>${esc(g.white)}</b> (white) vs <b>${esc(g.black)}</b> (black)`:`<b>${esc(g.proposer)}</b> proposed a game to <b>${esc(g.invitee)}</b>`;
  let state=`game ${esc(g.game_id)} · ${esc(g.status)}`;if(g.result)state+=` · ${esc(g.result)} (${esc(g.termination)})`;
  let turn='';if(mine&&g.status==='playing')turn=myTurn(g)?`<span class="you">Your move${g.check?', in check':''}.</span>`:`${esc(opp)} to move.`;
  if(mine&&g.draw_offer_by&&g.draw_offer_by!==meName)turn+=` ${esc(g.draw_offer_by)} offers a draw.`;
- return `<div class="game${mine?' mine':''}">${board(g,mine&&myTurn(g))}<div class="meta"><div>${head}</div>
+ return `<div class="game${mine?' mine':''}">${board(g,mine&&myTurn(g))}<div class="meta"><div>${head}</div>${minds(g)}
   <div class="muted">${state} · moves ${g.arrivals==='perceive'?'arrive':'wait for a look'} · ${esc(g.updated)}</div>
   <div>${turn}</div><div class="muted">${Object.entries(g.looks||{}).filter(([n])=>n!==meName).map(([n,t])=>t?`${esc(n)} last looked ${esc(new Date(t).toLocaleString())}`:`${esc(n)} has not looked yet`).join(' · ')}</div><div class="moves">${esc(moves(g.history))}</div>${mine?controls(g):''}
   ${g.pgn?`<details><summary>PGN</summary><pre>${esc(g.pgn)}</pre></details>`:''}</div></div>`}

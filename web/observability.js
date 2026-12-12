@@ -6,7 +6,7 @@
   const series=[
     ['model_requests','LLM requests','#5fb3ff'],['tool_calls','Tool calls','#55d6a0'],
     ['private_cognition','Private cognition','#b49cff'],['operator_messages','Operator messages','#f5c76b'],
-    ['agent_messages','Agent messages','#ff9f6e'],['memory_writes','Memory writes','#ff7b88']
+    ['conversation','Room and peer replies','#7fd3e6'],['agent_messages','Agent messages','#ff9f6e'],['memory_writes','Memory writes','#ff7b88']
   ];
 
   function element(tag,className,text){const node=document.createElement(tag);if(className)node.className=className;if(text!==undefined)node.textContent=String(text);return node}
@@ -19,10 +19,11 @@
   function registerOpen(){try{return localStorage.getItem(REGISTER_KEY)==='1'}catch(e){return false}}
   function storeRegisterOpen(open){try{localStorage.setItem(REGISTER_KEY,open?'1':'0')}catch(e){}}
   function openAttentionItem(item){const panel=$('context-panel'),content=$('context-content');$('context-title').textContent=`Attention item · ${item.motive_id||''}`;content.replaceChildren(jsonPane('ATTENTION ITEM · JSON',item));panel.classList.add('open');content.scrollTop=0}
-  function renderAttention(attention){const root=$('attention');root.replaceChildren();const cards=element('div','cards');if(attention?.not_ready)cards.append(card('Projections not ready',attention.not_ready,'bad'));const state=attention?.state||'unavailable';cards.append(card('Now',attention?.description||'Runtime state unavailable','lead'),card('State',state,state==='runtime-unavailable'?'bad':'good'));
+  function mindLine(m){if(!m)return 'unavailable';const parts=[m.state==='free'?'free':(m.doing||m.state)];if(m.about)parts.push(m.about);if(m.state==='about to think')parts.push('waiting to start');if(m.paused)parts.push(`${m.paused} paused`);if(Array.isArray(m.background)&&m.background.length)parts.push(m.background.join(', '));return parts.join(' · ')}
+  function renderAttention(attention,mind){const root=$('attention');root.replaceChildren();const cards=element('div','cards');cards.append(card('Mind now',mindLine(mind),'lead'));if(attention?.not_ready)cards.append(card('Projections not ready',attention.not_ready,'bad'));const state=attention?.state||'unavailable';cards.append(card('Now',attention?.description||'Runtime state unavailable','lead'),card('State',state,state==='runtime-unavailable'?'bad':'good'));
     const pub=attention?.public_turn||{};cards.append(card('Operator turn',pub.active?`${pub.stage||'working'} · ${Math.round(pub.stage_age_seconds||0)}s`:'none active'));
     const priv=attention?.private_attention||{};cards.append(card('Open interests',priv.open_motive_count??'—'),card('Visible attention register',priv.curiosity_count??'—'));
-    const focus=attention?.current_focus;cards.append(card('Current private focus',focus&&focus!==null?`${focus.question||'unspecified'} · ${focus.status||'unknown'} · ${focus.age_seconds||0}s`:'none'));
+    const focus=attention?.current_focus;cards.append(card('Current focus',focus&&focus!==null?`${focus.question||'unspecified'} · ${focus.status||'unknown'} · ${focus.age_seconds||0}s`:'none'));
     root.appendChild(cards);
     if(Array.isArray(priv.curiosities)&&priv.curiosities.length){const details=element('details');details.open=registerOpen();details.appendChild(element('summary','',`Attention register (${priv.curiosities.length} shown)`));details.addEventListener('toggle',()=>storeRegisterOpen(details.open));const wrap=element('div');wrap.style.overflowX='auto';const table=element('table');const head=document.createElement('tr');for(const label of ['State','Phase','Question','Rationale'])head.appendChild(element('th','',label));const thead=document.createElement('thead');thead.appendChild(head);const tbody=document.createElement('tbody');for(const item of priv.curiosities){const tr=document.createElement('tr');tr.style.cursor='pointer';tr.title='Click for full details';const clip=(v,n)=>{const t=compact(v);return t.length>n?t.slice(0,n-1)+'…':t};tr.append(element('td','',clip(item.attention_state??item.status,20)),element('td','',clip(item.phase,20)),element('td','',clip(item.question,140)),element('td','',clip(item.rationale,140)));tr.addEventListener('click',()=>openAttentionItem(item));tbody.appendChild(tr)}table.append(thead,tbody);wrap.appendChild(table);details.appendChild(wrap);root.appendChild(details)}
   }
@@ -66,7 +67,7 @@
     const livePromise=json('/api/dashboard/observability/live',liveController.signal)
       .then(live=>{
         snapshot={...(snapshot||{}),...live};
-        renderAttention(live.attention);renderPeerInbox(live.peer_inbox);
+        renderAttention(live.attention,live.mind);renderPeerInbox(live.peer_inbox);
         renderAims(live.aims);renderWorkDocket(live.work_docket);renderNeeds(live.operator_needs);renderParameters(live.runtime_parameters);
         liveState=`Live snapshot ${localTime(live.as_of)}`;showStatus();
       },error=>{liveState=`Live unavailable: ${error.name==='AbortError'?'timed out':error.message}`;showStatus()})
