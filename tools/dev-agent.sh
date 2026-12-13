@@ -93,6 +93,17 @@ case "${1:-}" in
     # access), so they always restart it.
     before=$(docker exec "$name" sh -c "cd /home/pai/v3 && $risky_hash" 2>/dev/null || echo none)
     copy_source
+    # Plugins kept in this repository (plugins/<name>/) are refreshed in any
+    # container that already has them installed; installing one stays a
+    # deliberate step. The room ran a two-day-old chess plugin (Dec 13).
+    for dir in plugins/*/; do
+      plugin=$(basename "$dir")
+      if MSYS_NO_PATHCONV=1 docker exec "$name" test -d "/home/pai/plugins/$plugin"; then
+        MSYS_NO_PATHCONV=1 docker cp "$dir." "$name:/home/pai/plugins/$plugin/" \
+          && MSYS_NO_PATHCONV=1 docker exec -u root "$name" chown -R v3:v3 "/home/pai/plugins/$plugin" \
+          && echo "Refreshed plugin $plugin."
+      fi
+    done
     after=$(sh -c "$risky_hash")
     # Live reload wedged all three agents on 2026-10-22 (threads deadlocked
     # waiting on locks after the reload), so it now happens only on request.
