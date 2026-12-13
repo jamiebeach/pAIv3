@@ -35,7 +35,7 @@ const G={K:'♔',Q:'♕',R:'♖',B:'♗',N:'♘',P:'♙',k:'♚',q:'♛',r:'♜'
 const F='abcdefgh';let sel=null,games=[],busy=false;
 function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
 function err(t){document.getElementById('err').textContent=t||''}
-async function act(body){err('');busy=true;try{const r=await fetch('act',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+async function act(body){err('');busy=true;try{const r=await fetch('act',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-PAI-Client':'pwa'},body:JSON.stringify(body)});
  const j=await r.json();if(!r.ok||j.error){err(j.error||('HTTP '+r.status));return null}if(j.text)err('');return j}catch(e){err(String(e));return null}finally{busy=false;sel=null;load()}}
 function board(g,play){const rows=(g.board||'').split('\n').map(r=>r.split(' '));const flip=g.my_colour==='black';
  let h=`<table class="b${play?' play':''}" data-id="${esc(g.game_id)}">`;
