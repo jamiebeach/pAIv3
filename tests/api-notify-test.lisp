@@ -102,6 +102,18 @@ instead of sent."
     (is (not (pai-v3.mind::tool-available-p (gethash "notify_operator" *tools*) '(:audience "peer:x" :communicating t)))
         "a peer cannot make me notify the operator")))
 
+(deftest an-importance-off-the-scale-still-reaches-the-operator
+  ;; Bead v3-afh: importance 4 (meant out of ten) refused the call; six
+  ;; reach-outs never arrived.
+  (with-notify (k)
+    (let ((said (funcall (pai-v3.mind::tool-run (gethash "notify_operator" *tools*)) k 1
+                         (obj "topic" "update" "importance" 4 "summary" "SYNTHETIC-OFFSCALE morning check-in."))))
+      (is (search "Phone:" said) "it was sent")
+      (is (search "went as 2" said) "and the reply says how")
+      (is (sql-value (kernel-db k) "SELECT 1 FROM working_dialogue WHERE kind=?1 AND rendered LIKE ?2 LIMIT 1"
+                     "notice" "%SYNTHETIC-OFFSCALE%"))
+      (is (equal 2 (sql-value (kernel-db k) "SELECT importance FROM notifications ORDER BY event_id DESC LIMIT 1"))))))
+
 (deftest the-same-thing-is-told-once-however-it-is-worded
   (with-notify (k)
     (let ((run (pai-v3.mind::tool-run (gethash "notify_operator" *tools*))))

@@ -450,7 +450,7 @@ draft_forum_post, and then feel with satisfied connection."
   :summary "Notify the operator."
   :parameters (obj "type" "object"
                    "properties" (obj "topic" (obj "type" "string" "enum" (mapcar #'car +notify-topics+))
-                                     "importance" (obj "type" "integer")
+                                     "importance" (obj "type" "integer" "enum" (list 1 2 3))
                                      "summary" (obj "type" "string")
                                      "message" (obj "type" "string")
                                      "about" (obj "type" "string" "description" "id of the thing this is about, e.g. a carried item or concern id"))
@@ -458,7 +458,13 @@ draft_forum_post, and then feel with satisfied connection."
   ;; The operator's own thoughts, and digests of their mail and calendar.
   :available '("operator" "external")
   :run (lambda (kernel id args)
-         (let ((topic (obj-get args "topic")) (importance (obj-get args "importance"))
+         (let* ((topic (obj-get args "topic")) (given (obj-get args "importance"))
+               ;; Bead v3-afh: an importance off the scale (a 4 meant out of
+               ;; ten) used to refuse the call, and the message was lost.
+               ;; It goes as normal instead, and the reply says so.
+               (importance (if (typep given '(integer 1 3)) given 2))
+               (rescaled (and (not (eql given importance))
+                              (format nil " Importance ~a is not 1, 2 or 3, so it went as 2 (normal)." given)))
                (summary (obj-get args "summary")) (message (%given (obj-get args "message")))
                (origin (%root-origin kernel id))
                (about (let ((a (%given (obj-get args "about"))))
@@ -472,7 +478,6 @@ draft_forum_post, and then feel with satisfied connection."
                                              (- (unix-now) (obj-get (notify-policy kernel) "dedupe_window_seconds" 3600)))))
                   (format nil "Not sent: the operator was already told about ~a ~d minute~:p ago. Nothing more to do."
                           (subseq about 6) (max 1 (round (- (unix-now) told) 60))))
-                 ((not (typep importance '(integer 1 3))) "importance is 1, 2 or 3.")
                  ((not (and (stringp summary) (plusp (length summary)))) "Give a short summary.")
                  ((>= (or (sql-value (kernel-db kernel) "SELECT count(*) FROM notifications WHERE origin=?1 AND at_unix>?2 LIMIT 1"
                                      "agent" (- (unix-now) 86400))
@@ -492,10 +497,11 @@ draft_forum_post, and then feel with satisfied connection."
                            (decision (notify kernel :topic topic :importance importance :summary summary :dedupe-key about
                                                     :deep-link (format nil "/terminal#m=~d" (event-id event))
                                                     :message-event-id (event-id event))))
-                      (format nil "Posted in the terminal. Phone: ~a."
+                      (format nil "Posted in the terminal. Phone: ~a.~@[~a~]"
                               (cond ((string= decision "sent") "woken")
                                     ((string= decision "held") "held until quiet hours end")
-                                    (t (format nil "not woken (~a)" decision))))))))))
+                                    (t (format nil "not woken (~a)" decision)))
+                              rescaled)))))))
 
 ;;; Routes for the notifications page
 
