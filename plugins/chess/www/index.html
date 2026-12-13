@@ -18,8 +18,18 @@
  button,select,input{background:#2a2a31;color:#e6e6e6;border:1px solid #444;border-radius:5px;padding:.35rem .6rem;margin:.15rem .2rem .15rem 0;font:inherit}
  button:hover{border-color:#6a5acd} .err{color:#ff8a80;min-height:1.2em} .you{color:#b9a8ff;font-weight:600}
  form.propose{border:1px solid #333;border-radius:8px;padding:.8rem 1rem}
+ .room{border:1px solid #333;border-radius:8px;padding:.6rem 1rem;margin:0 0 1rem}
+ .room .minds{margin:.2rem 0 .5rem} form.say{display:flex;gap:.3rem;align-items:center;flex-wrap:wrap} form.say input{flex:1;min-width:12rem}
+ .talk{font-size:.88rem;max-height:9.5rem;overflow-y:auto;margin-top:.4rem} .talk div{margin:.15rem 0} .talk b{color:#b9a8ff}
+ #toasts{position:fixed;left:50%;transform:translateX(-50%);bottom:1rem;width:min(30rem,92vw);display:flex;flex-direction:column;gap:.4rem;z-index:9;pointer-events:none}
+ .toast{background:#2b2840;border:1px solid #6a5acd;border-radius:8px;padding:.5rem .8rem;box-shadow:0 4px 14px rgba(0,0,0,.5);transition:opacity .6s}
+ .toast b{color:#b9a8ff}
 </style></head><body>
 <h1>Chess in the shared room</h1>
+<div class="room"><div class="muted" id="roomhead">The room…</div><div class="minds" id="here"></div>
+ <form class="say" id="sayf"><input id="saytext" maxlength="600" autocomplete="off" placeholder="Say something in the room"><button>Say</button><span class="muted" id="sayst"></span></form>
+ <details open><summary class="muted">Room talk</summary><div class="talk" id="talk"></div></details></div>
+<div id="toasts"></div>
 <form class="propose" id="propose">
  Propose a game to <select id="opp"></select>
  you play <select id="col"><option value="random">random</option><option value="white">white</option><option value="black">black</option></select>
@@ -90,4 +100,36 @@ document.getElementById('propose').addEventListener('submit',e=>{e.preventDefaul
 fetch('members.json',{credentials:'same-origin'}).then(r=>r.json()).then(m=>{meName=m.me;
  document.getElementById('opp').innerHTML=(m.members||[]).filter(n=>n!=='Shared room').map(n=>`<option>${esc(n)}</option>`).join('')});
 load();setInterval(load,10000);
+// The room itself, from this page (the operator, 2026-12-13: on a phone the
+// room and the board don't fit together): who is there and their mind in
+// words, what is said (popped up as in the room), and a say box.
+async function rc(path,body){const r=await fetch('/api/room/'+path,body===undefined?{credentials:'same-origin',cache:'no-store'}:
+ {method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json','X-PAI-Client':'pwa'},body:JSON.stringify(body)});
+ const j=await r.json().catch(()=>({}));if(!r.ok)throw new Error(j.error||('HTTP '+r.status));return j}
+let here=false,lastLine=0,seeded=false;const seenLines=new Set();
+function toast(name,text){const t=document.createElement('div');t.className='toast';t.innerHTML=`<b>${esc(name)}</b> ${esc(text)}`;
+ const box=document.getElementById('toasts');box.appendChild(t);while(box.children.length>3)box.firstChild.remove();
+ setTimeout(()=>{t.style.opacity='0';setTimeout(()=>t.remove(),700)},9000)}
+function talk(name,text,at){const d=document.createElement('div');const tm=at?new Date(at).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'';
+ d.innerHTML=`<span class="muted">${esc(tm)}</span> <b>${esc(name)}</b> ${esc(text)}`;const box=document.getElementById('talk');
+ const atEnd=box.scrollTop+box.clientHeight>=box.scrollHeight-8;box.appendChild(d);while(box.children.length>40)box.firstChild.remove();if(atEnd)box.scrollTop=box.scrollHeight}
+async function roomTick(){try{const s=await rc('state');here=s.you_are_here===true;const a=await rc('avatars');
+  const ag=(a.avatars||[]).filter(x=>x.role!=='operator');
+  document.getElementById('roomhead').innerHTML=`${esc(s.room?s.room[0].toUpperCase()+s.room.slice(1):'The room')} · ${ag.length?ag.length+' here':'no one here'} · you are ${here?'here':'not in the room (saying something brings you in)'}`;
+  document.getElementById('here').innerHTML=ag.map(x=>{const m=x.body&&x.body.mind;const busy=m&&m.state==='thinking';
+   return `<div class="mind${busy?' busy':''}"><span class="mi">\u25C9</span><div><b>${esc(x.name)}</b><div class="muted">${esc(mindLine(m))}</div></div></div>`}).join('');
+ }catch(e){document.getElementById('roomhead').textContent='The room: '+e.message}}
+async function linesTick(){try{const d=await rc('recent?after='+encodeURIComponent(lastLine));
+  for(const ln of (d.lines||[])){if(!ln.line_id||seenLines.has(ln.line_id))continue;seenLines.add(ln.line_id);if(ln.line_id>lastLine)lastLine=ln.line_id;
+   const who=ln.speaker==='operator'?'You':(ln.name||'Someone');talk(who,ln.text||'',ln.at);if(seeded&&ln.speaker!=='operator')toast(who,ln.text||'')}
+  seeded=true}catch(_){}}
+document.getElementById('sayf').addEventListener('submit',async e=>{e.preventDefault();const inp=document.getElementById('saytext'),st=document.getElementById('sayst');
+ const text=inp.value.trim();if(!text)return;st.textContent='';
+ try{if(!here){await rc('join',{});here=true}const r=await rc('say',{text});
+  if(r.status==='floor-taken'){st.textContent=`${r.by||'Someone'} is speaking; try again in a moment.`;return}
+  inp.value='';if(r.line_id){seenLines.add(r.line_id);if(r.line_id>lastLine)lastLine=r.line_id}
+  talk('You',text,new Date().toISOString());st.textContent=`heard by ${(r.heard_by||[]).length||'no one'}`;roomTick()}
+ catch(err){st.textContent=err.message}});
+roomTick();linesTick();setInterval(roomTick,10000);setInterval(linesTick,4000);
+setInterval(()=>{if(here&&!document.hidden)rc('here',{}).catch(()=>{here=false})},60000);
 </script></body></html>
