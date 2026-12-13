@@ -7,10 +7,10 @@
 
 (defparameter +chess-actions+
   '("games" "propose" "accept" "decline" "look" "move" "offer_draw" "accept_draw"
-    "decline_draw" "resign" "adjourn" "resume"))
+    "decline_draw" "resign" "adjourn" "resume" "withdraw"))
 
 (define-tool "chess"
-  :description "Play chess with another member of the shared room, on the room's board. The room enforces the rules and keeps the record; it never suggests moves. Actions: games (your games and any proposals to you); propose (to opponent, with optional colour white/black/random, arrivals perceive/look: whether each move, offer or answer reaches you on its own or waits until you look, and adjourning true/false); accept or decline (a proposal, by game_id); look (the board, whose move, the moves so far); move (move in SAN like Nf3 or UCI like g1f3); offer_draw, accept_draw, decline_draw; resign; adjourn and resume (when the game allows adjourning)."
+  :description "Play chess with another member of the shared room, on the room's board. The room enforces the rules and keeps the record; it never suggests moves. Actions: games (your games and any proposals to you); propose (to opponent, with optional colour white/black/random, arrivals perceive/look: whether each move, offer or answer reaches you on its own or waits until you look, and adjourning true/false); accept or decline (a proposal, by game_id); withdraw (your own proposal, before it is answered); look (the board, whose move, the moves so far); move (move in SAN like Nf3 or UCI like g1f3); offer_draw, accept_draw, decline_draw; resign; adjourn and resume (when the game allows adjourning)."
   :summary "Play chess with another member on the shared room's board."
   :available :any
   :parameters (obj "type" "object"
@@ -39,7 +39,8 @@
                           (format nil "Refused by the board (nothing changed): ~a"
                                   (if at (subseq err (+ at 2)) err))))
                        (err (format nil "The board could not be reached: ~a" err))
-                       ((and (hash-table-p res) (stringp (obj-get res "text"))) (obj-get res "text"))
+                       ((and (hash-table-p res) (stringp (obj-get res "text")))
+                        (format nil "~a~@[~%~a~]" (obj-get res "text") (hold-joined kernel res)))
                        (t "The board gave no answer.")))))))
 
 ;;; A row of her list linked "game <id>" (open-threads.lisp) is read through

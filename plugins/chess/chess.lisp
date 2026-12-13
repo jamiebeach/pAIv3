@@ -160,7 +160,16 @@ a wrong or missing id is refused with the ids that are hers."
                                             (if (equal arrivals "perceive") "moves arrive as they are made" "moves wait until you look")
                                             (if (= adjourning 1) ", adjourning allowed" "") id)
                                     "proposal" id)
-      (%reply (format nil "Proposed to ~a as game ~a." (%name kernel invitee) id) "game_id" id))))
+      (%reply (format nil "Proposed to ~a as game ~a." (%name kernel invitee) id) "game_id" id
+              "joined" (%joined id invitee (format nil "proposed to ~a, awaiting the answer" (%name kernel invitee))
+                                (%name kernel invitee) kernel)))))
+
+(defun %joined (id other where next kernel)
+  "What the caller joined, for her list (the substrate's hold-joined): the game
+by link, read through the board from then on."
+  (obj "what" (format nil "a game of chess with ~a" (%name kernel other))
+       "part" "play it through to the end"
+       "link" (format nil "game ~a" id) "where" where "next" next))
 
 (defun %answer (kernel member args accept)
   (let ((g (%my-game kernel member (obj-get args "game_id"))))
@@ -182,7 +191,20 @@ a wrong or missing id is refused with the ids that are hers."
                            (%colour-of g (getf g :proposer)) (if (equal white (getf g :proposer)) "; your move" ""))
                    "answer")
             (%reply (format nil "Accepted. You play ~a~a." (%colour-of g member)
-                            (if (equal white member) "; your move" (format nil "; ~a moves first" (%name kernel white))))))))))
+                            (if (equal white member) "; your move" (format nil "; ~a moves first" (%name kernel white))))
+                    "joined" (%joined (getf g :id) (getf g :proposer) "accepted, the game is on"
+                                      (if (equal white member) "me" (%name kernel white)) kernel)))))))
+
+(defun %withdraw (kernel member args)
+  "The proposer takes back a proposal not yet answered."
+  (let ((g (%my-game kernel member (obj-get args "game_id"))))
+    (unless (and (equal (getf g :status) "proposed") (equal member (getf g :proposer)))
+      (%refuse "Game ~a is not a proposal of yours awaiting an answer." (getf g :id)))
+    (%set kernel (getf g :id) "status" "withdrawn")
+    (%act kernel (getf g :id) "withdrawn" member)
+    ;; The proposal always reached the one asked, so its withdrawal does too.
+    (%push kernel (getf g :invitee) (format nil "~a withdrew the proposal of game ~a." (%name kernel member) (getf g :id)) "answer" (getf g :id))
+    (%reply "Withdrawn.")))
 
 (defun %look (kernel member args)
   (let* ((g (%my-game kernel member (obj-get args "game_id")))
@@ -197,6 +219,10 @@ a wrong or missing id is refused with the ids that are hers."
                     (obj-get p "board")
                     (cond ((member (getf g :status) '("finished") :test #'equal)
                            (format nil "Finished: ~a (~a)." (getf g :result) (getf g :termination)))
+                          ((equal (getf g :status) "declined")
+                           (format nil "Finished: declined by ~a." (%name kernel (getf g :invitee))))
+                          ((equal (getf g :status) "withdrawn")
+                           (format nil "Finished: withdrawn by ~a." (%name kernel (getf g :proposer))))
                           ((not (equal (getf g :status) "playing")) "")
                           (t (format nil "~a to move~:[~;, in check~]~a."
                                      (if (equal (obj-get p "turn") (%colour-of g member)) "You are" (format nil "~a is" (%name kernel (%other g member))))
@@ -298,6 +324,7 @@ a wrong or missing id is refused with the ids that are hers."
           ((equal a "resign") (%resign kernel member args))
           ((equal a "adjourn") (%adjourn kernel member args nil))
           ((equal a "resume") (%adjourn kernel member args t))
+          ((equal a "withdraw") (%withdraw kernel member args))
           (t (%refuse "The board has no ~a." a)))))
 
 (pai-v3.api::define-room-plugin-route "chess" (kernel member method subpath args)

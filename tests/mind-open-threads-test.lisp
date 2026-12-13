@@ -209,7 +209,7 @@
           (is (search "Finished since you last looked" text))
           (is (search "Chess with Aria: it is over. last moves c1=Q Rxd7; Finished: 0-1" text))
           (is (search "Writing up the day" text) "the rest of the list still shows"))
-        (is (equal '("done" "finished: last moves c1=Q Rxd7; Finished: 0-1 (resignation).")
+        (is (equal '("done" "last moves c1=Q Rxd7; Finished: 0-1 (resignation).")
                    (sql-row (kernel-db k) "SELECT state,reason FROM middle_items WHERE what LIKE 'Chess%'")))
         (is (not (search "Chess with Aria" (pai-v3.mind::middle-block k))) "said once, then off the list")))))
 
@@ -217,5 +217,30 @@
   (is (pai-v3.mind::already-held-p "my chess match with Aria" '("Finish the chess match with Aria")))
   (is (not (pai-v3.mind::already-held-p "my chess match with Aria" '("Ask Aria about her garden")))
       "sharing a name is not holding the thing"))
+
+
+(deftest what-a-plugin-says-she-joined-goes-on-her-list-once
+  ;; Forum thread "Holding what you joined", 12-13: a game joined through the
+  ;; board alone reached no one's list. The row comes from the reply's
+  ;; structured word, once per link, and the board's word closes it.
+  (with-clock
+    (with-temp-kernel (k)
+      (let ((board (list nil nil))
+            (reply (obj "text" "Proposed to Angel as game g7."
+                        "joined" (obj "what" "a game of chess with Angel" "part" "play it through to the end"
+                                      "link" "testgame g7" "where" "proposed to Angel, awaiting the answer" "next" "Angel"))))
+        (pai-v3.mind::register-middle-link-reader "testgame" (lambda (k id) (declare (ignore k id)) (values-list board)))
+        (is (search "testgame g7" (pai-v3.mind::hold-joined k reply)) "she is told it is there")
+        (pai-v3.mind::hold-joined k reply)
+        (is (= 1 (sql-value (kernel-db k) "SELECT count(*) FROM middle_items WHERE link='testgame g7'")) "once per link")
+        (is (null (pai-v3.mind::hold-joined k (obj "text" "I'll get to the game later, I'm in the middle of it"))))
+        (is (= 1 (sql-value (kernel-db k) "SELECT count(*) FROM middle_items")) "prose makes no row")
+        (let ((text (pai-v3.mind::middle-block k)))
+          (is (search "a game of chess with Angel" text))
+          (is (search "Waiting on Angel" text) "unanswered, it waits on the one asked"))
+        (setf board (list "Finished: declined by Angel." :finished))
+        (is (search "it is over" (pai-v3.mind::middle-block k)))
+        (is (equal '("done" "Finished: declined by Angel.")
+                   (sql-row (kernel-db k) "SELECT state,reason FROM middle_items WHERE link='testgame g7'")))))))
 
 (run-suite "mind-open-threads")

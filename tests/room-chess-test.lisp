@@ -198,4 +198,52 @@
         (bt:with-lock-held (pai-v3.api::*room-member-bodies-lock*)
           (remhash "p-aria" pai-v3.api::*room-member-bodies*))))))
 
+
+;;; Joined through the board alone (forum thread "Holding what you joined",
+;;; 12-13): the reply says what she joined, and a game that ends without being
+;;; played says so where the turn line would be, so her list can close it.
+
+(defun turn-before-finished-p (text)
+  "Whether a ' to move' line comes before the 'Finished:' line in TEXT."
+  (let ((lines (uiop:split-string text :separator '(#\Newline))))
+    (let ((turn (position-if (lambda (l) (search " to move" l)) lines))
+          (fin (position-if (lambda (l) (search "Finished:" l)) lines)))
+      (and turn fin (< turn fin)))))
+
+(deftest proposing-and-accepting-each-say-what-was-joined
+  (with-board (k heard)
+    (let* ((r (chess k "p-aria" "propose" "opponent" "Angel" "colour" "white" "arrivals" "look"))
+           (id (obj-get r "game_id")) (j (obj-get r "joined")))
+      (is (equal (format nil "game ~a" id) (obj-get j "link")))
+      (is (search "Angel" (obj-get j "what")))
+      (is (equal "Angel" (obj-get j "next")) "a proposal waits on the one asked")
+      (let ((j2 (obj-get (chess k "p-angel" "accept" "game_id" id) "joined")))
+        (is (equal (format nil "game ~a" id) (obj-get j2 "link")))
+        (is (search "Aria" (obj-get j2 "what")))
+        (is (equal "Aria" (obj-get j2 "next")) "white moves first")))))
+
+(deftest a-declined-game-reads-finished-on-a-look
+  (with-board (k heard)
+    (let ((id (obj-get (chess k "p-aria" "propose" "opponent" "Angel" "arrivals" "look") "game_id")))
+      (chess k "p-angel" "decline" "game_id" id)
+      (let ((text (chess-text k "p-aria" "look" "game_id" id)))
+        (is (search "Finished: declined by Angel." text))
+        (is (not (turn-before-finished-p text)) "no turn line above it to be read first")))))
+
+(deftest only-the-proposer-withdraws-and-only-before-an-answer
+  (with-board (k heard)
+    (let ((id (obj-get (chess k "p-aria" "propose" "opponent" "Angel" "arrivals" "look") "game_id")))
+      (is (search "not a proposal of yours" (refused (lambda () (chess k "p-angel" "withdraw" "game_id" id)))))
+      (setf heard '())
+      (is (equal "Withdrawn." (chess-text k "p-aria" "withdraw" "game_id" id)))
+      (is (equal "p-angel" (car (first heard))) "the one asked hears it")
+      (let ((text (chess-text k "p-aria" "look" "game_id" id)))
+        (is (search "Finished: withdrawn by Aria." text))
+        (is (not (turn-before-finished-p text))))
+      (is (search "no proposal to you" (refused (lambda () (chess k "p-angel" "accept" "game_id" id))))
+          "a withdrawn proposal can't be accepted")
+      (let ((id2 (start-game k "look")))
+        (is (search "not a proposal of yours" (refused (lambda () (chess k "p-aria" "withdraw" "game_id" id2))))
+            "an accepted game is played or resigned, not withdrawn")))))
+
 (run-suite "room-chess")

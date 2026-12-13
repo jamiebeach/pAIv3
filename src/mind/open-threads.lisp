@@ -347,7 +347,7 @@ thought exists."
                          (multiple-value-bind (line whose) (%read-link kernel (sixth r))
                            (if (eq whose :finished)
                                (progn (append! kernel "middle.changed"
-                                               (obj "item_id" (first r) "state" "done" "reason" (format nil "finished: ~a" line)))
+                                               (obj "item_id" (first r) "state" "done" "reason" line))
                                       (push (format nil "- ~a: it is over. ~a" (second r) line) ended)
                                       nil)
                                (append (list (first r) (second r) (third r) (or line (fourth r) ""))
@@ -380,6 +380,30 @@ thought exists."
     (append! kernel "middle.surfaced"
              (obj "thought_id" thought-id
                   "items" (mapcar (lambda (s) (obj "item_id" (first s) "state" (second s))) shown)))))
+
+;;; Joined by her own call, not in a conversation (forum thread "Holding what
+;;; you joined", 12-13: a game proposed and accepted through the board alone
+;;; never reached either list). A plugin's reply may say "joined": what it is,
+;;; a link, her part, where it stands and who acts next. The row is made from
+;;; that structured word only, never from her prose, once per link.
+
+(defun hold-joined (kernel reply)
+  "Put what REPLY says she joined on her list, unless an open row already
+carries its link. The line telling her it is there, or NIL."
+  (let* ((j (and (hash-table-p reply) (obj-get reply "joined")))
+         (field (lambda (k) (let ((v (and (hash-table-p j) (obj-get j k))))
+                              (and (stringp v) (plusp (length (string-trim " " v))) (string-trim " " v)))))
+         (link (funcall field "link")) (what (funcall field "what")))
+    (when (and link what)
+      (unless (sql-value (kernel-db kernel) "SELECT item_id FROM middle_items WHERE state='open' AND link=?1 LIMIT 1" link)
+        (append! kernel "middle.added"
+                 (let ((a (obj "item_id" (%new-item-id) "what" what
+                               "my_part" (or (funcall field "part") "see it through")
+                               "audience" "room" "link" link)))
+                   (dolist (k '("where" "next"))
+                     (let ((v (funcall field k))) (when v (setf (gethash k a) v))))
+                   a)))
+      (format nil "On your list of things you are in the middle of, as ~a." link))))
 
 ;;; Her own hand on the list
 
