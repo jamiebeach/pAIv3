@@ -243,4 +243,15 @@
         (is (equal '("done" "Finished: declined by Angel.")
                    (sql-row (kernel-db k) "SELECT state,reason FROM middle_items WHERE link='testgame g7'")))))))
 
+(deftest a-summary-line-for-a-joined-thing-adds-no-second-row
+  (with-clock
+    (with-temp-kernel (k)
+      (pai-v3.mind::register-middle-link-reader "testgame" (lambda (k id) (declare (ignore k id)) (values nil nil)))
+      (pai-v3.mind::hold-joined k (obj "joined" (obj "what" "a game of chess with Angel" "link" "testgame g8")))
+      (pai-v3.mind::record-open-threads
+       k "room:commons" 1
+       (list "Our match on the board, still going || my part: keep playing white || next: Angel || link: testgame g8"))
+      (is (= 1 (sql-value (kernel-db k) "SELECT count(*) FROM middle_items WHERE link='testgame g8'"))
+          "same link, different words: one row"))))
+
 (run-suite "mind-open-threads")

@@ -159,7 +159,11 @@ hold, have on the list, or have let go. Returns the scene.open event id."
              (added 0))
         (dolist (p mine)
           (let ((line (format nil "~a ~a" (getf p :what) (getf p :my-part))))
-            (unless (already-held-p line held)
+            ;; The same thing by its link is the same row, however it is worded
+            ;; (Angel, 12-13: a joined game, then the summary's own line for it).
+            (unless (or (already-held-p line held)
+                        (and (getf p :link)
+                             (sql-value (kernel-db kernel) "SELECT item_id FROM middle_items WHERE state='open' AND link=?1 LIMIT 1" (getf p :link))))
               (incf added)
               (push line held)
               (append! kernel "middle.added"
