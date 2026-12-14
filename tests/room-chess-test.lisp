@@ -53,9 +53,14 @@
       (is (equal "proposal" (obj-get (cdr (first heard)) "tag")))
       (is (search id (obj-get (cdr (first heard)) "text"))))))
 
-(deftest a-look-game-sends-nothing-after-the-proposal
+(deftest a-look-game-sends-nothing-after-the-answer
   (with-board (k heard)
     (let ((id (start-game k "look")))
+      ;; Angel, 12-14: the answer to a proposal always reaches the proposer.
+      (is (equal "p-aria" (car (first heard))) "the proposer hears the acceptance")
+      (is (search "your move" (obj-get (cdr (first heard)) "text")) "and that the move is hers")
+      (is (equal "me" (obj-get (obj-get (obj-get (cdr (first heard)) "detail") "stands") "next"))
+          "said for her list too, in the substrate's general shape")
       (setf heard '())
       (chess k "p-aria" "move" "game_id" id "move" "e4")
       (chess k "p-angel" "move" "game_id" id "move" "e5")

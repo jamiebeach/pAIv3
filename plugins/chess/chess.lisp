@@ -75,10 +75,20 @@
           ((first (find n (pai-v3.api::fleet-peers kernel) :key #'second :test #'string-equal)))
           (t (%refuse "There is no member called ~a." (if (plusp (length n)) n "that"))))))
 
-(defun %push (kernel to text tag id)
-  "One line to TO. The operator's page reads the board itself, so nothing is pushed to him."
+(defun %push (kernel to text tag id &optional where next)
+  "One line to TO. The operator's page reads the board itself, so nothing is pushed to him.
+WHERE and NEXT, when given, say where the game stands for TO (next \"me\" when it
+is hers to move), so her list notes it (the substrate's hold-stands)."
   (unless (equal to +operator+)
-    (pai-v3.api::room-plugin-push kernel "chess" to text :tag tag :detail (obj "game_id" id))))
+    (pai-v3.api::room-plugin-push kernel "chess" to text :tag tag
+                                  :detail (let ((d (obj "game_id" id)))
+                                            (when (or where next)
+                                              (setf (gethash "stands" d)
+                                                    (let ((s (obj "link" (format nil "game ~a" id))))
+                                                      (when where (setf (gethash "where" s) where))
+                                                      (when next (setf (gethash "next" s) next))
+                                                      s)))
+                                            d))))
 
 ;;; Games
 
@@ -120,10 +130,10 @@ a wrong or missing id is refused with the ids that are hers."
 (defun %act (kernel id act by &optional detail)
   (append! kernel "chess.act" (let ((o (obj "game_id" id "act" act "by" by))) (when detail (setf (gethash "detail" o) detail)) o)))
 
-(defun %tell (kernel g to text tag)
+(defun %tell (kernel g to text tag &optional where next)
   "One line to TO about game G, only when the game's players agreed arrivals reach them."
   (when (equal (getf g :arrivals) "perceive")
-    (%push kernel to text tag (getf g :id))))
+    (%push kernel to text tag (getf g :id) where next)))
 
 (defun %reply (text &rest more) (let ((o (obj "text" text))) (loop for (k v) on more by #'cddr do (setf (gethash k o) v)) o))
 
@@ -178,7 +188,9 @@ by link, read through the board from then on."
       (%refuse "There is no proposal to you in game ~a." (getf g :id)))
     (if (not accept)
         (progn (%set kernel (getf g :id) "status" "declined") (%act kernel (getf g :id) "declined" member)
-               (%tell kernel g (getf g :proposer) (format nil "~a declined game ~a." (%name kernel member) (getf g :id)) "answer")
+               ;; The answer always reaches the proposer, as the proposal always reaches
+               ;; the one asked: "wait until you look" is about moves.
+               (%push kernel (getf g :proposer) (format nil "~a declined game ~a." (%name kernel member) (getf g :id)) "answer" (getf g :id))
                (%reply "Declined."))
         (let* ((pc (getf g :colour))
                (pc (if (equal pc "random") (if (zerop (random 2)) "white" "black") pc))
@@ -187,10 +199,14 @@ by link, read through the board from then on."
           (%set kernel (getf g :id) "status" "playing" "white" white "black" black)
           (%act kernel (getf g :id) "accepted" member (format nil "white ~a, black ~a" white black))
           (let ((g (%game kernel (getf g :id))))
-            (%tell kernel g (getf g :proposer)
+            ;; Always, whatever the arrivals (Angel, 12-14: she proposed a game that
+            ;; waits for a look, was never told it was accepted with her to move,
+            ;; and her list still said it was Aria's turn).
+            (%push kernel (getf g :proposer)
                    (format nil "~a accepted game ~a. You play ~a~a." (%name kernel member) (getf g :id)
                            (%colour-of g (getf g :proposer)) (if (equal white (getf g :proposer)) "; your move" ""))
-                   "answer")
+                   "answer" (getf g :id) "accepted, the game is on"
+                   (if (equal white (getf g :proposer)) "me" (%name kernel white)))
             (%reply (format nil "Accepted. You play ~a~a." (%colour-of g member)
                             (if (equal white member) "; your move" (format nil "; ~a moves first" (%name kernel white))))
                     "joined" (%joined (getf g :id) (getf g :proposer) "accepted, the game is on"
@@ -267,7 +283,7 @@ by link, read through the board from then on."
                        (if (hash-table-p over)
                            (format nil ". The game is over: ~a (~a)." (obj-get over "result") (obj-get over "termination"))
                            (format nil ". Your move~:[~;; you are in check~]." (eq t (obj-get r "check")))))
-               "move")
+               "move" (format nil "in play, after ~a" said) (unless (hash-table-p over) "me"))
         (apply #'%reply (format nil "Played ~a~a" said
                                 (if (hash-table-p over)
                                     (format nil ". The game is over: ~a (~a)." (obj-get over "result") (obj-get over "termination"))

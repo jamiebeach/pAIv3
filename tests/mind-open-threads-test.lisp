@@ -271,4 +271,22 @@
       (is (= 1 (sql-value (kernel-db k) "SELECT count(*) FROM middle_items WHERE link='testgame g9'")))
       (is (equal "released" (sql-value (kernel-db k) "SELECT state FROM middle_items WHERE link='testgame g9'"))))))
 
+(deftest where-a-thing-stands-is-noted-from-what-a-plugin-says
+  ;; Angel, 12-14: her row said the other player was to move after the turn
+  ;; had passed to her. Any plugin may say where a linked thing stands.
+  (with-clock
+    (with-temp-kernel (k)
+      (pai-v3.mind::register-middle-link-reader "testgame" (lambda (k id) (declare (ignore k id)) (values nil nil)))
+      (pai-v3.mind::hold-joined k (obj "joined" (obj "what" "a game with Angel" "link" "testgame g9"
+                                                      "where" "proposed" "next" "Angel")))
+      (is (pai-v3.mind::hold-stands k (obj "link" "testgame g9" "where" "accepted" "next" "me")))
+      (is (equal '("accepted" "me") (sql-row (kernel-db k) "SELECT where_text,next_actor FROM middle_items WHERE link='testgame g9'"))
+          "a push from the plugin")
+      (pai-v3.mind::hold-joined k (obj "joined" (obj "what" "a game with Angel" "link" "testgame g9"
+                                                      "where" "after 1.e4" "next" "Angel")))
+      (is (equal '("after 1.e4" "Angel") (sql-row (kernel-db k) "SELECT where_text,next_actor FROM middle_items WHERE link='testgame g9'"))
+          "and her own act's reply")
+      (is (= 1 (sql-value (kernel-db k) "SELECT count(*) FROM middle_items")) "still one row")
+      (is (null (pai-v3.mind::hold-stands k (obj "link" "testgame nope" "next" "me"))) "no row, nothing noted"))))
+
 (run-suite "mind-open-threads")

@@ -398,6 +398,8 @@ or let-go row carries its link. The line telling her it is now there, or NIL."
          (field (lambda (k) (let ((v (and (hash-table-p j) (obj-get j k))))
                               (and (stringp v) (plusp (length (string-trim " " v))) (string-trim " " v)))))
          (link (funcall field "link")) (what (funcall field "what")))
+    ;; Already held: where it stands and who is next are noted, silently.
+    (when link (hold-stands kernel j))
     ;; Already held, or let go with a reason (kept, so not handed back): nothing to add or say.
     (when (and link what
                (not (sql-value (kernel-db kernel) "SELECT item_id FROM middle_items WHERE state IN ('open','released') AND link=?1 LIMIT 1" link)))
@@ -410,6 +412,24 @@ or let-go row carries its link. The line telling her it is now there, or NIL."
                      (let ((v (funcall field k))) (when v (setf (gethash k a) v))))
                    a)))
       (format nil "On your list of things you are in the middle of, as ~a." link))))
+
+(defun hold-stands (kernel stands)
+  "Note on her open row with STANDS' link where it stands now and who acts
+next, as a plugin reported it ({link, where, next}). Any plugin, any kind of
+thing: a row read through its link would otherwise keep the word it was given
+when it was added (Angel, 12-14: her row said the other player was to move
+after the turn had passed to her). Returns the item id changed, or NIL."
+  (let* ((field (lambda (k) (let ((v (and (hash-table-p stands) (obj-get stands k))))
+                              (and (stringp v) (plusp (length (string-trim " " v))) (string-trim " " v)))))
+         (link (funcall field "link"))
+         (id (and link (sql-value (kernel-db kernel) "SELECT item_id FROM middle_items WHERE state='open' AND link=?1 LIMIT 1" link))))
+    (when id
+      (let ((o (obj "item_id" id)) (changed nil))
+        (dolist (k '("where" "next"))
+          (let ((v (funcall field k))) (when v (setf (gethash k o) v changed t))))
+        (when changed
+          (append! kernel "middle.changed" o)
+          id)))))
 
 ;;; Her own hand on the list
 
