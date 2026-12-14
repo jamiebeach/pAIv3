@@ -54,7 +54,8 @@
 
 (defun %plausible-move-p (s)
   (and (stringp s) (<= 2 (length s) 8)
-       (every (lambda (c) (find c "abcdefghKQRBNO0-12345678x=+#")) s)))
+              ;; UCI writes a promotion in lower case (e7d8q): the page sends that (12-14).
+       (every (lambda (c) (find c "abcdefghqrnKQRBNO0-12345678x=+#")) s)))
 
 ;;; Who is who
 

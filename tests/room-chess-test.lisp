@@ -257,4 +257,15 @@
       (chess k "p-angel" "resign" "game_id" id)
       (is (not (hash-table-p (obj-get (chess k "p-angel" "look" "game_id" id) "joined"))) "a finished game is joined by no one"))))
 
+(deftest a-pawn-promotes-by-capture-in-uci-as-the-page-sends-it
+  ;; The operator, 12-14: taking a piece on the last rank with a pawn was refused,
+  ;; because the lower-case promotion letter failed the shape check.
+  (with-board (k heard)
+    (let ((id (start-game k "look")))
+      (dolist (m '(("p-aria" "e4") ("p-angel" "d5") ("p-aria" "exd5") ("p-angel" "c6") ("p-aria" "dxc6")
+                   ("p-angel" "Nf6") ("p-aria" "cxb7") ("p-angel" "Nbd7")))
+        (chess k (first m) "move" "game_id" id "move" (second m)))
+      (is (search "Played" (chess-text k "p-aria" "move" "game_id" id "move" "b7a8q")) "b7xa8=Q, as UCI")
+      (is (search "=Q" (chess-text k "p-angel" "look" "game_id" id))))))
+
 (run-suite "room-chess")
