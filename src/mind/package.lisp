@@ -101,7 +101,7 @@
    ;; incubation (v3-okh.8)
    #:note-incubation-fragment #:open-incubation-promotions #:incubation-for-lane #:settle-incubation #:run-incubation-pass #:*incubation-synthesizer*
    ;; memory
-   #:form-memory #:recall #:recent-memories-near #:withheld-topics #:encode-vector #:decode-vector
+   #:form-memory #:recall #:recent-memories-near #:withheld-topics #:conversations-elsewhere #:encode-vector #:decode-vector
    #:sensitivities-for #:*embedder* #:embed
    ;; grants
    ;; interaction recall

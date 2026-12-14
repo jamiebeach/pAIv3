@@ -200,7 +200,36 @@ time, dated by when the memory was formed. Read-time only."
                   (effective-recall-audience kernel aud)
                   aud))
          (topics (withheld-topics kernel (embed (or (getf request :query) (getf request :task)) kernel) eff)))
-    (mapcar (lambda (topic)
-              (let ((text (format nil "I hold information about ~a that is not for this audience." topic)))
-                (list text (estimate-tokens text))))
-            topics)))
+    (append
+     (mapcar (lambda (topic)
+               (let ((text (format nil "I hold information about ~a that is not for this audience." topic)))
+                 (list text (estimate-tokens text))))
+             topics)
+     (let ((elsewhere (conversations-elsewhere kernel aud)))
+       (when elsewhere
+         (let ((text (format nil "Elsewhere lately I talked ~{~a~^; ~}. What was said there is not shown here: not finding something here is not the same as not having it."
+                             elsewhere)))
+           (list (list text (estimate-tokens text)))))))))
+
+(defparameter *elsewhere-hours* 24 "How far back a conversation in another place is named.")
+
+(defun conversations-elsewhere (kernel audience &key (now (now)))
+  "Her other recent conversations, by who and where and when only, as lines
+like \"with Sam in web chat 5 hours ago\". A thought sees only its own
+audience's dialogue, so without this the absence of a thing here reads as its
+absence from her records (Aria, 12-13: asked in the room about a picture she
+had described to the operator in web chat that afternoon, she said nothing in
+her records showed it)."
+  (loop for (aud channel speaker at) in
+          (sql-rows (kernel-db kernel)
+                    "SELECT audience,channel,speaker,max(at) FROM working_dialogue WHERE kind=?1 AND audience<>?2 AND at>=?3 GROUP BY audience ORDER BY max(at) DESC LIMIT 3"
+                    "turn" (or audience "") (iso8601 (- now (* 3600 *elsewhere-hours*))))
+        for seconds = (- now (or (ignore-errors (parse-iso8601 at)) now))
+        collect (format nil "with ~a ~a ~a"
+                        (or speaker "someone")
+                        (cond ((and (stringp aud) (> (length aud) 5) (string= "room:" aud :end2 5)) "in the shared room")
+                              ((equal channel "room") "in the room")
+                              (t (format nil "in ~a chat" (or channel "a private"))))
+                        (cond ((< seconds 120) "just now")
+                              ((< seconds 7200) (format nil "~d minutes ago" (round seconds 60)))
+                              (t (format nil "~d hours ago" (round seconds 3600)))))))

@@ -162,4 +162,25 @@
     (sql-exec (kernel-db k) "UPDATE memory_nodes SET created_at=?1 WHERE id=?2" (iso8601 (- (now) (* 5 86400))) "m-yoga")
     (is (search "5 days ago" (pai-v3.mind::memory-origin k "m-yoga")))))
 
+;;; Aria, 12-13: asked in the room about a picture she had described to the
+;;; operator in web chat that afternoon, she said nothing in her records showed
+;;; it. The room cannot see that chat; it can know there was one.
+
+(deftest a-conversation-elsewhere-is-named-but-not-shown
+  (with-temp-kernel (k)
+    (receive-turn k :channel "web" :audience "operator" :speaker "Sam"
+                    :text "Here is the SUNDRESS picture."
+                    :origin (obj "principal_type" "operator" "principal_id" "op" "channel" "web"))
+    (receive-turn k :channel "room" :audience "room:commons" :speaker "Sam"
+                    :text "Did you get a visual on it?"
+                    :origin (obj "principal_type" "operator" "principal_id" "op" "channel" "room"))
+    (let ((room (conversations-elsewhere k "room:commons"))
+          (web (conversations-elsewhere k "operator")))
+      (is (= 1 (length room)))
+      (is (search "with Sam in web chat" (first room)) "the room knows of the web chat")
+      (is (search "with Sam in the shared room" (first web)) "and the web chat of the room")
+      (is (notany (lambda (l) (search "SUNDRESS" l)) room) "by who, where and when only"))
+    (is (null (conversations-elsewhere k "room:commons" :now (+ (now) (* 3600 30))))
+        "a day-old conversation is not named")))
+
 (run-suite "mind-memory")
