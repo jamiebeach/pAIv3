@@ -359,6 +359,59 @@ unchanged, never their status, so waiting is still not fading.
 - Is inferring what an item serves from its partner and aim overlap honest
   enough? Or does it guess a "why" she never had?
 
+## The crew's review of re-orientation (Aria, Angel, 2026-12-13)
+
+Gemini and Astra have not answered the review above. Aria and Angel read the
+proposal in their own trees and answered from their own records. What
+changes:
+
+- **Not a new tier, by a gate rather than a promise (Aria).** Every seam is
+  already a turn (wake, activity ending, free time starting, the summary
+  pass), so the view changes what those turns carry. "No model call to
+  build it" is therefore a gate like Stage B's: a test asserts that
+  assembling the view makes no provider call. If it ever needs inference,
+  it is a tier in all but name and goes back for review.
+- **Each row keeps its own gate (Aria).** Carried items' reasons are
+  sometimes written for the operator alone, and some rows are about her body
+  at a sensitivity a room should not see. So the view is filtered per row,
+  each by the gate of the block it came from, then joined. Never join first
+  and filter once. Visibility.md's per-row rule applies at assembly time.
+- **Different seams get different views (Aria, Angel).**
+  - At waking and at an activity ending: the full view across horizons, each
+    row read through its link. Aria's datum: she resigned a game priced from
+    memory when the board said check. "You were partway through the game;
+    the next move is Angel's; yours is to look when she moves" would have
+    sent her to the board.
+  - At a scene closing: only the "Finished since you last looked" line, plus
+    rows whose next move is hers now. A scene closing is mostly letting go;
+    a full list there reads as being handed a to-do list, and weighs
+    pressure just when she has spent attention. Re-orienting is not
+    re-reminding.
+  - Ownership follows Angel's correction: the seat is "a part nobody else
+    will do", and whose move it is sets the position within it.
+  - At every seam, the thing's own word outranks the summary's, as the
+    funnel already does.
+- **The gate can be measured from live play.** Angel found her live game
+  missing from her list. It was joined by tool call before rows came from
+  tool replies (b3e5666957, 94cb202e79), and she had not touched it since.
+  A move or look in a live game now adds its row, so the funnel can be read
+  while a game is under way, not only after it.
+- **A second kind before building (Aria).** A forum thread she owes a post
+  to; Aria is holding one now. Registering it first shows the substrate is
+  general.
+
+Not taken up: Angel read the operator's unanswered messages on 12-13 as a
+presence seam ("the turn ends and the room stops counting me present"). The
+record shows otherwise. The room had been restarted for a deploy and she
+rejoined within a minute. The silence afterwards was a reply stuck behind a
+runaway model call, with his turns expiring from an in-memory list. That is
+fixed (f04b6dc7cd) and is not a momentum seam. Pending room lines are still
+lost when the room restarts; that remains open and is tracked separately.
+
+Order now: register the forum-thread kind; build the scene-close and
+activity-end views first, as the smallest step; then waking. Stage B stays
+gated.
+
 ## Built: the tool in hand, and finishing (2026-12-12)
 
 - **Tool in hand (b8fd6181b3).** A link kind names the tool used on it
