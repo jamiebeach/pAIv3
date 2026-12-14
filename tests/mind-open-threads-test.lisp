@@ -321,4 +321,21 @@
         (is (= 0 (or (sql-value (kernel-db k) "SELECT count(*) FROM pai_events WHERE event_type='provider.call.failed'") 0))
             "no model was asked")))))
 
+(deftest offering-a-turn-reads-nothing-through-the-link
+  ;; Angel, 12-14: reading a game's row is a look, and a look is shown to the
+  ;; other player. A cue is built from her own records, never through the link,
+  ;; and keeps what her row says of where it stands.
+  (with-clock
+    (with-temp-kernel (k)
+      (let ((reads 0))
+        (pai-v3.mind::register-middle-link-reader "testgame" (lambda (k id) (declare (ignore k id)) (incf reads) (values nil nil)))
+        (pai-v3.mind::hold-joined k (obj "joined" (obj "what" "a game with Aria" "link" "testgame r1" "next" "Aria"
+                                                        "where" "playing; her last look 12:01")))
+        (setf reads 0)
+        (pai-v3.mind::hold-stands k (obj "link" "testgame r1" "next" "me") :cue t)
+        (let ((tid (offer-turns k (turn-cues-pending k))))
+          (is (= 0 reads) "no look was taken")
+          (is (search "her last look 12:01" (sql-value (kernel-db k) "SELECT reason FROM thoughts WHERE id=?1" tid))
+              "and when the other last looked is kept"))))))
+
 (run-suite "mind-open-threads")

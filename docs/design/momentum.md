@@ -473,6 +473,13 @@ Angel and Astra shaped the fix:
 - **Turn, never content (Angel, Aria).** A wait-for-look game sends only
   "your turn", never the move. A cue that carries the position is broken, and
   a test checks for it.
+- **Assembling a cue must not call the board's look (Angel).** Reading a
+  game's row through its link is a look, and the other player sees looks.
+  The cue is built from her own records only, and a test counts reader calls.
+- **When the other side last looked is not content (Angel).** It separates
+  "she hasn't opened it" from "she has seen it and is thinking". The turn
+  update carries only whose turn it is, so it never overwrites what her row
+  says of where things stand, including the other's last look.
 - **Offered once per turn (Angel).** `middle.cued` marks the turn offered.
   If she passes over it, it is not offered again until the turn comes back.
 - **Several ready are shown together, and she chooses (Aria, Angel).** One

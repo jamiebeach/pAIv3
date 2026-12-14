@@ -282,7 +282,9 @@ by link, read through the board from then on."
         ;; no words and nothing of the move: the position is hers to read (Aria,
         ;; Angel, 12-14).
         (unless (or (hash-table-p over) (equal (getf g :arrivals) "perceive"))
-          (%push kernel (%other g member) "" "turn" (getf g :id) "in play" "me"))
+          ;; Next only: where it stands, and when the other last looked, stay as
+          ;; her row has them (Angel, 12-14).
+          (%push kernel (%other g member) "" "turn" (getf g :id) nil "me"))
         (%tell kernel g (%other g member)
                (format nil "Game ~a: ~a played ~a~a" (getf g :id) (%name kernel member) said
                        (if (hash-table-p over)
