@@ -118,50 +118,54 @@ resumption thoughts seconds after the operator speaks."
   :context-recipe "operator-turn"
   :preemption-policy :allow)
 
+(defparameter *chat-unanswered-hours* 6
+  "How far back an unanswered operator turn is still answered (after a restart, say).")
+
+(defun %chat-unanswered-turn (kernel now)
+  "The operator's latest chat turn, as (event-id channel), when nothing has
+answered it: no reply after it, and no reply thought started for it or a later
+turn. Read from the record, so it neither expires while she is busy nor is
+lost when she restarts (the operator, 12-14: two turns waited 20 minutes behind
+a stuck thought, outlived the situation's ten-minute pending list, and were
+never answered)."
+  (let* ((db (kernel-db kernel))
+         (turn (sql-row db "SELECT event_id,channel FROM working_dialogue WHERE audience=?1 AND kind=?2 AND channel<>?3 AND at>=?4 ORDER BY event_id DESC LIMIT 1"
+                        "operator" "turn" "room" (iso8601 (- now (* 3600 *chat-unanswered-hours*))))))
+    (when turn
+      (destructuring-bind (tid channel) turn
+        (unless (or (sql-value db "SELECT 1 FROM working_dialogue WHERE audience=?1 AND kind=?2 AND event_id>?3 LIMIT 1"
+                               "operator" "reply" tid)
+                    (sql-value db "SELECT 1 FROM thoughts WHERE origin=?1 AND audience=?2 AND source_event_id>=?3 LIMIT 1"
+                               "responding" "operator" tid))
+          (list tid channel))))))
+
 (pai-v3.mind:define-candidate-source "chat" (kernel now)
   (when (loop-owns-p kernel "chat")
-    (let ((items (pai-v3.mind:situation-pending kernel :now now))
-          (out '()))
-      (dolist (item items)
-        (let* ((ref (obj-get item "ref"))
-               (kind (obj-get item "kind"))
-               (place (or (obj-get item "place") "web"))
-               (since-str (obj-get item "since"))
-               (sub-at (or (and (stringp since-str) (ignore-errors (parse-iso8601 since-str))) now)))
-          (when (and (equal kind "addressed")
-                     (not (equal place "room"))
-                     (stringp ref))
-            (let ((percept (pai-v3.mind:bus-by-observation-id kernel ref)))
-              (when (and percept (equal (obj-get percept "receptor") "chat"))
-                (let* ((tref (obj-get percept "text_ref"))
-                       (turn-id (and (stringp tref) (uiop:string-prefix-p "turn:" tref)
-                                     (ignore-errors (parse-integer tref :start 5))))
-                       (r ref)
-                       (ch place)
-                       (tid-src turn-id))
-                  (when tid-src
-                    (push (pai-v3.mind:make-focus-candidate
-                           :id r
-                           :policy-ref "chat-reply"
-                           :coalesce-key (format nil "reply:chat:~a" ch)
-                           :bypass-cooldown-p t
-                           :priority 30
-                           :salience 0.98d0
-                           :submitted-at sub-at
-                           :audience-ref "operator"
-                           :evidence-refs (list r)
-                           :on-absorb-fn (lambda (k sib)
-                                           (declare (ignore sib))
-                                           (pai-v3.mind:situation-mark-taken k r))
-                           :execute-fn (lambda (k cand)
-                                         (declare (ignore cand))
-                                         (pai-v3.mind:situation-mark-taken k r)
-                                         (request-thought k "responding" "The operator spoke."
-                                                          :audience "operator"
-                                                          :channel ch
-                                                          :source-event-id tid-src)))
-                          out))))))))
-      (nreverse out))))
+    (let ((turn (%chat-unanswered-turn kernel now)))
+      (when turn
+        (destructuring-bind (tid ch) turn
+          (let ((r (format nil "turn:~a" tid))
+                (sub-at (or (ignore-errors (parse-iso8601 (sql-value (kernel-db kernel) "SELECT at FROM working_dialogue WHERE event_id=?1" tid))) now)))
+            (list (pai-v3.mind:make-focus-candidate
+                   :id r
+                   :policy-ref "chat-reply"
+                   :coalesce-key (format nil "reply:chat:~a" ch)
+                   :bypass-cooldown-p t
+                   :priority 30
+                   :salience 0.98d0
+                   :submitted-at sub-at
+                   :audience-ref "operator"
+                   :evidence-refs (list r)
+                   :on-absorb-fn (lambda (k sib)
+                                   (declare (ignore sib))
+                                   (pai-v3.mind:situation-mark-taken k r))
+                   :execute-fn (lambda (k cand)
+                                 (declare (ignore cand))
+                                 (pai-v3.mind:situation-mark-taken k r)
+                                 (request-thought k "responding" "The operator spoke."
+                                                  :audience "operator"
+                                                  :channel ch
+                                                  :source-event-id tid))))))))))
 
 ;;; ---------------------------------------------------------------------------
 ;;; 3. Quiet-Time / Docket / Concerns / Free-Time (durable feeder, pri 40)

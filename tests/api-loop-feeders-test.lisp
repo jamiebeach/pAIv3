@@ -152,4 +152,94 @@
       (is (search "SYNTHETIC Aria played e5" (or (sql-value (kernel-db k) "SELECT reason FROM thoughts ORDER BY id DESC LIMIT 1") ""))
           "the loop starts it on its pass"))))
 
+;;; The operator, 12-14: two chat turns waited behind a thought stuck in model
+;;; retries, outlived the situation's ten-minute pending list, and were never
+;;; answered; a restart would have dropped them too.
+
+(defun %op-turn (k text)
+  (receive-turn k :channel "web" :audience "operator" :speaker "Op" :text text
+                  :origin (obj "principal_type" "operator" "principal_id" "op" "channel" "web")))
+
+(defun %responding-count (k)
+  (sql-value (kernel-db k) "SELECT count(*) FROM thoughts WHERE audience='operator' AND origin='responding'"))
+
+(deftest an-unanswered-chat-turn-outlives-the-situation-and-a-restart
+  (with-temp-kernel (k :agent-id "feeder-durable-chat")
+    (stream-reset k)
+    (attention-reset-settled k)
+    (%enable-loop-setting k "loop.chat" t)
+    (pai-v3.api::loop-pass k)
+    (let ((tid (event-id (%op-turn k "Angel?"))))
+      ;; Her situation, which lives in memory, forgets it: expiry or restart alike.
+      (remhash (kernel-agent-id k) pai-v3.mind::*situations*)
+      (pai-v3.api::loop-pass k)
+      (is (= 1 (%responding-count k)) "the turn is answered from the record")
+      (is (= tid (sql-value (kernel-db k) "SELECT source_event_id FROM thoughts WHERE origin='responding' LIMIT 1")))
+      (pai-v3.api::loop-pass k)
+      (is (= 1 (%responding-count k)) "and only once"))))
+
+(deftest a-chat-turn-already-replied-to-starts-nothing
+  (with-temp-kernel (k :agent-id "feeder-replied-chat")
+    (stream-reset k)
+    (attention-reset-settled k)
+    (%enable-loop-setting k "loop.chat" t)
+    (let ((tid (event-id (%op-turn k "ok ok"))))
+      (pai-v3.mind::deliver-reply k :channel "web" :audience "operator" :text "Got it." :in-reply-to tid)
+      (remhash (kernel-agent-id k) pai-v3.mind::*situations*)
+      (pai-v3.api::loop-pass k)
+      (is (= 0 (%responding-count k)) "a reply after the turn answered it"))))
+
+(deftest a-thought-waiting-to-retry-yields-to-the-operator-at-once
+  (with-temp-kernel (k :agent-id "feeder-retry-yield")
+    (stream-reset k)
+    (attention-reset-settled k)
+    (%enable-loop-setting k "loop.stream" t)
+    (%enable-loop-setting k "loop.chat" t)
+    (pai-v3.api::loop-pass k)
+    (let ((bg (request-thought k "introspection" "Resuming forum work" :audience "operator")))
+      (stream-start k (make-focus-candidate :id "forum-1" :policy-ref "quiet-think" :resume-ref "work:forum")
+                    (find-focus-policy "quiet-think") :thought-id bg :intent "forum work" :now (now))
+      ;; Its model call failed; the scheduler holds it for a retry.
+      (sql-exec (kernel-db k) "UPDATE v3_work SET attempts=1 WHERE handler='thought' AND entity=?1" (princ-to-string bg))
+      (%op-turn k "did you move?")
+      (pai-v3.api::loop-pass k)
+      (is (eq :preempting (stream-focus-state (stream-current k))) "the turn asks it to yield")
+      (pai-v3.api::loop-pass k)
+      (is (equal "parked" (getf (thought-row k bg) :status)) "parked without waiting for the retry")
+      (is (= 1 (%responding-count k)) "and the reply starts on the same pass"))))
+
+(deftest a-model-call-yields-mid-stream-when-the-operator-is-waiting
+  (with-temp-kernel (k :agent-id "feeder-midcall-yield")
+    (stream-reset k)
+    (let* ((bg (request-thought k "introspection" "Free time" :audience "operator"))
+           (chunks 0)
+           (*thought-provider*
+             (make-provider-profile
+              :name "test" :base-url "http://fake" :model "m"
+              :transport (lambda (url headers body &key stream-fn timeout)
+                           (declare (ignore url headers body timeout))
+                           ;; Reasoning streams; partway, the operator's turn asks the focus to yield.
+                           (dotimes (i 5)
+                             (when (= i 2) (stream-request-preempt k "outranked-by:chat-reply"))
+                             (incf chunks)
+                             (funcall stream-fn (json-encode (obj "choices" (list (obj "delta" (obj "reasoning" "round and round")))))))
+                           (funcall stream-fn (json-encode (obj "choices" (list (obj "delta" (obj "content" "done") "finish_reason" "stop")))))
+                           (values 200 nil "")))))
+      (stream-start k (make-focus-candidate :id "free-1" :policy-ref "quiet-think")
+                    (find-focus-policy "quiet-think") :thought-id bg :intent "free time" :now (now))
+      (pai-v3.mind::think-step k (list :entity (princ-to-string bg)))
+      (is (equal "parked" (getf (thought-row k bg) :status)) "the thought parks in the middle of its call")
+      (is (< chunks 5) "the rest of the call is not waited for")
+      (is (null (stream-current k)) "the stream is free for the reply"))))
+
+(deftest a-failed-reply-to-the-operator-says-so-once
+  (with-temp-kernel (k :agent-id "feeder-reply-failed")
+    (let* ((tid (event-id (%op-turn k "Angel?")))
+           (th (request-thought k "responding" "The operator spoke." :audience "operator" :channel "web" :source-event-id tid))
+           (f (make-condition 'provider-failure :class :model :reason "empty response")))
+      (pai-v3.mind::%tell-operator-reply-failed k (thought-row k th) f)
+      (pai-v3.mind::%tell-operator-reply-failed k (thought-row k th) f)
+      (is (= 1 (sql-value (kernel-db k) "SELECT count(*) FROM working_dialogue WHERE kind='notice' AND rendered LIKE '%didn''t come through%'"))
+          "one notice in his conversation, however many retries"))))
+
 (run-suite "api-loop-feeders")

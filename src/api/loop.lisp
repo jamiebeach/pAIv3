@@ -73,10 +73,29 @@ exists or has already ended/failed/parked, release the stream so it never wedges
   (let ((active (pai-v3.mind:stream-current kernel)))
     (when active
       (let ((tid (pai-v3.mind:stream-focus-thought-id active)))
-        (when (and tid (not (%live-thought-p kernel tid)))
-          (pai-v3.mind:stream-complete
-           kernel :focus-id (pai-v3.mind:stream-focus-id active)
-           :generation (pai-v3.mind:stream-focus-generation active)))))))
+        (cond
+          ((and tid (not (%live-thought-p kernel tid)))
+           (pai-v3.mind:stream-complete
+            kernel :focus-id (pai-v3.mind:stream-focus-id active)
+            :generation (pai-v3.mind:stream-focus-generation active)))
+          ;; Asked to yield while it waits out a failed call's retry: it has no
+          ;; step boundary until the retry runs, so it parks now (the operator,
+          ;; 12-14: three retries of a runaway call held his turn 20 minutes).
+          ((and tid (eq (pai-v3.mind:stream-focus-state active) :preempting)
+                (%waiting-on-retry-p kernel tid))
+           (let ((thought (pai-v3.mind::thought-row kernel tid))
+                 (why (pai-v3.mind:stream-ack-preempt kernel :thought-id tid)))
+             (pai-v3.mind::conclude kernel thought "thought.parked"
+                                    (obj "reason" (format nil "preempted while waiting to retry: ~a"
+                                                          (or (and (hash-table-p why) (obj-get why "why")) "preempted")))
+                                    "(Paused by stream preemption)"))))))))
+
+(defun %waiting-on-retry-p (kernel thought-id)
+  "True when THOUGHT-ID's work is queued again after a failure, not running."
+  (eq t (and (sql-value (kernel-db kernel)
+                        "SELECT 1 FROM v3_work WHERE handler=?1 AND entity=?2 AND status=?3 AND attempts>0 LIMIT 1"
+                        "thought" (princ-to-string thought-id) "queued")
+             t)))
 
 (defun %loop-dispatch-stream (kernel chosen deferred now-s)
   "Route CHOSEN through the single System-2 stream (stage 3, zero domain code)."

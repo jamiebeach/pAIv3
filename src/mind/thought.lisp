@@ -228,6 +228,10 @@ short preview of tool input. Never recorded; live only.")
 (define-condition thought-interrupted (condition) ()
   (:documentation "Not an ERROR, so provider error handling never absorbs it."))
 
+(define-condition thought-preempted (condition) ()
+  (:documentation "The stream asked this thought to yield while its model call ran. Not an
+ERROR, for the same reason as thought-interrupted."))
+
 (defun interrupt-thought (id)
   (bt:with-lock-held (*interrupt-lock*) (setf (gethash id *interrupts*) t)))
 
@@ -1339,6 +1343,21 @@ it was shown needs them.")
          (if (and v (provider-profile-vision v)) v p)))
       (t p))))
 
+(defvar *reply-failure-told* (make-hash-table) "Thought ids whose failed reply the operator was told of.")
+
+(defun %tell-operator-reply-failed (kernel thought failure)
+  "Once per thought: when a reply to the operator fails at the model, say so
+in his conversation rather than leave him to read silence as a choice (the
+operator, 12-14). The scheduler still retries it."
+  (when (and (equal (getf thought :audience) "operator")
+             (equal (getf thought :origin) "responding")
+             (not (gethash (getf thought :id) *reply-failure-told*)))
+    (setf (gethash (getf thought :id) *reply-failure-told*) t)
+    (ignore-errors
+     (post-notice kernel :channel (or (getf thought :channel) "web") :audience "operator"
+                         :text (format nil "My reply to you didn't come through: the model failed (~a). Trying again."
+                                       (let ((r (princ-to-string failure))) (subseq r 0 (min 120 (length r)))))))))
+
 (defun consult (mind messages &key (tools t))
   "Ask the model, recording what it says as it says it. Returns the reply.
 TOOLS NIL asks for an answer with no tools offered."
@@ -1360,7 +1379,17 @@ TOOLS NIL asks for an answer with no tools offered."
                 (if images (with-images kernel all images profile) all)))
          (result
            (handler-case
-               (let ((*progress-hook* (lambda (detail) (%activity-detail thought "progress" detail))))
+               (let ((*progress-hook* (lambda (detail)
+                                        (%activity-detail thought "progress" detail)
+                                        ;; A model call is not a step boundary, and one can
+                                        ;; reason for minutes: a call that is only words in
+                                        ;; progress, with no side effect yet, yields here
+                                        ;; (the operator, 12-14: his turn waited 20 minutes
+                                        ;; behind a thought reasoning in circles).
+                                        (when (and (null (getf thought :parent-id))
+                                                   (fboundp 'stream-preempt-pending-p)
+                                                   (funcall 'stream-preempt-pending-p kernel id))
+                                          (error 'thought-preempted)))))
                  (%activity thought "model-request" "message_count" (length all)
                             "message_characters" (%messages-chars all))
                  (let ((*callable-tool-specs* (and hand (tool-specs (set-difference tools hand)))))
@@ -1382,6 +1411,13 @@ TOOLS NIL asks for an answer with no tools offered."
                                          (write-string text spoken)
                                          (when *reply-delta-hook* (funcall *reply-delta-hook* id text)))
                                        (lambda (text) (declare (ignore text)))))))
+             (thought-preempted ()
+               (let ((why (and *stream-preempt-check-hook*
+                               (ignore-errors (funcall *stream-preempt-check-hook* kernel thought)))))
+                 (conclude kernel thought "thought.parked"
+                           (obj "reason" (format nil "preempted: ~a" (or why "preempted")))
+                           "(Paused by stream preemption)")
+                 (throw 'thought-done nil)))
              (thought-interrupted ()
                (let ((said (get-output-stream-string spoken)))
                  (%record-text kernel id "model" said)
@@ -1392,6 +1428,7 @@ TOOLS NIL asks for an answer with no tools offered."
                  (throw 'thought-done nil)))
              (provider-failure (f)
                (%activity thought "model-failed" "reason" (let ((r (princ-to-string f))) (subseq r 0 (min 300 (length r)))))
+               (%tell-operator-reply-failed kernel thought f)
                ;; Keep whatever arrived, then let the scheduler retry by class.
                (when (plusp (length (provider-failure-partial f)))
                  (%record-text kernel id "model" (provider-failure-partial f)))
