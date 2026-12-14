@@ -1,0 +1,106 @@
+{
+  "brier": {
+    "duration": {
+      "count": 0.24981540023198567,
+      "five_packets": 0.16382180019659404,
+      "five_seconds": 0.16804595650751022,
+      "last": 0.20531842032828704,
+      "present": 0.25,
+      "traces": 0.15723240697992552
+    },
+    "gap": {
+      "count": 0.24981540023198567,
+      "five_packets": 0.16382180019659404,
+      "five_seconds": 0.18454998576989728,
+      "last": 0.20531842032828704,
+      "present": 0.25,
+      "traces": 0.2000069866582882
+    },
+    "jitter": {
+      "count": 0.24978713733445052,
+      "five_packets": 0.216925479533826,
+      "five_seconds": 0.16382180019659404,
+      "last": 0.20531842032828704,
+      "present": 0.25,
+      "traces": 0.1547881452840191
+    },
+    "regular": {
+      "count": 0.24981540023198567,
+      "five_packets": 0.16382180019659404,
+      "five_seconds": 0.16382180019659404,
+      "last": 0.20531842032828704,
+      "present": 0.25,
+      "traces": 0.1547881452840191
+    },
+    "split": {
+      "count": 0.24981540023198567,
+      "five_packets": 0.21451167592758819,
+      "five_seconds": 0.16382180019659404,
+      "last": 0.20531842032828704,
+      "present": 0.25,
+      "traces": 0.1547881452840191
+    }
+  },
+  "changed": {
+    "jitter": {
+      "count": 700,
+      "five_packets": 376,
+      "five_seconds": 0,
+      "last": 0,
+      "present": 0,
+      "traces": 0
+    },
+    "split": {
+      "count": 0,
+      "five_packets": 404,
+      "five_seconds": 0,
+      "last": 0,
+      "present": 0,
+      "traces": 0
+    }
+  },
+  "comparisons": {
+    "five_packets": {
+      "interval95": [
+        -0.030013091894787403,
+        -0.016466380607019396
+      ],
+      "trace_minus_control": -0.023066267912087587
+    },
+    "five_seconds": {
+      "interval95": [
+        -0.010572879874273767,
+        0.0035516053346574773
+      ],
+      "trace_minus_control": -0.0033559646160859166
+    }
+  },
+  "histories_per_family": 2048,
+  "keep_traces": false,
+  "pairs_per_seed": 32,
+  "resources": {
+    "Traces": {
+      "channels": 64,
+      "cpu_ns_per_update": 2861.02294921875,
+      "tracked_bytes": 12800,
+      "updates": 262144
+    },
+    "Vote": {
+      "channels": 64,
+      "cpu_ns_per_update": 476.837158203125,
+      "tracked_bytes": 88064,
+      "updates": 262144
+    },
+    "Window": {
+      "channels": 64,
+      "cpu_ns_per_update": 953.67431640625,
+      "tracked_bytes": 126528,
+      "updates": 262144
+    }
+  },
+  "seeds": [
+    1000,
+    1031
+  ],
+  "split": "transfer"
+}
