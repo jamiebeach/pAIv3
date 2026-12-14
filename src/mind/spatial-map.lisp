@@ -20,6 +20,17 @@
 ;;; 4. Pose provenance: facing_view declares its pose source and flags when
 ;;;    room/sensor pose and local body pose disagree.
 
+(defparameter +spatial-fact-class-authorities+
+  '(("geometry" . ("place:map" "odometry"))
+    ("contents" . ("self:look" "self:examine" "sensor:camera" "direct"))
+    ("pose"     . ("room-state" "room:pose" "body:pose" "local-body")))
+  "Declared single authority per spatial fact class (bead v3-u6g.1).")
+
+(defun spatial-fact-class-authority (fact-class)
+  "Return the list of declared authoritative sources for FACT-CLASS."
+  (cdr (assoc (string-downcase (or fact-class ""))
+              +spatial-fact-class-authorities+ :test #'string=)))
+
 (define-event-type "spatial.landmark.observed"
   :schema (("place" :string)
            ("landmark_id" :string)
@@ -27,6 +38,8 @@
            ("kind" :string)
            ("stability" :string)          ; "static" | "dynamic"
            ("source" :string)             ; "place:map" | "self:look" | "self:examine" | "sensor:camera" | "odometry"
+           ("fact_class" :string :optional) ; "geometry" | "contents" | "pose"
+           ("authority" :string :optional)  ; declared authoritative feed for fact_class
            ("x" :number :optional)
            ("z" :number :optional)
            ("summary" :string :optional)))
@@ -89,13 +102,21 @@ dynamic landmark contents (never overwritten by coarse place:map)."
 
 (defun observe-spatial-landmark (kernel &key place landmark-id label (kind "object")
                                              (stability "static") (source "place:map")
+                                             fact-class authority
                                              x z summary)
   "Record a first-person landmark observation in PLACE. Static place:map
 updates that have not moved (>0.25m) within *spatial-static-refresh-seconds*
-are skipped to avoid ledger noise; direct observations always record."
+are skipped to avoid ledger noise; direct observations always record.
+Carries explicit schema fields fact_class and authority (bead v3-u6g.1)."
   (when (and (stringp place) (plusp (length place))
              (stringp landmark-id) (plusp (length landmark-id)))
     (let* ((direct-p (%direct-spatial-source-p source))
+           (resolved-class (or (and (stringp fact-class) (plusp (length fact-class)) fact-class)
+                               (if (and direct-p (stringp summary) (plusp (length summary)))
+                                   "contents"
+                                   "geometry")))
+           (resolved-auth (or (and (stringp authority) (plusp (length authority)) authority)
+                              source))
            (existing (unless direct-p
                        (sql-row (kernel-db kernel)
                                 "SELECT x,z,geom_at FROM spatial_landmarks WHERE place=?1 AND landmark_id=?2 LIMIT 1"
@@ -114,6 +135,8 @@ are skipped to avoid ledger noise; direct observations always record."
                       "kind" kind
                       "stability" (if (equal stability "dynamic") "dynamic" "static")
                       "source" source
+                      "fact_class" resolved-class
+                      "authority" resolved-auth
                       "x" (and (realp x) (float x 1d0))
                       "z" (and (realp z) (float z 1d0))
                       "summary" (and (stringp summary) (plusp (length summary))
@@ -212,8 +235,8 @@ ALT-POSE (list x z facing-deg source) disagreement flagging."
                                   (when r-items (format nil "right=[~{~a~^, ~}]" r-items))
                                   (when b-items (format nil "behind=[~{~a~^, ~}]" b-items))))))
         (when parts
-          (format nil "facing_view (pose=~a~@[; ~a~]): ~{~a~^ | ~}"
-                  pose-source disagree parts))))))
+          (format nil "facing_view (fact_class=geometry+pose, authority=~a, pose=~a~@[; ~a~]): ~{~a~^ | ~}"
+                  pose-source pose-source disagree parts))))))
 
 (defun render-place-memory (kernel place &key (limit 6))
   "Render unconditional dated memory markers for dynamic landmarks in PLACE
@@ -225,8 +248,8 @@ as live state."
     (when rows
       (format nil "~{~a~^~%~}"
               (loop for (nil label summary source at) in rows
-                    collect (format nil "last_seen: ~a at ~a (via ~a) — ~a [memory of then, not live now; look to verify]"
-                                    label (%format-spatial-age kernel at) (or source "self:look") summary))))))
+                    collect (format nil "last_seen: ~a at ~a (via ~a, fact_class=contents, authority=~a) — ~a [memory of then, not live now; look to verify]"
+                                    label (%format-spatial-age kernel at) (or source "self:look") (or source "self:look") summary))))))
 
 (defun render-place-recall (kernel place)
   "Compact out-of-place spatial memory summary for PLACE (layout + dated

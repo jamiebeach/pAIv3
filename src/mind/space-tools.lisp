@@ -85,6 +85,22 @@
                    (set-body-pose kernel :place place :spot canon :posture final-posture)
                    (format nil "Moved to ~a (~a) in ~a." canon final-posture place)))))))
 
+(defun %normalize-room-target (place target)
+  "Normalize natural-language spot names like \"bulletin board\" or \"the coffee table\"
+to canonical spot ids (\"bulletin_board\", \"coffee_table\") when they match a spot
+in PLACE; otherwise return TARGET unchanged so person names still match (v3-u6g.1)."
+  (when (stringp target)
+    (let* ((trimmed (string-trim '(#\Space #\Tab) target))
+           (low (string-downcase trimmed))
+           (bare (if (and (> (length low) 4) (string= "the " low :end2 4))
+                     (string-trim '(#\Space #\Tab) (subseq low 4))
+                     low))
+           (underscored (substitute #\_ #\Space (substitute #\_ #\- bare))))
+      (cond
+        ((%spot-coords place trimmed) trimmed)
+        ((%spot-coords place underscored) underscored)
+        (t trimmed)))))
+
 (defun %face-target (kernel target)
   "Turn her body to face TARGET (a present member or a spot in her room), kept
 in body_state so everyone in the room sees the turn. Returns (values text
@@ -92,6 +108,7 @@ turned-p)."
   (multiple-value-bind (b state err) (%live-room-snapshot kernel)
     (declare (ignore err))
     (let* ((place (or (obj-get b "place") "home"))
+           (target (or (%normalize-room-target place target) target))
            (sx (or (obj-get b "x") 0d0))
            (sz (or (obj-get b "z") 0d0))
            (present (and (hash-table-p state) (obj-get state "present")))
@@ -335,7 +352,7 @@ line so the vision model has grounded identities and distances alongside pixels.
                                           zone dist
                                           (or (obj-get item "label") (obj-get item "id") "object")))))))
       (when parts
-        (format nil "In this view (the room's own map, not your eyes): ~{~a~^; ~}." parts)))))
+        (format nil "In this view (the room's own map, not your eyes): [fact_class=geometry+pose, authority=place:map] ~{~a~^; ~}." parts)))))
 
 (defun %look-bulletin-pins-line (kernel toward in-view)
   "When looking at or seeing the bulletin_board, return a compact data block of
@@ -354,36 +371,39 @@ live pin_ids and captions so the agent can call examine_pin directly."
                                       (board-text-p it)))
                                 items))))
       (when saw-board
-        (let* ((snap (ignore-errors (%live-room-snapshot kernel :fetch-room t)))
-               (room (and (listp snap) (getf snap :room)))
-               (pins (and (hash-table-p room) (obj-get room "pins"))))
-          (when (and (listp pins) pins)
-            (let ((summary (format nil "snapshot-text: ~d pin~:p (~{~a~^; ~})"
-                                   (length pins)
-                                   (mapcar (lambda (pin)
-                                             (format nil "~a: ~a"
-                                                     (or (obj-get pin "pin_id") "?")
-                                                     (let ((c (or (obj-get pin "caption") "")))
-                                                       (if (> (length c) 45) (concatenate 'string (subseq c 0 45) "…") c))))
-                                           (subseq pins 0 (min 4 (length pins)))))))
-              (ignore-errors
-                (observe-spatial-landmark kernel
-                                          :place +shared-room-place+
-                                          :landmark-id "bulletin_board"
-                                          :label "bulletin_board"
-                                          :kind "board"
-                                          :stability "dynamic"
-                                          :source "self:look"
-                                          :summary summary)))
-            (with-output-to-string (o)
-              (write-line "Pins on the bulletin board (live at this look; use examine_pin with pin_id to read/inspect):" o)
-              (dolist (pin pins)
-                (when (hash-table-p pin)
-                  (format o "- pin_id=~a [~a] from ~a: ~s~%"
-                          (or (obj-get pin "pin_id") "?")
-                          (or (obj-get pin "kind") "note")
-                          (or (obj-get pin "name") "someone")
-                          (or (obj-get pin "caption") "")))))))))))
+        (multiple-value-bind (body room err)
+            (ignore-errors (%live-room-snapshot kernel :fetch-room t))
+          (declare (ignore body err))
+          (let ((pins (and (hash-table-p room) (obj-get room "pins"))))
+            (when (and (listp pins) pins)
+              (let ((summary (format nil "snapshot-text: ~d pin~:p (~{~a~^; ~})"
+                                     (length pins)
+                                     (mapcar (lambda (pin)
+                                               (format nil "~a: ~a"
+                                                       (or (obj-get pin "pin_id") "?")
+                                                       (let ((c (or (obj-get pin "caption") "")))
+                                                         (if (> (length c) 45) (concatenate 'string (subseq c 0 45) "…") c))))
+                                             (subseq pins 0 (min 4 (length pins)))))))
+                (ignore-errors
+                  (observe-spatial-landmark kernel
+                                            :place +shared-room-place+
+                                            :landmark-id "bulletin_board"
+                                            :label "bulletin_board"
+                                            :kind "board"
+                                            :stability "dynamic"
+                                            :source "self:look"
+                                            :fact-class "contents"
+                                            :authority "self:look"
+                                            :summary summary)))
+              (with-output-to-string (o)
+                (write-line "Pins on the bulletin board [fact_class=contents, authority=room:pins] (live at this look; use examine_pin with pin_id to read/inspect):" o)
+                (dolist (pin pins)
+                  (when (hash-table-p pin)
+                    (format o "- pin_id=~a [~a] from ~a: ~s~%"
+                            (or (obj-get pin "pin_id") "?")
+                            (or (obj-get pin "kind") "note")
+                            (or (obj-get pin "name") "someone")
+                            (or (obj-get pin "caption") ""))))))))))))
 
 (define-tool "look"
   :description "Look around the shared room through your own eyes: one picture from where you stand, of what is really there now (the board and its photos, the Christmas tree, the window with the weather and the time of day, the radio, whoever is here). Give at to turn toward something first: bulletin_board, christmas_tree, window, radio, worktable, coffee_table, couch, bookshelf, doorway, or the name of someone present. To turn by a specific angle before looking, call face(turn='left'|'right', degrees=30) first. It is a glance: the picture is in front of you for this thought and then fades, unless you keep it."
@@ -394,7 +414,8 @@ live pin_ids and captions so the agent can call examine_pin directly."
                    "required" '())
   :run (lambda (kernel thought-id args)
          (or (%require-in-shared-room kernel)
-             (let ((at (let ((s (string-trim '(#\Space #\Tab) (or (obj-get args "at") "")))) (and (plusp (length s)) s))))
+             (let* ((raw-at (let ((s (string-trim '(#\Space #\Tab) (or (obj-get args "at") "")))) (and (plusp (length s)) s)))
+                    (at (and raw-at (%normalize-room-target +shared-room-place+ raw-at))))
                ;; Turn for real first, so the room sees her look (the operator, 2026-11-29:
                ;; she said she saw the board while facing away from it).
                (when at (ignore-errors (%face-target kernel at)))
@@ -413,7 +434,7 @@ live pin_ids and captions so the agent can call examine_pin directly."
                         (if id
                             (progn
                               (%resolve-room-questions kernel)
-                              (format nil "You look~@[ toward the ~a~]. What you see is in front of you at your next step: the room as it is now, from where you stand (a glance, not archived).~@[~%~a~]~@[~%~a~]~@[~%(You asked to look at ~a, but it is not something in the room you can turn toward, so this is what is in front of you.)~]"
+                              (format nil "You look~@[ toward the ~a~]. What you see is in front of you at your next step: the room as it is now, from where you stand (a glance, not archived) [fact_class=contents, authority=self:look].~@[~%~a~]~@[~%~a~]~@[~%(You asked to look at ~a, but it is not something in the room you can turn toward, so this is what is in front of you.)~]"
                                       toward in-view-line pins-line (and at (not toward) at)))
                             "You looked, but the picture could not be kept in view.")))))))))
 

@@ -73,6 +73,7 @@
    #:filter-private-wearing #:public-body-state
    ;; semantic spatial map (spatial-map.lisp, bead v3-u6g) & embodied agency (embodied.lisp, v3-uoe)
    #:observe-spatial-landmark #:spatial-landmarks-in #:spatial-known-places
+   #:spatial-fact-class-authority
    #:render-facing-view #:render-place-memory #:render-place-recall
    #:embodied-tick
    ;; shared room perception & tools (space.lisp, Phase D / v3-baw.4.5)

@@ -63,7 +63,9 @@ function settle(stage, steps) {
 function renderLook(stage, member, at) {
   const entry = stage.avatars.get(member);
   if (!entry || !entry.vrm) throw new Error('her body is not loaded');
-  let target = TARGETS[at] || null;
+  const normAt = String(at || '').trim().toLowerCase().replace(/^the\s+/, '').replace(/[\s-]+/g, '_');
+  let target = TARGETS[normAt] || TARGETS[at] || null;
+  const matchedAt = TARGETS[normAt] ? normAt : (TARGETS[at] ? at : '');
   if (!target && at) {
     for (const [id, other] of stage.avatars) {
       const name = String(other.name || '').toLowerCase();
@@ -83,7 +85,7 @@ function renderLook(stage, member, at) {
   }
   const res = stage.firstPersonLook ? stage.firstPersonLook(member) : { jpeg: stage.firstPersonView(member), inView: [] };
   if (!res || !res.jpeg) throw new Error('nothing rendered');
-  return { jpeg: res.jpeg, lookedAt: target ? at : '', inView: res.inView || [] };
+  return { jpeg: res.jpeg, lookedAt: target ? (matchedAt || at) : '', inView: res.inView || [] };
 }
 
 async function post(token, extra, body) {
