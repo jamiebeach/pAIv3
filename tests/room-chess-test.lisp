@@ -246,4 +246,15 @@
         (is (search "not a proposal of yours" (refused (lambda () (chess k "p-aria" "withdraw" "game_id" id2))))
             "an accepted game is played or resigned, not withdrawn")))))
 
+(deftest a-move-or-look-in-a-live-game-says-what-was-joined
+  ;; A game joined before joins reached the list (12-13) gets there on its next touch.
+  (with-board (k heard)
+    (let ((id (start-game k "look")))
+      (let ((j (obj-get (chess k "p-aria" "move" "game_id" id "move" "e4") "joined")))
+        (is (equal (format nil "game ~a" id) (obj-get j "link")))
+        (is (equal "Angel" (obj-get j "next"))))
+      (is (equal (format nil "game ~a" id) (obj-get (obj-get (chess k "p-angel" "look" "game_id" id) "joined") "link")))
+      (chess k "p-angel" "resign" "game_id" id)
+      (is (not (hash-table-p (obj-get (chess k "p-angel" "look" "game_id" id) "joined"))) "a finished game is joined by no one"))))
+
 (run-suite "room-chess")

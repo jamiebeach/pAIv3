@@ -169,7 +169,7 @@ a wrong or missing id is refused with the ids that are hers."
 by link, read through the board from then on."
   (obj "what" (format nil "a game of chess with ~a" (%name kernel other))
        "part" "play it through to the end"
-       "link" (format nil "game ~a" id) "where" where "next" next))
+       "link" (format nil "game ~a" id) "where" where "next" (or next :null)))
 
 (defun %answer (kernel member args accept)
   (let ((g (%my-game kernel member (obj-get args "game_id"))))
@@ -232,7 +232,10 @@ by link, read through the board from then on."
                         "none yet")
                     (and (getf g :draw) (not (equal (getf g :draw) member)) (%name kernel (getf g :draw)))
                     (%seen-line kernel g member))
-            "fen" (obj-get p "fen"))))
+            "fen" (obj-get p "fen")
+            "joined" (if (member (getf g :status) '("playing" "adjourned") :test #'equal)
+                         (%joined (getf g :id) (%other g member) "in play" nil kernel)
+                         :null))))
 
 (defun %playing (kernel member args)
   (let ((g (%my-game kernel member (obj-get args "game_id"))))
@@ -264,10 +267,13 @@ by link, read through the board from then on."
                            (format nil ". The game is over: ~a (~a)." (obj-get over "result") (obj-get over "termination"))
                            (format nil ". Your move~:[~;; you are in check~]." (eq t (obj-get r "check")))))
                "move")
-        (%reply (format nil "Played ~a~a" said
-                        (if (hash-table-p over)
-                            (format nil ". The game is over: ~a (~a)." (obj-get over "result") (obj-get over "termination"))
-                            ".")))))))
+        (apply #'%reply (format nil "Played ~a~a" said
+                                (if (hash-table-p over)
+                                    (format nil ". The game is over: ~a (~a)." (obj-get over "result") (obj-get over "termination"))
+                                    "."))
+               (unless (hash-table-p over)
+                 (list "joined" (%joined (getf g :id) (%other g member) (format nil "you played ~a" said)
+                                         (%name kernel (%other g member)) kernel))))))))
 
 (defun %offer-draw (kernel member args)
   (let ((g (%playing kernel member args)))

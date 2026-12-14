@@ -163,7 +163,7 @@ hold, have on the list, or have let go. Returns the scene.open event id."
             ;; (Angel, 12-13: a joined game, then the summary's own line for it).
             (unless (or (already-held-p line held)
                         (and (getf p :link)
-                             (sql-value (kernel-db kernel) "SELECT item_id FROM middle_items WHERE state='open' AND link=?1 LIMIT 1" (getf p :link))))
+                             (sql-value (kernel-db kernel) "SELECT item_id FROM middle_items WHERE state IN ('open','released') AND link=?1 LIMIT 1" (getf p :link))))
               (incf added)
               (push line held)
               (append! kernel "middle.added"
@@ -393,13 +393,15 @@ thought exists."
 
 (defun hold-joined (kernel reply)
   "Put what REPLY says she joined on her list, unless an open row already
-carries its link. The line telling her it is there, or NIL."
+or let-go row carries its link. The line telling her it is now there, or NIL."
   (let* ((j (and (hash-table-p reply) (obj-get reply "joined")))
          (field (lambda (k) (let ((v (and (hash-table-p j) (obj-get j k))))
                               (and (stringp v) (plusp (length (string-trim " " v))) (string-trim " " v)))))
          (link (funcall field "link")) (what (funcall field "what")))
-    (when (and link what)
-      (unless (sql-value (kernel-db kernel) "SELECT item_id FROM middle_items WHERE state='open' AND link=?1 LIMIT 1" link)
+    ;; Already held, or let go with a reason (kept, so not handed back): nothing to add or say.
+    (when (and link what
+               (not (sql-value (kernel-db kernel) "SELECT item_id FROM middle_items WHERE state IN ('open','released') AND link=?1 LIMIT 1" link)))
+      (progn
         (append! kernel "middle.added"
                  (let ((a (obj "item_id" (%new-item-id) "what" what
                                "my_part" (or (funcall field "part") "see it through")

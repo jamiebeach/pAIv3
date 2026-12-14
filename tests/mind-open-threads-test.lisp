@@ -254,4 +254,21 @@
       (is (= 1 (sql-value (kernel-db k) "SELECT count(*) FROM middle_items WHERE link='testgame g8'"))
           "same link, different words: one row"))))
 
+(deftest a-thing-let-go-is-not-handed-back-by-its-link
+  ;; Angel, Aria and Specter, 12-13: let_go promises it stays gone; the link
+  ;; keeps that promise where wording can't.
+  (with-clock
+    (with-temp-kernel (k)
+      (pai-v3.mind::register-middle-link-reader "testgame" (lambda (k id) (declare (ignore k id)) (values nil nil)))
+      (pai-v3.mind::hold-joined k (obj "joined" (obj "what" "a game of chess with Angel" "link" "testgame g9")))
+      (let ((id (sql-value (kernel-db k) "SELECT item_id FROM middle_items WHERE link='testgame g9'")))
+        (append! k "middle.changed" (obj "item_id" id "state" "released" "reason" "not mine any more")))
+      (is (null (pai-v3.mind::hold-joined k (obj "joined" (obj "what" "chess, Angel" "link" "testgame g9"))))
+          "a later touch says nothing and adds nothing")
+      (pai-v3.mind::record-open-threads
+       k "room:commons" 1
+       (list "That board game we left || my part: play on || link: testgame g9"))
+      (is (= 1 (sql-value (kernel-db k) "SELECT count(*) FROM middle_items WHERE link='testgame g9'")))
+      (is (equal "released" (sql-value (kernel-db k) "SELECT state FROM middle_items WHERE link='testgame g9'"))))))
+
 (run-suite "mind-open-threads")
