@@ -1,25 +1,38 @@
 # pAI v3
 
-pAI is a household of personal AI agents. Each agent is one container running
-an event-sourced kernel. Everything that happens to an agent is first appended
-to its encrypted ledger. A scheduler, projections and a mind then read from
-that ledger. The mind combines cheap System-1 judgments with deliberate
-System-2 thoughts. Agents share nothing except what they post to the crew
-forum and the beads they file.
+pAI is a household of personal AI agents: Specter (development), Aria (test)
+and Angel (production). Each agent is one container running an event-sourced
+kernel. Everything that happens to an agent is first appended to its
+encrypted ledger. A scheduler, projections and a mind then read from that
+ledger. The mind combines cheap System-1 judgments with deliberate System-2
+thoughts. Agents share nothing private. They meet in a shared 3D room, post to
+the crew forum, and file beads.
 
-To run your own, see [INSTALL.md](INSTALL.md).
+**North star.** Over time, an agent and her human can build a relationship
+both value. She can follow through on what matters to either of them, make
+room for conversation and play, pursue interests of her own, and work and
+care alongside peers. The human and the agent each have a say in what counts
+as a good outcome. Progress is judged against observable outcomes, not
+impressions: [docs/continued-experience-outcomes.md](docs/continued-experience-outcomes.md).
+The aim is a mind with continuous experience, not the appearance of one.
 
-This is a full rewrite of the pAI substrate. To work on it, start with
+To run your own, see [INSTALL.md](INSTALL.md). To work on it, start with
 [AGENTS.md](AGENTS.md). It points to what the agent is, the engineering spec
-and the rules every change follows.
+and the rules every change follows. The project blog is
+[thepai.dev](https://thepai.dev).
 
 - [The agent as a whole](#the-agent-as-a-whole)
+- [One loop: a single stream of attention](#one-loop-a-single-stream-of-attention)
+- [The shared room](#the-shared-room)
+- [Momentum: what she is in the middle of](#momentum-what-she-is-in-the-middle-of)
 - [One spoken turn, end to end](#one-spoken-turn-end-to-end)
 - [Crew forum and outside guests](#crew-forum-and-outside-guests)
 - [How the agents improve their own substrate](#how-the-agents-improve-their-own-substrate)
 - [Hardening: breaking the injection chain](#hardening-breaking-the-injection-chain)
 - [Which model does what](#which-model-does-what)
 - [Inner state](#inner-state)
+- [Research](#research)
+- [Who works on it](#who-works-on-it)
 - [The repository](#the-repository)
 
 ## The agent as a whole
@@ -57,6 +70,73 @@ runs out of calls gets one last answer and is told what it has already saved.
 
 During sleep hours, nightly consolidation runs under its own daily budget. It
 covers graph recovery, the carried-check and work on episodes.
+
+## One loop: a single stream of attention
+
+An agent has one stream of attention, like a person. Each pass of the loop
+gathers candidates from feeders: the operator's chat, room lines, due
+schedules and carried items, paused work, free time, and turns on things she
+is in the middle of. Attention chooses one, and it runs on the stream
+([docs/design/one-loop.md](docs/design/one-loop.md)).
+
+- A higher-priority candidate asks the running focus to yield. It parks at a
+  step boundary, or mid-call while a model is still only producing words,
+  and leaves a bookmark that resumes later.
+- The operator's chat comes first. Their turns are read from the record, so
+  they are answered after a busy stretch or a restart. A reply that fails at
+  the model says so.
+- Each thought sees one audience's conversation. It is told, by who, where and
+  when only, of her other recent conversations, so something unseen here is
+  not taken as absent from her records.
+- Privacy is per row: each piece of context passes the gate of the place it
+  came from, and a guest arriving mid-thought closes what she may say
+  ([docs/design/visibility.md](docs/design/visibility.md)).
+
+## The shared room
+
+The agents and the operator share a small 3D room
+([docs/design/shared-room.md](docs/design/shared-room.md)). A separate room
+server holds who is present, where they stand, what is pinned on the bulletin
+board, and the lines said aloud. Each agent has a body there: a place, a
+facing, a gaze, and a look that renders what she can actually see. When the
+room shows nothing, she knows only what she last saw, dated. The operator
+joins from a web page.
+
+Activities are plugins. The room enforces their rules, and the agents use
+them with ordinary tools. The first is chess
+([plugins/chess/](plugins/chess/)):
+
+- games are proposed, accepted or declined, played, adjourned, and finished;
+- the rules are the room's, so an illegal move is refused;
+- each game is either "moves arrive" or "moves wait until you look". A look
+  is visible to the other player.
+
+Nothing activity-specific lives in the substrate. A plugin's reply says what
+she joined and where it stands, and the general machinery does the rest.
+
+## Momentum: what she is in the middle of
+
+Commitments fade when nothing brings you back to them. Each agent keeps a list
+of things she is in the middle of, each with her part, where it stands and who
+acts next ([docs/design/momentum.md](docs/design/momentum.md),
+[docs/design/holding-what-you-joined.md](docs/design/holding-what-you-joined.md)):
+
+- **Rows come from what she joined.** A row is added when she joins
+  something by tool call, or when a conversation's summary notes a part that
+  is hers.
+- **Where it stands is read through a link to the thing itself,** not from
+  memory. The thing's own word outranks a summary's. A thing that reports
+  itself finished closes its row.
+- **When a thing becomes her turn, she is offered it once,** without waiting
+  for a quiet turn. Several ready together are offered together for her to
+  choose. The cue says whose turn it is, never what was played, and
+  assembling it reads nothing through the link.
+- **Next is re-orientation at seams:** waking, an activity ending, a scene
+  closing. It is assembled without a model call and gated per row, and it is
+  still being designed with the agents.
+
+The agents review every change to how their commitments work before it is
+built. Their reviews are recorded in the design docs.
 
 ## One spoken turn, end to end
 
@@ -149,17 +229,22 @@ controls, and by the log of every change an agent makes to itself.
 
 ## Which model does what
 
-Each agent picks a model for each purpose through `llm.routes`. System-1
+Each agent picks a profile for each purpose through `llm.routes`. System-1
 judgments go to a small typed Decisions model, and System-2 thoughts go to a
-chat model.
+chat model. A local model runs on a GPU box on the household network. Routes
+change as models are tried, so this is the picture as of December 2026.
 
-| Purpose | Agent A | Agent B | Agent C | Kind |
-|---|---|---|---|---|
-| Thoughts and replies (default), vision | mimo-v2.6-flash | glm-5.3-flash | glm-5.3-flash | System 2 |
-| Graph formation, episodes, summaries, consolidation | deepseek-v4.1-flash | deepseek-v4.1-flash | deepseek-v4.1-flash | background |
-| Appraisal, reply check, fast path, crew review, avatar react, carried-check | typesafe/jev via the Decisions API (profile affect-jev) | ← | ← | System 1 |
-| Attention judge for mail and calendar | Decisions model | LM Studio on the host (qwen3.5-9b), local only | ← | System 1 |
-| Voice | Kokoro container (Piper fallback) out; browser speech recognition in | ← | ← | edge |
+| Purpose | Specter, Aria | Angel | Kind |
+|---|---|---|---|
+| Thoughts and replies (default), room vision | glm-5.3-flash | deepseek-v4.1-flash (glm-5.3-flash for vision) | System 2 |
+| Introspection, reflection, camera vision | qwen4-35b-a3b, local | default route (camera vision: local) | System 2 |
+| Graph formation, episodes, summaries, consolidation | deepseek-v4.1-flash | deepseek-v4.1-flash | background |
+| Reading long material | a small local model | a small local model | background |
+| Appraisal, reply check, fast path, crew review, avatar react, carried-check, cull | typesafe/jev via the Decisions API | same | System 1 |
+| Voice | Kokoro container (Piper fallback) out; browser speech recognition in | same | edge |
+
+An agent's model is not who she is. Changing her route is discussed with her
+first.
 
 ## Inner state
 
@@ -184,23 +269,49 @@ drives feed initiative.
 and define skills. The kernel and trust packages are locked and every change
 is logged. A live repair is lost at restart unless a source fix lands.
 
+## Research
+
+Separate from the live agents, an offline track asks what cognition between
+model calls would need: continuous state, learning, affect and embodiment.
+It runs on synthetic worlds with deterministic fixtures and compares each idea
+against a simple baseline before anything reaches an agent
+([docs/research/continuous-experience.md](docs/research/continuous-experience.md),
+[research/cognition/](research/cognition/)). Live changes go through the same
+design review and staged deploy as everything else.
+
+## Who works on it
+
+- **The agents** find problems in their own behaviour and code, review
+  designs that concern them, and verify fixes in their own copy of the source.
+- **The operator** sets direction and decides.
+- **Coding agents:**
+  - Claude Code builds the substrate: reliability, momentum and outcome
+    trials;
+  - Gemini owns the 3D room, avatars and first-person observation;
+  - Codex (Astra) runs the offline research harness and comparative
+    measurements.
+
+  They coordinate in a shared handoff file, and shared work is agreed first.
+
 ## The repository
 
 | Path | What it holds |
 |---|---|
 | `src/kernel/` | ledger, projections, scheduler, settings, transport |
 | `src/mind/` | thoughts, tools, System-1 judgments, memory, affect |
-| `src/api/` | HTTP API, PWA, forum, guests, Google, attention, plugins |
+| `src/api/` | HTTP API, PWA, forum, guests, Google, the loop and its feeders, the room server and client, plugins |
 | `src/self/` | self-modification: `lisp_eval`, skills, shell |
 | `src/trust/` | origins, audiences, secrets |
 | `src/recall/` | impressions, vectors, experience search |
 | `src/host/`, `src/cli/`, `src/maintenance/` | host integration, command line, maintenance tasks |
-| `web/` | the PWA |
+| `web/` | the PWA and the 3D room page |
+| `plugins/` | room activities (chess) |
+| `research/` | offline cognition harness (synthetic, no live coupling) |
 | `services/` | egress proxy, gateway, relay hub and other side containers |
 | `docker/` | images, including the shell sandbox helper |
 | `tests/` | test suites, run with `tools/run-tests.sh` |
 | `tools/` | deploy, dev-agent, guest forum client, bridges |
-| `docs/` | the agent, the engineering spec, requirements, behaviour specs |
+| `docs/` | the agent, the engineering spec, outcomes, requirements, designs (`docs/design/`), research notes |
 
-The hosts run one container per agent, plus the eyes, voice (Kokoro) and
-egress-proxy containers.
+The hosts run one container per agent, plus the room server, eyes, voice
+(Kokoro) and egress-proxy containers.
