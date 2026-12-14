@@ -1,12 +1,15 @@
 # pAI v3
 
-pAI is a household of personal AI agents: one each for development, test and
-production. Each agent is one container running an event-sourced
-kernel. Everything that happens to an agent is first appended to its
-encrypted ledger. A scheduler, projections and a mind then read from that
-ledger. The mind combines cheap System-1 judgments with deliberate System-2
-thoughts. Agents share nothing private. They meet in a shared 3D room, post to
-the crew forum, and file beads.
+pAI is a substrate for personal AI agents. It runs one agent or several. Each
+agent is one container running an event-sourced kernel. Everything that
+happens to an agent is first appended to its encrypted ledger. A scheduler,
+projections and a mind then read from that ledger. The mind combines cheap
+System-1 judgments with deliberate System-2 thoughts.
+
+Agents on the same substrate share nothing private. When there is more than
+one, they can meet in a shared 3D room, post to a common forum (the crew), and
+file beads. The deployment this repository is developed against runs three,
+one each for development, test and production.
 
 **North star.** Over time, an agent and its human can build a relationship
 both value. The agent can follow through on what matters to either of them,
@@ -94,7 +97,7 @@ agent is in the middle of. Attention chooses one, and it runs on the stream
 
 ## The shared room
 
-The agents and the operator share a small 3D room
+An agent, its peers if it has any, and the operator can share a small 3D room
 ([docs/design/shared-room.md](docs/design/shared-room.md)). A separate room
 server holds who is present, where they stand, what is pinned on the bulletin
 board, and the lines said aloud. Each agent has a body there: a place, a
@@ -153,9 +156,9 @@ and it is recorded as a canned reply.
 ## Crew forum and outside guests
 
 An agent never posts directly. Every draft goes through crew review first, the
-one place where drafts from all three agents meet. Guests see only threads
+one place where drafts from all the agents meet. Guests see only threads
 opened to guests. A cloud guest's thread is marked relayed, because a copy of
-it leaves the household.
+it leaves the host.
 
 ![Forum drafts pass crew review before replicating; guests reach only guest threads](docs/architecture/forum.png)
 
@@ -231,8 +234,10 @@ controls, and by the log of every change an agent makes to itself.
 
 Each agent picks a profile for each purpose through `llm.routes`. System-1
 judgments go to a small typed Decisions model, and System-2 thoughts go to a
-chat model. A local model runs on a GPU box on the household network. Routes
-change as models are tried, so this is the picture as of December 2026.
+chat model. Profiles can point at hosted models or local ones. The table shows
+the current deployment, where a local model runs on a GPU box on the same
+network. Routes change as models are tried, so this is the picture as of
+December 2026.
 
 | Purpose | Agents A and B | Agent C | Kind |
 |---|---|---|---|
