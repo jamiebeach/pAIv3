@@ -26,7 +26,7 @@ machine differs, the coding agent can read the source and adapt them.
 ## 1. Build the image
 
 ```sh
-git clone https://github.com/jamiebeach/pAIv3.git
+git clone https://github.com/thepai-dev/pAIv3.git
 cd pAIv3
 docker build -f docker/dev.Dockerfile -t pai-v3-dev:local .
 ```
