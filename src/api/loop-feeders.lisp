@@ -168,6 +168,45 @@ never answered)."
                                                   :source-event-id tid))))))))))
 
 ;;; ---------------------------------------------------------------------------
+;;; 2b. Your turn, from your list (pri 40: never cuts in)
+;;; ---------------------------------------------------------------------------
+;;; A row whose turn became hers, as the thing itself reported it, is offered
+;;; once, without waiting for a quiet turn (the operator and the crew, 12-14:
+;;; hours between moves in a game she proposed). Several ready are offered
+;;; together and she chooses; no call ranks them. Turn only, never content: a
+;;; game's position is read on her own look.
+
+(define-setting "middle.turn_cue"
+  :type :boolean :default t :group "Continuity"
+  :description "Offer a thing on her list once when it becomes her turn, rather than waiting for a quiet turn.")
+
+(pai-v3.mind:define-focus-policy "list-turn"
+  :priority 40
+  :concurrency-group "quiet:think"
+  :max-concurrent 1
+  :settle-cooldown-s 30
+  :context-recipe "private-cognition"
+  :preemption-policy :allow)
+
+(pai-v3.mind:define-candidate-source "list-turn" (kernel now)
+  (when (and (loop-owns-p kernel "quiet") (eq t (setting kernel "middle.turn_cue")))
+    (let ((cues (pai-v3.mind:turn-cues-pending kernel)))
+      (when cues
+        (list (pai-v3.mind:make-focus-candidate
+               :id (format nil "turn:~{~a~^,~}" (mapcar (lambda (c) (getf c :turned)) cues))
+               :policy-ref "list-turn"
+               :priority 40
+               :salience 0.80d0
+               :submitted-at (or (ignore-errors (parse-iso8601 (getf (first cues) :since))) now)
+               :audience-ref "operator"
+               :evidence-refs (mapcar (lambda (c) (getf c :item-id)) cues)
+               :execute-fn (lambda (k cand)
+                             (declare (ignore cand))
+                             ;; Read again: one taken up meanwhile is not offered.
+                             (let ((still (pai-v3.mind:turn-cues-pending k)))
+                               (when still (pai-v3.mind:offer-turns k still))))))))))
+
+;;; ---------------------------------------------------------------------------
 ;;; 3. Quiet-Time / Docket / Concerns / Free-Time (durable feeder, pri 40)
 ;;; ---------------------------------------------------------------------------
 

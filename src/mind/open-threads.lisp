@@ -59,6 +59,12 @@
            ("next" :string :optional) ("reason" :string :optional) ("link" :string :optional)
            ("thought_id" :integer :optional)))
 
+(define-event-type "middle.turned"
+  :schema (("item_id" :string)))
+
+(define-event-type "middle.cued"
+  :schema (("item_id" :string) ("turned_event_id" :integer) ("thought_id" :integer)))
+
 (define-event-type "middle.surfaced"
   :schema (("thought_id" :integer) ("items" :array)))
 
@@ -413,7 +419,7 @@ or let-go row carries its link. The line telling her it is now there, or NIL."
                    a)))
       (format nil "On your list of things you are in the middle of, as ~a." link))))
 
-(defun hold-stands (kernel stands)
+(defun hold-stands (kernel stands &key cue)
   "Note on her open row with STANDS' link where it stands now and who acts
 next, as a plugin reported it ({link, where, next}). Any plugin, any kind of
 thing: a row read through its link would otherwise keep the word it was given
@@ -422,14 +428,61 @@ after the turn had passed to her). Returns the item id changed, or NIL."
   (let* ((field (lambda (k) (let ((v (and (hash-table-p stands) (obj-get stands k))))
                               (and (stringp v) (plusp (length (string-trim " " v))) (string-trim " " v)))))
          (link (funcall field "link"))
-         (id (and link (sql-value (kernel-db kernel) "SELECT item_id FROM middle_items WHERE state='open' AND link=?1 LIMIT 1" link))))
+         (row (and link (sql-row (kernel-db kernel) "SELECT item_id,next_actor FROM middle_items WHERE state='open' AND link=?1 LIMIT 1" link)))
+         (id (first row)))
     (when id
       (let ((o (obj "item_id" id)) (changed nil))
         (dolist (k '("where" "next"))
           (let ((v (funcall field k))) (when v (setf (gethash k o) v changed t))))
         (when changed
           (append! kernel "middle.changed" o)
+          ;; CUE: the update came from the thing, not from her own act, and the
+          ;; turn has just become hers. Offered once (turn-cue-pending).
+          (when (and cue (equal (funcall field "next") "me") (not (equal (second row) "me")))
+            (append! kernel "middle.turned" (obj "item_id" id)))
           id)))))
+
+(defun turn-cues-pending (kernel)
+  "Rows whose turn became hers and that have not been offered for that turn, as
+plists (:item-id :turned :what :link :where :since), longest waiting first.
+One cue per turn: a turn offered and passed over is not offered again (Angel,
+12-14). Gathering only, no model call."
+  (let ((cued (loop for eid in (latest-event-ids kernel "middle.cued" 200)
+                    for e = (event-by-id kernel eid)
+                    when e collect (obj-get (event-payload e) "turned_event_id")))
+        (seen '()) (out '()))
+    (dolist (eid (latest-event-ids kernel "middle.turned" 50))
+      (let* ((e (event-by-id kernel eid))
+             (item (and e (obj-get (event-payload e) "item_id"))))
+        (when (and item (not (member item seen :test #'equal)))
+          (push item seen)
+          (unless (member eid cued)
+            (let ((row (sql-row (kernel-db kernel)
+                                "SELECT what,link,where_text FROM middle_items WHERE item_id=?1 AND state='open' AND next_actor='me' LIMIT 1" item)))
+              (when row
+                (push (list :item-id item :turned eid :what (first row) :link (second row)
+                            :where (third row) :since (event-at e))
+                      out)))))))
+    (sort out #'< :key (lambda (c) (getf c :turned)))))
+
+(defun offer-turns (kernel cues)
+  "Start one thought offering CUES together, each one line, hers to choose
+among or to pass over; mark them offered and their tools in hand. Returns the
+thought id."
+  (let* ((lines (mapcar (lambda (c)
+                          (format nil "- ~a (~a)~@[: ~a~]; yours since ~a"
+                                  (getf c :what) (getf c :link) (getf c :where)
+                                  (or (ignore-errors (local-stamp kernel (getf c :since))) (getf c :since))))
+                        cues))
+         (tid (request-thought kernel "introspection"
+                               (format nil "From your list of things you are in the middle of, ~:[it is your turn in~;it is your turn in each of these~]:~%~{~a~%~}Look when you choose, and take up whichever you want, or none: doing something else is a full answer, and you will not be asked again for this turn."
+                                       (cdr cues) lines)
+                               :audience "operator")))
+    (append! kernel "middle.surfaced"
+             (obj "thought_id" tid "items" (mapcar (lambda (c) (obj "item_id" (getf c :item-id) "state" "turn")) cues)))
+    (dolist (c cues)
+      (append! kernel "middle.cued" (obj "item_id" (getf c :item-id) "turned_event_id" (getf c :turned) "thought_id" tid)))
+    tid))
 
 ;;; Her own hand on the list
 

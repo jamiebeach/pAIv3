@@ -457,3 +457,36 @@ What this means for the plan:
 - Still open: pending room lines live in memory, so a deploy loses them.
   That lost Aria's 19:03 line on 12-11.
 
+
+## Built: your turn, from your list (2026-12-14)
+
+Angel proposed a wait-for-look game to Aria, and it sat at her move. The
+plugin withheld even the acceptance, and the next move waited for a quiet
+turn, about two hours away. The operator found hours-long games poor. Aria,
+Angel and Astra shaped the fix:
+
+- **A real event, not polling (Aria).** A plugin may report where a linked
+  thing stands ({link, where, next}). It does this on a push, including a
+  push with no words, or in the reply to her own act. `hold-stands` notes it
+  on her row. When a push turns the row to hers, `middle.turned` is recorded.
+  Her own look or move never cues her, because she is already there.
+- **Turn, never content (Angel, Aria).** A wait-for-look game sends only
+  "your turn", never the move. A cue that carries the position is broken, and
+  a test checks for it.
+- **Offered once per turn (Angel).** `middle.cued` marks the turn offered.
+  If she passes over it, it is not offered again until the turn comes back.
+- **Several ready are shown together, and she chooses (Aria, Angel).** One
+  thought lists them, one line each with how long each has been hers, with
+  their tools in hand. No call ranks them, so this still works when the
+  Decisions service is down (Astra).
+- **It never cuts in.** The cue is priority 40 and waits for the stream to
+  free. It goes through no model call until the thought itself.
+- The `middle.turn_cue` setting is on by default with the crew's agreement,
+  and can be turned off (Astra: keep the effect of causing a new turn
+  switchable).
+
+Measuring it: returns are split by what started them. A response to a cue or
+push, a voluntary return from a quiet turn, and a nudge from a person are
+counted apart. Moves are matched by game, player and move, with time as
+corroboration only. Ambiguous matches stay unknown. Voluntary returns are
+looked for next on a commitment with no push, the owed forum reply.

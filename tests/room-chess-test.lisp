@@ -63,9 +63,17 @@
           "said for her list too, in the substrate's general shape")
       (setf heard '())
       (chess k "p-aria" "move" "game_id" id "move" "e4")
+      ;; Whose turn it is, and nothing of the move (Aria, Angel, 12-14).
+      (is (= 1 (length heard)))
+      (is (equal "p-angel" (car (first heard))))
+      (is (equal "" (obj-get (cdr (first heard)) "text")) "no words")
+      (is (equal "me" (obj-get (obj-get (obj-get (cdr (first heard)) "detail") "stands") "next")) "only that it is her turn")
+      (is (not (search "e4" (json-encode (cdr (first heard))))) "and never the move")
+      (setf heard '())
       (chess k "p-angel" "move" "game_id" id "move" "e5")
+      (setf heard '())
       (chess k "p-aria" "offer_draw" "game_id" id)
-      (is (null heard) "moves and offers wait until the player looks")
+      (is (null heard) "offers wait until the player looks")
       (is (search "Aria offers a draw" (chess-text k "p-angel" "look" "game_id" id)) "a look shows the offer"))))
 
 (deftest a-perceive-game-sends-each-act-once-tagged

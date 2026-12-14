@@ -294,7 +294,14 @@ crew), so its source tier is household."
   (let ((plugin (%clip (let ((v (obj-get parsed "plugin"))) (and (stringp v) v)) 40))
         (tag (%clip (let ((v (obj-get parsed "tag"))) (and (stringp v) v)) 40))
         (text (%clip (let ((v (obj-get parsed "text"))) (and (stringp v) v)) 600)))
-    (when (zerop (length text)) (%room-refuse "Nothing was said."))
+    ;; A push with no words, only where a thing stands: her list notes it, and
+    ;; when the turn became hers it is offered once. Nothing else happens.
+    (when (zerop (length text))
+      (let ((detail (obj-get parsed "detail")))
+        (unless (and (hash-table-p detail) (hash-table-p (obj-get detail "stands")))
+          (%room-refuse "Nothing was said."))
+        (pai-v3.mind::hold-stands kernel (obj-get detail "stands") :cue t)
+        (return-from %room-plugin-heard (obj "status" "noted"))))
     (let* ((ev (append! kernel "room.plugin.heard" (obj "plugin" plugin "tag" tag "text" text)))
            (reason (format nil "From the shared room's ~a: ~a" plugin text))
            (detail (obj-get parsed "detail")))

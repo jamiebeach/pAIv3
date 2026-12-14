@@ -289,4 +289,36 @@
       (is (= 1 (sql-value (kernel-db k) "SELECT count(*) FROM middle_items")) "still one row")
       (is (null (pai-v3.mind::hold-stands k (obj "link" "testgame nope" "next" "me"))) "no row, nothing noted"))))
 
+(deftest a-turn-that-becomes-hers-is-offered-once
+  ;; The operator and the crew, 12-14: a game she proposed sat for hours at her
+  ;; move. Offered once per turn, several together, with no model call.
+  (with-clock
+    (with-temp-kernel (k)
+      (pai-v3.mind::register-middle-link-reader "testgame" (lambda (k id) (declare (ignore k id)) (values nil nil)))
+      (let ((*thought-provider* (make-provider-profile :name "none" :base-url "http://none" :model "m"
+                                                       :transport (lambda (&rest a) (declare (ignore a)) (error "no model call")))))
+        (dolist (g '("g1" "g2"))
+          (pai-v3.mind::hold-joined k (obj "joined" (obj "what" (format nil "game ~a" g) "link" (format nil "testgame ~a" g) "next" "Angel"))))
+        ;; Her own act saying it is her turn (a look) is no cue: she is already there.
+        (pai-v3.mind::hold-stands k (obj "link" "testgame g1" "next" "me"))
+        (is (null (turn-cues-pending k)) "her own look offers nothing")
+        (pai-v3.mind::hold-stands k (obj "link" "testgame g1" "next" "Angel"))
+        (pai-v3.mind::hold-stands k (obj "link" "testgame g1" "next" "me") :cue t)
+        (pai-v3.mind::hold-stands k (obj "link" "testgame g2" "next" "me") :cue t)
+        (pai-v3.mind::hold-stands k (obj "link" "testgame g2" "where" "still in play" "next" "me") :cue t)
+        (let ((cues (turn-cues-pending k)))
+          (is (equal '("testgame g1" "testgame g2") (mapcar (lambda (c) (getf c :link)) cues)) "both, longest waiting first")
+          (let* ((tid (offer-turns k cues))
+                 (reason (sql-value (kernel-db k) "SELECT reason FROM thoughts WHERE id=?1" tid)))
+            (is (and (search "testgame g1" reason) (search "testgame g2" reason)) "together, for her to choose")
+            (is (search "doing something else is a full answer" reason))
+            (is (= 2 (sql-value (kernel-db k) "SELECT count(*) FROM middle_items WHERE shown_thought=?1" tid)) "in hand")))
+        (is (null (turn-cues-pending k)) "never offered again for the same turn")
+        ;; Her move, then the other's: a new turn, offered once more.
+        (pai-v3.mind::hold-stands k (obj "link" "testgame g1" "next" "Angel"))
+        (pai-v3.mind::hold-stands k (obj "link" "testgame g1" "next" "me") :cue t)
+        (is (equal '("testgame g1") (mapcar (lambda (c) (getf c :link)) (turn-cues-pending k))) "the next turn is a new cue")
+        (is (= 0 (or (sql-value (kernel-db k) "SELECT count(*) FROM pai_events WHERE event_type='provider.call.failed'") 0))
+            "no model was asked")))))
+
 (run-suite "mind-open-threads")

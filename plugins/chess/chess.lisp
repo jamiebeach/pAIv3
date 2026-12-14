@@ -278,6 +278,11 @@ by link, read through the board from then on."
              (n (length (obj-get r "history")))
              (said (format nil "~d.~:[~;..~]~a" (ceiling n 2) (evenp n) (obj-get r "san"))))
         (when (hash-table-p over) (%finish kernel g (obj-get over "result") (obj-get over "termination") member))
+        ;; A game whose moves wait for a look still says whose turn it is, with
+        ;; no words and nothing of the move: the position is hers to read (Aria,
+        ;; Angel, 12-14).
+        (unless (or (hash-table-p over) (equal (getf g :arrivals) "perceive"))
+          (%push kernel (%other g member) "" "turn" (getf g :id) "in play" "me"))
         (%tell kernel g (%other g member)
                (format nil "Game ~a: ~a played ~a~a" (getf g :id) (%name kernel member) said
                        (if (hash-table-p over)
