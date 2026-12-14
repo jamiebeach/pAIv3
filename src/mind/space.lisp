@@ -888,6 +888,20 @@ never writes the ledger or calls a model."
         (%safe-room-call *room-say-fn* kernel text :answering answering)
         (%safe-room-call *room-say-fn* kernel text))))
 
+(defparameter *following-herself-seconds* 300
+  "How recent her own last line must be for a thought of her own to hold its speech.")
+
+(defun %following-herself-p (kernel thought)
+  "True when THOUGHT is not a reply and her own line is the newest in its room,
+said within *following-herself-seconds*."
+  (and thought (not (equal (getf thought :origin) "responding"))
+       (let ((last (sql-row (kernel-db kernel)
+                            "SELECT kind,at FROM working_dialogue WHERE audience=?1 ORDER BY event_id DESC LIMIT 1"
+                            (if (room-audience-p (getf thought :audience)) (getf thought :audience) +shared-room-audience+))))
+         (and last (equal (first last) "reply")
+              (< (- (now) (or (ignore-errors (parse-iso8601 (second last))) 0))
+                 *following-herself-seconds*)))))
+
 (defun %floor-taken-p (res)
   (and (hash-table-p res) (equal "floor-taken" (obj-get res "status"))))
 
@@ -908,6 +922,15 @@ records reply.delivered under the room audience."
       ;; Already said with say_in_room: the final text is its wrap-up, not more
       ;; speech (Specter said the same thing twice in one thought, 2026-11-28).
       ((%said-in-room-p kernel tid) "concluded")
+      ;; A thought of her own (not a reply) that would speak right after her own
+      ;; line, with no one else speaking since, is following herself (Specter,
+      ;; 12-13: a paused thought resumed one second after the room reply it gave
+      ;; way to had answered the operator, read its own context rather than the
+      ;; room's, and answered him again).
+      ((%following-herself-p kernel thought)
+       (%record-quiet-decision kernel tid (getf thought :audience) "stayed-quiet"
+                               "my own line is the room's latest; nothing new to answer" nil)
+       "stayed-quiet")
       ;; Structured silence sentinel [[SILENT: reason]] (bead v3-tbj):
       ((first struct-silent)
        (let ((why (second struct-silent)))

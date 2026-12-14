@@ -770,4 +770,25 @@
           "something new is not")
       (is (not (pai-v3.mind::room-echo-p k +shared-room-audience+ "Good, the right fix.")) "a short reply is never judged"))))
 
+(deftest a-thought-of-her-own-does-not-follow-her-own-line
+  ;; Specter, 12-13: a paused thought resumed a second after the room reply
+  ;; that preempted it had answered the operator, and answered him again.
+  (with-temp-kernel (k)
+    (set-body-pose k :place +shared-room-place+ :spot "centre" :activity "idle" :posture "standing" :gaze "aside")
+    (let* ((spoken '())
+           (*room-state-fn* (lambda (kk) (declare (ignore kk)) (%synthetic-room-state :operator-present t)))
+           (*room-say-fn* (lambda (kk text &key answering) (declare (ignore kk answering)) (push text spoken)
+                            (obj "status" "said" "heard_by" (list "beta"))))
+           (reply (thought-row k (request-thought k "responding" "Sam spoke to you in the shared room."
+                                                  :audience +shared-room-audience+ :channel "room")))
+           (resumed (request-thought k "introspection" "Resuming paused focus.")))
+      (is (equal "replied" (deliver-room-speech k reply "It was restored, and it still writes.")))
+      (is (search "Not said" (%invoke k resumed "say_in_room" (obj "text" "Not quite, Sam: it was restored in 2007."))))
+      (is (equal '("It was restored, and it still writes.") spoken) "said once")
+      (receive-turn k :channel "room" :audience +shared-room-audience+ :speaker "Sam" :text "And the cams?"
+                      :origin (obj "principal_type" "peer" "said_by" "operator"))
+      (is (search "Said in the shared room"
+                  (%invoke k (request-thought k "introspection" "Free time.") "say_in_room" (obj "text" "Seven of them, all original.")))
+          "once someone else has spoken, a thought of her own may speak"))))
+
 (run-suite "mind-space")

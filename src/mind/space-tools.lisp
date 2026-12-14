@@ -483,6 +483,10 @@ live pin_ids and captions so the agent can call examine_pin directly."
                  ((and (integerp most) (plusp most) (> (length text) most))
                   (format nil "Not said: that is too long for one turn in the room (~d characters; ~d at most). Say it in a few sentences, the one thing that matters most." (length text) most))
                  ((%quiet-narration text) "Not said: to stay quiet, call stay_quiet instead of saying so.")
+                 ((%following-herself-p kernel (and thought-id (thought-row kernel thought-id)))
+                  (%record-quiet-decision kernel thought-id +shared-room-audience+ "stayed-quiet"
+                                          "my own line is the room's latest; nothing new to answer" nil)
+                  "Not said: your own line is the newest in the room and no one has spoken since, so whatever was asked there has been answered already. Speak again once someone else has.")
                  (t
                    (multiple-value-bind (res err) (%say-to-room kernel (and thought-id (thought-row kernel thought-id)) text)
                      (cond
