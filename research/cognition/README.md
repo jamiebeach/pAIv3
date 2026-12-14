@@ -13,6 +13,28 @@ Each run streams a canonical trace to `trace.jsonl`. The versioned `result.json`
 
 Startup begins at module entry after interpreter launch. CPU covers execution and trace/result I/O after setup. A CPU reading below timer resolution is null. Decision p95 is nearest rank over three samples, useful only for plumbing checks. State bytes are peak serialized policy state including a newline. Peak RSS covers the entire Python process, including the evaluator. Unsupported measurements are null. No live services, real agents or language models participate.
 
+## Event replay
+
+Run `python -S -m research.cognition.replay --seed 7 --silence 86400` to stream
+the test schedule. Seeds shuffle insertion order. The canonical order is time,
+event priority (see ORDER), sequence or goal revision, then value. A source
+sequence identifies one measurement. Recovery carries a source watermark
+so delayed observations from an outage cannot restore clearance. Cancellation
+ends the whole journey. Movement consumes the last clearance.
+
+Replay.checkpoint() returns versioned JSON with only state and outstanding
+events. Save it as UTF-8 and use `--resume PATH` to stream the suffix.
+The replay trace includes fixture truth for debugging. Never give the
+schedule or checkpoint to a policy. This finite test clock advances between
+events and does no work during a gap. Production heartbeat.lisp reports gaps
+and situation-tick reads them. This exercise simulates the effect of missing
+observations without running either production component.
+
+With 60 and 86,400 seconds of silence the pending queue peaks at 22 events
+in both cases. Its canonical JSON takes 1,147 and 1,177 bytes respectively
+(longer timestamps). This measures serialized size. The queue shrinks as
+events run. Tests compare replay across all boundaries and fresh processes.
+
 ## Standalone reference runs
 
 Captured separately under Python 3.12.10 on 2026-12-14. Reproduce with `python docs/research/experience_probe.py` and `python docs/research/maze_probe.py`. See [research note](../../docs/research/continuous-experience.md) for assumptions and limitations.
