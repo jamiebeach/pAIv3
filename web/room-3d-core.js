@@ -245,26 +245,116 @@ export function pushFifoToast(queue = [], item = {}, maxItems = 2, maxChars = 12
 /**
  * Compute an on-demand first-person eye camera pose from an avatar's head world
  * position, body facing, and clamped head glance yaw (Embodied Senses Slice 2).
+ *
+ * When OTHERHEADS ([{ id, x, y, z }, ...]) are supplied, prevents close-range
+ * clipping into a nearby avatar's head/hair mesh (v3-3lk):
+ *   1. Pulls the forward eye offset back from +0.12m toward -0.08m (staying
+ *      inside ROOM_WALLS) so close neighbors (~0.45-0.55m) stay cleanly framed
+ *      outside the near plane without hiding them.
+ *   2. Raises near clip to 0.12m during the look frame.
+ *   3. Returns hideMemberIds for any peer still within 0.32m of the camera
+ *      origin (overlapping head volume) so the frame never renders from inside
+ *      a skull/eyeball mesh.
  */
-export function computeFirstPersonEyeCamera(headPos = { x: 0, y: 1.5, z: 0 }, facingRad = 0, glanceYawRad = 0) {
+export function computeFirstPersonEyeCamera(
+  headPos = { x: 0, y: 1.5, z: 0 },
+  facingRad = 0,
+  glanceYawRad = 0,
+  otherHeads = [],
+) {
   const angle = (facingRad || 0) + (glanceYawRad || 0);
   const fx = Math.sin(angle);
   const fz = Math.cos(angle);
+  const hx = headPos.x || 0;
   const eyeY = (headPos.y || 1.5) + 0.05;
+  const hz = headPos.z || 0;
+
+  const nominalOffset = 0.12;
+  const minOffset = -0.08;
+  const minClearance = 0.45;
+  const clipHideDist = 0.32;
+  const wallMargin = 0.08;
+
+  const insideWalls = (px, pz) => {
+    for (const wall of Object.values(ROOM_WALLS)) {
+      const side = (px - wall.point.x) * wall.normal.x + (pz - wall.point.z) * wall.normal.z;
+      if (side < wallMargin) return false;
+    }
+    return true;
+  };
+
+  let offset = nominalOffset;
+  const peers = Array.isArray(otherHeads) ? otherHeads : [];
+  if (peers.length > 0) {
+    // Check if any peer head is closer than minClearance to the nominal camera.
+    let needPullback = false;
+    for (const p of peers) {
+      if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) continue;
+      const py = Number.isFinite(p.y) ? p.y : eyeY;
+      const dNom = Math.hypot((hx + fx * nominalOffset) - p.x, eyeY - py, (hz + fz * nominalOffset) - p.z);
+      if (dNom < minClearance) {
+        needPullback = true;
+        break;
+      }
+    }
+    if (needPullback) {
+      // Sample from nominalOffset back to minOffset to find the forward-most
+      // offset that achieves minClearance (or maximizes minimum peer distance)
+      // while remaining inside room walls.
+      let bestOffset = nominalOffset;
+      let bestMinDist = -1;
+      for (let i = 0; i <= 20; i += 1) {
+        const cand = nominalOffset - (nominalOffset - minOffset) * (i / 20);
+        const cx = hx + fx * cand;
+        const cz = hz + fz * cand;
+        if (cand < nominalOffset && !insideWalls(cx, cz)) continue;
+        let minD = Infinity;
+        for (const p of peers) {
+          if (!p || !Number.isFinite(p.x) || !Number.isFinite(p.z)) continue;
+          const py = Number.isFinite(p.y) ? p.y : eyeY;
+          const d = Math.hypot(cx - p.x, eyeY - py, cz - p.z);
+          if (d < minD) minD = d;
+        }
+        if (minD >= minClearance) {
+          bestOffset = cand;
+          bestMinDist = minD;
+          break;
+        }
+        if (minD > bestMinDist) {
+          bestMinDist = minD;
+          bestOffset = cand;
+        }
+      }
+      offset = bestOffset;
+    }
+  }
+
+  const camX = hx + fx * offset;
+  const camZ = hz + fz * offset;
+  const hideMemberIds = [];
+  for (const p of peers) {
+    if (!p || !p.id || !Number.isFinite(p.x) || !Number.isFinite(p.z)) continue;
+    const py = Number.isFinite(p.y) ? p.y : eyeY;
+    const d = Math.hypot(camX - p.x, eyeY - py, camZ - p.z);
+    if (d < clipHideDist) hideMemberIds.push(p.id);
+  }
+
   return {
     position: {
-      x: (headPos.x || 0) + fx * 0.12,
+      x: camX,
       y: eyeY,
-      z: (headPos.z || 0) + fz * 0.12,
+      z: camZ,
     },
     target: {
-      x: (headPos.x || 0) + fx * 2.5,
+      x: hx + fx * 2.5,
       y: eyeY - 0.08,
-      z: (headPos.z || 0) + fz * 2.5,
+      z: hz + fz * 2.5,
     },
     fov: 66,
+    near: 0.12,
     width: 800,
     height: 600,
+    hideMemberIds,
   };
 }
 

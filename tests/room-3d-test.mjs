@@ -208,6 +208,42 @@ test('computeFirstPersonEyeCamera places eye camera ahead of head along facing +
   assert.ok(eye.position.x > -1.6, 'eye sits slightly forward along +X');
   assert.ok(eye.target.x > eye.position.x + 2.0, 'eye looks straight out across the room');
   assert.equal(eye.fov, 66);
+  assert.equal(eye.near, 0.12);
+  assert.deepEqual(eye.hideMemberIds, []);
+});
+
+test('computeFirstPersonEyeCamera prevents close-range clipping into nearby avatar heads (v3-3lk)', () => {
+  // Peer standing 0.50m ahead along +Z (close neighbor at bulletin board / couch):
+  // camera pulls back from +0.12m to preserve >=0.45m clearance without hiding the peer.
+  const close = computeFirstPersonEyeCamera(
+    { x: 0, y: 1.5, z: 0 },
+    0,
+    0,
+    [{ id: 'angel', x: 0, y: 1.55, z: 0.50 }],
+  );
+  const dClose = Math.hypot(close.position.x - 0, close.position.y - 1.55, close.position.z - 0.50);
+  assert.ok(dClose >= 0.45 - 1e-6, `camera should keep >=0.45m clearance, got ${dClose.toFixed(3)}m`);
+  assert.ok(close.position.z < 0.12, 'camera pulled back from nominal +0.12m forward offset');
+  assert.deepEqual(close.hideMemberIds, [], '0.50m neighbor stays visible once cleared');
+
+  // Overlapping peer 0.18m away: even pulled back to -0.08m, camera is still <0.32m from peer head,
+  // so peer is listed in hideMemberIds to avoid rendering from inside their head mesh.
+  const overlap = computeFirstPersonEyeCamera(
+    { x: 0, y: 1.5, z: 0 },
+    0,
+    0,
+    [{ id: 'angel', x: 0, y: 1.55, z: 0.18 }],
+  );
+  assert.deepEqual(overlap.hideMemberIds, ['angel']);
+
+  // Pulling back near the north wall (z = -2.2) must never cross behind the wall.
+  const wallBound = computeFirstPersonEyeCamera(
+    { x: -0.95, y: 1.5, z: -2.10 },
+    0,
+    0,
+    [{ id: 'aria', x: -0.95, y: 1.55, z: -1.60 }],
+  );
+  assert.ok(wallBound.position.z >= -2.12, `camera stayed inside north wall (z=${wallBound.position.z})`);
 });
 
 test('computeRoomAtmosphere maps time-of-day, lamp, and weather into 3D lighting palette', () => {

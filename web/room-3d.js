@@ -1482,15 +1482,28 @@ export class RoomStage {
     if (head) head.getWorldPosition(_tmpV);
     else _tmpV.set(entry.vrm.scene.position.x, entry.vrm.scene.position.y + 1.5, entry.vrm.scene.position.z);
 
-    const spec = computeFirstPersonEyeCamera(_tmpV, entry.vrm.scene.rotation.y, entry.headGlanceYaw || 0);
+    const otherHeads = [];
+    const peerPos = new THREE.Vector3();
+    for (const [id, other] of this.avatars) {
+      if (id === memberId || !other || !other.vrm) continue;
+      other.vrm.scene.updateMatrixWorld(true);
+      const oHead = other.vrm.humanoid && other.vrm.humanoid.getNormalizedBoneNode('head');
+      if (oHead) oHead.getWorldPosition(peerPos);
+      else peerPos.set(other.vrm.scene.position.x, other.vrm.scene.position.y + 1.5, other.vrm.scene.position.z);
+      otherHeads.push({ id, x: peerPos.x, y: peerPos.y + 0.05, z: peerPos.z });
+    }
+
+    const spec = computeFirstPersonEyeCamera(_tmpV, entry.vrm.scene.rotation.y, entry.headGlanceYaw || 0, otherHeads);
     const saved = {
       pos: this.camera.position.clone(),
       target: this.controls.target.clone(),
       aspect: this.camera.aspect,
       fov: this.camera.fov,
+      near: this.camera.near,
       size: this.renderer.getSize(new THREE.Vector2()),
       vrmVis: entry.vrm.scene.visible,
       garmentVis: [],
+      peerVis: [],
     };
     try {
       entry.vrm.scene.visible = false;
@@ -1500,9 +1513,22 @@ export class RoomStage {
           o.visible = false;
         }
       }
+      for (const hideId of spec.hideMemberIds || []) {
+        const peer = this.avatars.get(hideId);
+        if (!peer || !peer.vrm) continue;
+        saved.peerVis.push([peer.vrm.scene, peer.vrm.scene.visible]);
+        peer.vrm.scene.visible = false;
+        for (const rec of peer.loadedGarments.values()) {
+          for (const o of rec.objs || []) {
+            saved.peerVis.push([o, o.visible]);
+            o.visible = false;
+          }
+        }
+      }
       this.renderer.setSize(spec.width, spec.height, false);
       this.camera.aspect = spec.width / spec.height;
       this.camera.fov = spec.fov;
+      this.camera.near = spec.near || 0.12;
       this.camera.updateProjectionMatrix();
       this.camera.position.set(spec.position.x, spec.position.y, spec.position.z);
       this.camera.lookAt(spec.target.x, spec.target.y, spec.target.z);
@@ -1513,9 +1539,11 @@ export class RoomStage {
     } finally {
       entry.vrm.scene.visible = saved.vrmVis;
       for (const [o, vis] of saved.garmentVis) o.visible = vis;
+      for (const [o, vis] of saved.peerVis) o.visible = vis;
       this.renderer.setSize(saved.size.x, saved.size.y, false);
       this.camera.aspect = saved.aspect;
       this.camera.fov = saved.fov;
+      this.camera.near = saved.near;
       this.camera.updateProjectionMatrix();
       this.camera.position.copy(saved.pos);
       this.controls.target.copy(saved.target);
