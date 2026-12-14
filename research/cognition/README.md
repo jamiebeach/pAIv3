@@ -35,6 +35,34 @@ in both cases. Its canonical JSON takes 1,147 and 1,177 bytes respectively
 (longer timestamps). This measures serialized size. The queue shrinks as
 events run. Tests compare replay across all boundaries and fresh processes.
 
+## One-room observations
+
+Run `python -S -m research.cognition.room` twice, adding `--changed` on the
+second run. Add `--profile` separately to measure 1,000 adapter calls on a
+fixed view. This excludes rendering, motion, serialization and model time.
+
+The fixture uses the couch spot for the observer and three visual landmarks
+from web/room-3d-core.js. Horizontal bearings use atan2(dx, dz), with positive
+turns toward +X from +Z. The 33 degree half-angle is a test choice. It is
+independent of the 50 degree in-front sector for mapped landmarks in
+src/mind/spatial-map.lisp. Only an explicit unobstructed look updates
+dynamic contents. No global coordinates are part of a reading.
+
+| Tick | Evidence |
+| --- | --- |
+| 0 | The notebook is visible on the table. |
+| 1–2 | Turn toward the board. Only the evaluator knows whether the notebook was removed. |
+| 3 | Turn back. A disc occludes the table while the door remains visible. |
+| 4–5 | The camera fails, then recovers without a new look. |
+| 6 | A new look distinguishes the two histories. |
+| 7 | A requested 0.8 m step toward the door is blocked. |
+
+This is a scripted horizontal projection. It omits camera pitch, actual
+meshes, avatar dimensions and continuous physics. A blocked step has no
+partial travel. The disagreement flag uses a synthetic heading difference
+above five degrees. The paired runs exercise the observation boundary and
+dated memory, without demonstrating learned reasoning or route planning.
+
 ## Standalone reference runs
 
 Captured separately under Python 3.12.10 on 2026-12-14. Reproduce with `python docs/research/experience_probe.py` and `python docs/research/maze_probe.py`. See [research note](../../docs/research/continuous-experience.md) for assumptions and limitations.
