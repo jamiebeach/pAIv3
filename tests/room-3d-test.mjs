@@ -30,6 +30,13 @@ import {
   classifyAvatarTouchPart,
   diffRenderedStates,
   isAvatarThinking,
+  WORLD_ROOMS,
+  WORLD_PORTALS,
+  getRoomSpec,
+  roomForPoint,
+  isPortalTraversable,
+  isPortalSightOpen,
+  makeCrossingReceipt,
 } from '../web/room-3d-core.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -516,4 +523,60 @@ test('v3-k0o floor-plan invariant: every non-seat spot clears padded obstacles a
     checked += 1;
   }
   assert.ok(checked >= 8, `checked ${checked} commons spots against body.lisp`);
+});
+
+test('multi-room Slice 1: declarative Commons parity, walk/sight separation, portal axes, and crossing receipts', () => {
+  const commons = getRoomSpec('commons');
+  assert.ok(commons && commons.id === 'commons');
+  assert.equal(commons.spots, COMMONS_SPOTS);
+  assert.equal(commons.obstacles, ROOM_OBSTACLES);
+  assert.equal(commons.landmarks, ROOM_LANDMARKS);
+  assert.equal(WORLD_ROOMS.commons, commons);
+  assert.deepEqual(WORLD_PORTALS, []);
+  assert.equal(roomForPoint(0, 0), 'commons');
+  assert.equal(roomForPoint(9.0, 9.0), null);
+
+  // Low furniture blocks walking without blocking eye-height sight; tall fixtures block both.
+  const table = ROOM_OBSTACLES.find((o) => o.id === 'worktable');
+  const shelf = ROOM_OBSTACLES.find((o) => o.id === 'bookshelf');
+  assert.equal(table.blocksWalk, true);
+  assert.equal(table.blocksSight, false);
+  assert.equal(shelf.blocksWalk, true);
+  assert.equal(shelf.blocksSight, true);
+
+  // Portal aperture, access permission, width, and physical obstruction are independent.
+  const openLowBlocked = {
+    id: 'door_commons_hall', fromRoom: 'commons', toRoom: 'hallway',
+    width: 0.9, aperture: 'open', access: 'shared', obstructedWalk: true, obstructedSight: false,
+  };
+  assert.equal(isPortalTraversable(openLowBlocked), false, 'low obstacle blocks walking');
+  assert.equal(isPortalSightOpen(openLowBlocked), true, 'open door with low obstacle stays sight-open');
+
+  const closedDoor = { id: 'd2', aperture: 'closed', access: 'shared', width: 0.9 };
+  assert.equal(isPortalTraversable(closedDoor), false);
+  assert.equal(isPortalSightOpen(closedDoor), false);
+
+  const knockDoor = { id: 'd3', aperture: 'open', access: 'knock_required', width: 0.9 };
+  assert.equal(isPortalTraversable(knockDoor, { authorized: false }), false);
+  assert.equal(isPortalTraversable(knockDoor, { authorized: true }), true);
+
+  const narrowDoor = { id: 'd4', aperture: 'open', access: 'shared', width: 0.35 };
+  assert.equal(isPortalTraversable(narrowDoor, { bodyWidth: 0.48 }), false, 'narrow gap rejects 0.48m body');
+
+  // Crossing receipt separates command, measured displacement, and confirmed resulting place.
+  const crossed = makeCrossingReceipt({
+    actId: 'act-1', fromPlace: 'commons', poseRev: 4,
+    requestedM: 0.8, actualM: 0.8, blocked: false,
+    observedAt: '2026-12-14T20:00:00Z', confirmedPlace: 'hallway',
+  });
+  assert.equal(crossed.crossed, true);
+  assert.equal(crossed.confirmedPlace, 'hallway');
+
+  const blocked = makeCrossingReceipt({
+    actId: 'act-2', fromPlace: 'commons', poseRev: 5,
+    requestedM: 0.8, actualM: 0.101, blocked: true,
+    observedAt: '2026-12-14T20:00:05Z', confirmedPlace: 'commons',
+  });
+  assert.equal(blocked.crossed, false);
+  assert.equal(blocked.actualM, 0.101);
 });

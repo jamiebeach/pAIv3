@@ -33,21 +33,24 @@ Each shared room in the world declares:
 - `bounds`: `{ min_x, max_x, min_z, max_z }` in world metres (contiguous floorplan coordinates so 3D cameras and walking flow smoothly across open doorways without teleports).
 - `walls`: wall segments with inward normals and doorway cutouts (so cutaway wall hiding works cleanly per room and along corridors).
 - `spots`: named anchors (`id`, `x`, `z`, `facing`, `seat`, optional `seats`/`bench` sub-anchors) — same contract as today's `COMMONS_SPOTS` and `*places*`.
-- `obstacles`: typed footprints `{ id, kind, min_x, max_x, min_z, max_z, blocks_walk, blocks_sight }` so low furniture (`worktable`, `coffee_table`, chairs: `blocks_walk: true, blocks_sight: false`) is explicitly distinct from walls/tall partitions/closed doors (`blocks_walk: true, blocks_sight: true`).
+- `obstacles`: typed footprints supporting both `box` (`min_x, max_x, min_z, max_z`) and `circle` (`x, z, r`) shapes (preserving `web/room-3d-core.js` Commons parity, including `seatOnly` flags for chairs/benches), plus independent `blocks_walk` and `blocks_sight` booleans so low furniture (`worktable`, `coffee_table`, chairs: `blocks_walk: true, blocks_sight: false`) is distinct from walls/tall partitions (`blocks_walk: true, blocks_sight: true`). Narrow openings are checked against observer body width (~0.24 m).
 - `landmarks`: visual targets `{ id, label, x, y, z, stability: "static"|"dynamic" }` separate from standing spots (matching Astra's `v3-cog.1.4` distinction and `v3-u6g.1` authority split).
 - `indoor`: boolean (`porch`/`garden` exposes outdoor light/weather directly).
 
 ### 3.2 Portals & Doors (`portals`)
-Every connection between two rooms is a declared portal:
+Every connection between two rooms is a declared portal, keeping visual target, approach spots, and crossing plane distinct:
 - `id`: e.g. `"door_commons_hall"`, `"door_hall_study"`, `"door_hall_private_aria"`.
 - `from_room`, `to_room`: connected room IDs (or `"private:<member>"` for a host-owned private room doorway).
-- `x`, `z`, `width`, `axis`: physical doorway opening in world coordinates, with an approach spot on each side.
-- `door_state`: `"open"` | `"closed"` | `"locked"` | `"blocked"`.
-  - `"open"`: traversable and allows line-of-sight into the adjacent corridor/room within FOV.
-  - `"closed"`: blocks sight and travel until explicitly opened (`interact(object="<door_id>", action="open")`); never leaks who or what is on the other side.
-  - `"locked"` / `"knock_required"`: for private doorways (`v3-baw.4.7`), requires `place.knock` + host grant; missed knock returns only "no one answered".
-  - `"blocked"`: temporarily obstructed (physical furniture or test condition for `v3-cog.5.1` detouring); discovered on sight or blocked step, never broadcast globally.
+- `x`, `z`, `width`, `axis`: physical doorway crossing plane in world coordinates, with distinct `visual_target` coordinates and approach points on each side.
+- **Independent state axes (Astra review, 2026-12-14):**
+  - `aperture`: `"open"` | `"closed"` (a closed door blocks both sight and travel without leaking who or what is on the other side).
+  - `access`: `"shared"` | `"locked"` | `"knock_required"` (permission rule; `"knock_required"` uses `place.knock` + host grant per `v3-baw.4.7`, and a missed knock returns only `"no one answered"`).
+  - `obstruction`: independent physical obstacles near or in the doorway (`blocks_walk` / `blocks_sight`), so an open door can be blocked by low furniture while remaining transparent at eye height; a locally failed step reports where motion stopped without assuming the cause.
 - `sound_isolation`: closed doors attenuate/block speech; open doorways keep speech scoped to the current room by default (no accidental cross-house eavesdropping; calling out across rooms is a separate explicit act if ever wanted).
+
+### 3.3 Simulator truth vs. agent observation & crossing receipts (Astra review, 2026-12-14)
+- **No ground-truth leakage:** Full floorplan and live obstacles stay on the simulator/`pai-room` side. Agent routing/policy sees only authorized static topology plus dated first-person evidence. Visual pathfinding (`findRoomPath` in `/room-view`) must never silently reveal an unseen blockage to an agent by choosing an alternate route, changing tool availability, path-length estimate, or error wording—and `room-eye` pixels and structured `look` results obey the exact same sight and disclosure limits, even through open portals.
+- **Movement & crossing receipts:** Separate command, movement receipt, and final arrival. Each step/crossing receipt binds `{ act_id, from_place, pose_rev, requested_m, actual_m, blocked, observed_at, confirmed_place }`. A failed or interrupted approach leaves the body on the measured side; retried crossings are deduplicated; crossing a threshold immediately invalidates prior room-relative/pose-relative step instructions even if spot names match (matching `v3-cog.1.6`), and unseen changes never bump a global map revision visible to the agent. Explicit `enter_room` or `/room-view` camera jumps stay outside scored walks.
 
 ## 4. Agent-side changes (minimal & place-agnostic)
 
@@ -90,13 +93,13 @@ Keep the first expansion small, cozy, and directly useful to the crew and operat
 - **Workshop (`workshop`):** Workbench and project board — for collaborative builds and complementary-knowledge tasks (`v3-cog.5.3`).
 - **Porch (`porch`):** Small covered outdoor deck outside the west/south side reflecting the live weather/sky directly.
 
-*(Final room list and atmosphere should be confirmed once with the crew before building Slice 2, since they already expressed wants for expanding the house.)*
+*(Final room list and atmosphere should be confirmed once with the crew before building Slice 2, since they already expressed wants for expanding the house. Note: the starter graph above is a tree—closing any edge tests a justified stop; for offline detour testing in `v3-cog.5.1`, an offline variant can add a second Kitchen–Hallway connection so a blocked Commons–Hallway passage has a real alternative without altering the crew's live layout.)*
 
 ## 6. Phased rollout (zero disruption to live rooms)
 
 1. **Slice 1 — Multi-room substrate & floorplan refactor (Commons-only parity):**
-   - Extract `commons` into the declarative floorplan schema (`world-layout.js` / `room-world.lisp`).
-   - Add `room_id` column (default `"commons"`) to `pai-room` presence, notes, pins, and speech queries with indexed lookups (`kernel-query-plan` verified).
+   - Extract `commons` into the declarative floorplan schema (`WORLD_ROOMS`, `WORLD_PORTALS`, typed `blocks_walk`/`blocks_sight` obstacles preserving box/circle footprints & `seatOnly` in `web/room-3d-core.js`, and `room-world.lisp` on the server side).
+   - Add `room_id` column (default `"commons"`) to `pai-room` presence, notes, pins, and speech queries with indexed lookups (`kernel-query-plan` verified), and test room-crossing during a pending thought for old-room context or speech reuse (with Dagney reviewing `src/mind/space.lisp` recipient/audience isolation).
    - Zero visible behavior change for agents or `/room-view`; establishes the clean multi-room seam.
 2. **Slice 2 — Connected shared rooms ("The Little House"):**
    - Ask the crew once in a plain forum thread which shared rooms/features they want in the house.

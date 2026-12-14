@@ -1,29 +1,37 @@
 // Pure deterministic room-geometry & atomic outfit-swap logic (Phase D3, v3-baw.4.4).
 // Imported by web/room-3d.js in the browser and directly by Node unit tests.
 
-export const COMMONS_SPOTS = Object.freeze({
-  centre:    { x: 0.0,  z: -1.05, facing: 0.0,            radius: 0.45, seat: false },
-  // Table sits at (0, 0.4) width 1.35 x depth 0.78 with 4 exact chairs matching room-3d-scene.js.
-  worktable: {
-    x: 0.0, z: 0.4, facing: Math.PI, radius: 0.78, seat: true,
-    singleOffset: { x: 0.0, z: 0.78 },
-    seats: [
-      { x: 0.0,   z: 1.18,  facing: Math.PI },
-      { x: 0.0,   z: -0.38, facing: 0 },
-      { x: -0.88, z: 0.40,  facing: Math.PI / 2 },
-      { x: 0.88,  z: 0.40,  facing: -Math.PI / 2 },
-    ],
-  },
-  window:    { x: -1.4, z: 0.8,   facing: 1.1,            radius: 0.65, seat: false },
-  bookshelf: { x: 0.2,  z: -1.22, facing: Math.PI,        radius: 0.55, seat: false },
-  // Couch sits against west wall (backrest at x=-2.05, cushion x in [-2.1,-1.35], z in [-1.6,-0.1]):
-  // seated occupants sit along the linear bench at x=-1.60 facing +X (Math.PI/2) out into the room.
-  couch:          { x: -1.60,z: -0.85, facing: Math.PI / 2,    radius: 0.78, seat: true, bench: { axis: 'z', spacing: 0.50, maxSpan: 1.0 } },
-  coffee_table:   { x: -0.35,z: -1.00, facing: -Math.PI / 2,   radius: 0.50, seat: false },
-  bulletin_board: { x: -0.95,z: -1.78, facing: Math.PI,        radius: 0.45, seat: false },
-  christmas_tree: { x: 1.05, z: -0.78, facing: 2.43,           radius: 0.55, seat: false },
-  doorway:        { x: 1.6,  z: 1.2,   facing: -2.2,           radius: 0.65, seat: false },
-});
+import {
+  COMMONS_SPOTS,
+  ROOM_WALLS,
+  ROOM_LANDMARKS,
+  ROOM_OBSTACLES,
+  WORLD_ROOMS,
+  WORLD_PORTALS,
+  DEFAULT_WORLD,
+  getRoomSpec,
+  roomForPoint,
+  portalsForRoom,
+  isPortalTraversable,
+  isPortalSightOpen,
+  makeCrossingReceipt,
+} from './room-world.js';
+
+export {
+  COMMONS_SPOTS,
+  ROOM_WALLS,
+  ROOM_LANDMARKS,
+  ROOM_OBSTACLES,
+  WORLD_ROOMS,
+  WORLD_PORTALS,
+  DEFAULT_WORLD,
+  getRoomSpec,
+  roomForPoint,
+  portalsForRoom,
+  isPortalTraversable,
+  isPortalSightOpen,
+  makeCrossingReceipt,
+};
 
 /**
  * Compute deterministic, non-overlapping floor coordinates for MEMBERID at SPOTNAME
@@ -191,17 +199,6 @@ export function computeHeadGlanceYaw(selfPos, selfFacing = 0, targetPos = null, 
   const rel = Math.atan2(Math.sin(worldYaw - (selfFacing || 0)), Math.cos(worldYaw - (selfFacing || 0)));
   return Math.max(-maxYaw, Math.min(maxYaw, rel));
 }
-
-/**
- * Room enclosure walls with inward-pointing unit normals so any wall standing
- * between an observer camera and the room interior turns invisible automatically.
- */
-export const ROOM_WALLS = Object.freeze({
-  north: { point: { x: -0.125, z: -2.2 }, normal: { x: 0, z: 1 } },
-  south: { point: { x: -0.125, z: 2.6 },  normal: { x: 0, z: -1 } },
-  west:  { point: { x: -2.4,   z: 0.2 },  normal: { x: 1, z: 0 } },
-  east:  { point: { x: 2.15,   z: 0.2 },  normal: { x: -1, z: 0 } },
-});
 
 /**
  * Return true when WALL lies between the observer camera (CAMPOS) and the
@@ -653,18 +650,6 @@ export function stepFirstPersonMotion(state, keys, dt, speed = 1.45) {
 /**
  * Named 3D landmarks in the commons room for exact-3D frustum recognition ("in_view").
  */
-export const ROOM_LANDMARKS = Object.freeze([
-  { id: 'bulletin_board', label: 'bulletin board', x: -1.28, y: 1.55, z: -2.14 },
-  { id: 'window',         label: 'west window',    x: -2.35, y: 1.50, z: 0.60 },
-  { id: 'radio',          label: 'tabletop radio', x: 0.48,  y: 0.85, z: 0.22 },
-  { id: 'worktable',      label: 'worktable',      x: 0.0,   y: 0.75, z: 0.40 },
-  { id: 'coffee_table',   label: 'coffee table',   x: -0.95, y: 0.40, z: -0.85 },
-  { id: 'couch',          label: 'couch',          x: -1.72, y: 0.55, z: -0.85 },
-  { id: 'bookshelf',      label: 'bookshelf',      x: 0.20,  y: 1.10, z: -1.96 },
-  { id: 'doorway',        label: 'doorway',        x: 2.30,  y: 1.10, z: 1.20 },
-  { id: 'christmas_tree', label: 'Christmas tree', x: 1.78,  y: 1.15, z: -1.62 },
-]);
-
 /**
  * Classify horizontal NDC x (-1..+1) into a natural screen-space zone.
  */
@@ -697,26 +682,18 @@ export function describeRelativeOrientation(observerPos, targetPos, targetFacing
  * `seatOnly: true` obstacles (chairs, couch) are avoided by standing/walking
  * avatars so they never stand on top of a chair, while seated avatars may occupy them.
  */
-export const ROOM_OBSTACLES = Object.freeze([
-  { id: 'worktable',      shape: 'box',    x0: -0.78, x1: 0.78,  z0: -0.06, z1: 0.86,  seatOnly: false },
-  { id: 'coffee_table',   shape: 'box',    x0: -1.24, x1: -0.66, z0: -1.36, z1: -0.34, seatOnly: false },
-  { id: 'bookshelf',      shape: 'box',    x0: -0.60, x1: 1.00,  z0: -2.22, z1: -1.70, seatOnly: false },
-  { id: 'christmas_tree', shape: 'circle', x: 1.78,   z: -1.62,  r: 0.62,              seatOnly: false },
-  { id: 'couch',          shape: 'box',    x0: -2.22, x1: -1.30, z0: -1.64, z1: -0.06, seatOnly: true },
-  { id: 'chair_south',    shape: 'circle', x: 0.0,    z: 1.18,   r: 0.34,              seatOnly: true },
-  { id: 'chair_north',    shape: 'circle', x: 0.0,    z: -0.38,  r: 0.34,              seatOnly: true },
-  { id: 'chair_west',     shape: 'circle', x: -0.88,  z: 0.40,   r: 0.34,              seatOnly: true },
-  { id: 'chair_east',     shape: 'circle', x: 0.88,   z: 0.40,   r: 0.34,              seatOnly: true },
-]);
-
 /**
  * Push a floor point (x, z) out of any active furniture obstacle (with avatar radius pad).
  */
-export function resolveObstacleCollisions(x, z, { seated = false, pad = 0.24 } = {}) {
-  let nx = Math.max(-2.12, Math.min(2.12, Number.isFinite(x) ? x : 0));
-  let nz = Math.max(-1.88, Math.min(1.88, Number.isFinite(z) ? z : 0));
+export function resolveObstacleCollisions(x, z, { seated = false, pad = 0.24, roomId = 'commons', world = DEFAULT_WORLD } = {}) {
+  const room = getRoomSpec(roomId, world);
+  const wb = (room && room.walkBounds) || { minX: -2.12, maxX: 2.12, minZ: -1.88, maxZ: 1.88 };
+  const obstacles = (room && room.obstacles) || ROOM_OBSTACLES;
+  let nx = Math.max(wb.minX, Math.min(wb.maxX, Number.isFinite(x) ? x : 0));
+  let nz = Math.max(wb.minZ, Math.min(wb.maxZ, Number.isFinite(z) ? z : 0));
   for (let pass = 0; pass < 2; pass++) {
-    for (const obs of ROOM_OBSTACLES) {
+    for (const obs of obstacles) {
+      if (obs.blocksWalk === false) continue;
       if (seated && obs.seatOnly) continue;
       if (obs.shape === 'circle') {
         const dx = nx - obs.x;
@@ -740,8 +717,8 @@ export function resolveObstacleCollisions(x, z, { seated = false, pad = 0.24 } =
         }
       }
     }
-    nx = Math.max(-2.12, Math.min(2.12, nx));
-    nz = Math.max(-1.88, Math.min(1.88, nz));
+    nx = Math.max(wb.minX, Math.min(wb.maxX, nx));
+    nz = Math.max(wb.minZ, Math.min(wb.maxZ, nz));
   }
   return { x: nx, z: nz };
 }
