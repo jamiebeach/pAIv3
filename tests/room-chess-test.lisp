@@ -108,7 +108,10 @@
       (is (search "checkmate" (chess-text k "p-aria" "move" "game_id" id "move" "Qh4")))
       (is (search "0-1" (chess-text k "p-angel" "look" "game_id" id)))
       (is (refused (lambda () (chess k "p-angel" "move" "game_id" id "move" "a3"))) "a finished game takes no moves")
-      (is (search "no games" (chess-text k "p-aria" "games")) "a finished game leaves the list"))))
+      (let ((txt (chess-text k "p-aria" "games")))
+        (is (search "no games in play" txt) "a finished game leaves the list")
+        (is (search "Finished games leave this list" txt) "and the empty list says why, not as a loss")
+        (is (search "look with its id" txt) txt)))))
 
 (deftest adjourning-keeps-the-position-and-only-if-agreed
   (with-board (k heard)

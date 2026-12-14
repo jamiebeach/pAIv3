@@ -45,9 +45,9 @@
    ;; current-situation projection (situation.lisp, one-loop stage 2)
    #:make-empty-situation #:situation-fold #:situation-decay
    #:situation-ingest #:situation-tick #:situation-pending
-   #:situation-hearers #:situation-mark-taken #:situation-render
+   #:situation-hearers #:situation-mark-taken #:situation-taken-p #:situation-render
    ;; bus lookup (bus.lisp)
-   #:bus-publish #:bus-read #:bus-by-observation-id #:queue-loop-event #:lookup-loop-event #:drop-loop-event
+   #:bus-publish #:bus-read #:bus-by-observation-id #:world-epoch #:queue-loop-event #:lookup-loop-event #:drop-loop-event
    ;; declarative attention substrate (loop-attention.lisp, one-loop stage 2b)
    #:focus-policy #:make-focus-policy #:focus-policy-name #:register-focus-policy #:define-focus-policy #:find-focus-policy
    #:focus-candidate #:make-focus-candidate #:focus-candidate-id #:focus-candidate-policy-ref

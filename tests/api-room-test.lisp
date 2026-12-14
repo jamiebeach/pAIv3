@@ -1385,4 +1385,38 @@ for every signed call, which the stub answers."
           (is (equal "spot-spread" (obj-get b4 "pose_source")) "fresh join at window uses spot-spread")
           (is (= -1.4d0 (obj-get b4 "x"))))))))
 
+(deftest a-line-said-to-her-before-a-restart-is-still-answered
+  ;; 12-14: the situation's pending list starts empty in a new run, so a line
+  ;; said to her just before a deploy was never answered.
+  (with-member (k calls)
+    (let ((pai-v3.mind::*world-epoch* "b-before"))
+      (pai-v3.mind::bus-publish k "room" "heard" :observation-id "room:line:801" :place "room"
+                                :source-tier "household" :wants-attention t :text-ref "heard:5000000"
+                                :measurement (obj "from_role" "peer" "name" "aria")))
+    (let ((pai-v3.mind::*world-epoch* "b-after"))
+      (let ((p (pai-v3.api::%room-carried-line k (now))))
+        (is p "after the restart, the line is still offered")
+        (is (equal "room:line:801" (obj-get p "observation_id"))))
+      (pai-v3.mind:situation-mark-taken k "room:line:801")
+      (is (null (pai-v3.api::%room-carried-line k (now))) "taken in this run, it is offered once")
+      (let ((pai-v3.mind::*situations* (make-hash-table :test #'equal)))
+        (is (pai-v3.api::%room-carried-line k (now)) "untaken again (a second restart), still unanswered")
+        (pai-v3.mind:request-thought k "responding" "Aria spoke." :audience pai-v3.mind:+shared-room-audience+
+                                     :channel "room" :source-event-id 5000000)
+        (is (null (pai-v3.api::%room-carried-line k (now))) "a reply thought for it answers it"))
+      (pai-v3.mind::bus-publish k "room" "heard" :observation-id "room:line:802" :place "room"
+                                :source-tier "household" :wants-attention t :text-ref "heard:6000000"
+                                :measurement (obj "from_role" "peer" "name" "aria"))
+      (let ((pai-v3.mind::*situations* (make-hash-table :test #'equal)))
+        (is (null (pai-v3.api::%room-carried-line k (now)))
+            "a line from this run is the pending list's, not this source's")))
+    (let ((pai-v3.mind::*world-epoch* "b-before"))
+      (pai-v3.mind::bus-publish k "room" "heard" :observation-id "room:line:803" :place "room"
+                                :source-tier "household" :wants-attention t :text-ref "heard:7000000"
+                                :measurement (obj "from_role" "peer" "name" "aria")))
+    (advance (* 60 (1+ pai-v3.api::*room-carried-minutes*)))
+    (let ((pai-v3.mind::*world-epoch* "b-later")
+          (pai-v3.mind::*situations* (make-hash-table :test #'equal)))
+      (is (null (pai-v3.api::%room-carried-line k (now))) "past the window it is not brought back"))))
+
 (run-suite "api-room")

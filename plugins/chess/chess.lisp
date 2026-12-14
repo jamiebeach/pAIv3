@@ -152,7 +152,18 @@ a wrong or missing id is refused with the ids that are hers."
   (let ((rows (sql-rows (%db kernel) (format nil "SELECT ~a FROM chess_games WHERE (proposer=?1 OR invitee=?1) AND status IN ('proposed','playing','adjourned') ORDER BY created_at" +cols+) member)))
     (%reply (if rows
                 (format nil "~{~a~^~%~}" (mapcar (lambda (r) (%describe kernel (%row->game r) member)) rows))
-                "You have no games or proposals."))))
+                (%no-live-games kernel member)))))
+
+;;; An empty list read as loss (all three, 12-14: "the chess tool dropped all
+;;; games" a minute after both games ended). Finished games leave the list by
+;;; design, so the empty answer says so and names the last one.
+(defun %no-live-games (kernel member)
+  (let ((last (sql-row (%db kernel) (format nil "SELECT ~a FROM chess_games WHERE (proposer=?1 OR invitee=?1) AND status='finished' ORDER BY updated_at DESC LIMIT 1" +cols+) member)))
+    (if last
+        (let ((g (%row->game last)))
+          (format nil "You have no games in play and no proposals. Finished games leave this list; your last, ~a with ~a, finished ~a (~a), and look with its id still reads it."
+                  (getf g :id) (%name kernel (%other g member)) (getf g :result) (getf g :termination)))
+        "You have no games or proposals.")))
 
 (defun %propose (kernel member args)
   (let* ((invitee (%member-named kernel (obj-get args "opponent")))

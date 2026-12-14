@@ -514,6 +514,12 @@ Open questions are never returned here (they stay in situation-render)."
                         :key (lambda (p) (getf p :ref)) :test #'equal))))
       found)))
 
+(defun situation-taken-p (kernel ref)
+  "True when REF was taken in this run (see situation-mark-taken)."
+  (and (stringp ref)
+       (bt:with-lock-held (*situations-lock*)
+         (not (null (gethash ref (situation-state-taken (%get-situation-locked (kernel-agent-id kernel)))))))))
+
 (defun situation-hearers (kernel place)
   "Live hearer set and lowest tier present for PLACE (household | outside).
 Pure read over folded bus state; fails closed to \"outside\" when unknown,

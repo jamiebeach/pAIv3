@@ -881,9 +881,11 @@ hours, a room thought already running, or her daily budget (Angel, 2026-12-04:
 (defun %room-title (token)
   (if (and (stringp token) (plusp (length token))) (string-capitalize token) "Someone"))
 
-(defun %room-exec-heard (kernel p)
+(defun %room-exec-heard (kernel p &key before-restart)
   "Execute a winning room-reply candidate from bus percept P.
-The utterance text stays in the heard record (text_ref heard:<event id>)."
+The utterance text stays in the heard record (text_ref heard:<event id>).
+BEFORE-RESTART says the line was heard before she last started, so the
+thought says so rather than presenting it as just said."
   (let* ((m (obj-get p "measurement"))
          (role (obj-get m "from_role"))
          (name (%room-title (obj-get m "name")))
@@ -896,12 +898,12 @@ The utterance text stays in the heard record (text_ref heard:<event id>)."
       (if (equal role "operator")
           (progn
             (ignore-errors (pai-v3.mind:apply-room-reflex kernel "said" :speaker "operator" :name name :role role :wake t))
-            (request-thought kernel "responding" (format nil "~a spoke to you in the shared room." name)
+            (request-thought kernel "responding" (format nil "~a spoke to you in the shared room~:[~;, before you last restarted~]." name before-restart)
                              :audience pai-v3.mind:+shared-room-audience+ :channel "room" :source-event-id heard-id))
           (multiple-value-bind (wake reason snapshot capped) (room-gate kernel name (or text ""))
             (ignore-errors (pai-v3.mind:apply-room-reflex kernel "said" :speaker (obj-get m "from") :name name :role role :wake wake))
             (if wake
-                (request-thought kernel "responding" (format nil "~a spoke in the shared room, and it may be for you." name)
+                (request-thought kernel "responding" (format nil "~a spoke in the shared room~:[~;, before you last restarted~], and it may be for you." name before-restart)
                                  :audience pai-v3.mind:+shared-room-audience+ :channel "room" :source-event-id heard-id)
                 (progn
                   (ignore-errors (pai-v3.mind::%record-quiet-decision kernel nil pai-v3.mind:+shared-room-audience+
@@ -1031,3 +1033,54 @@ The utterance text stays in the heard record (text_ref heard:<event id>)."
                                       (%room-exec-sensed k p)))
                        out)))))))
       (nreverse out))))
+
+;;; A line said to her is not lost when she restarts. The situation's pending
+;;; list is RAM and starts empty in a new run, by design (a prior run's items
+;;; never come back as fresh), so a "your move" heard a minute before a deploy
+;;; went unanswered for good. This source reads the bus record instead: the
+;;; newest line addressed to her in the room, heard in an earlier run within
+;;; *room-carried-minutes*, is offered once, saying it came before the restart,
+;;; unless the record shows the room answered since (a reply thought for it or
+;;; a later line, or her own reply after it). Read-only; no new state.
+(defparameter *room-carried-minutes* 20)
+
+(defun %room-carried-line (kernel now)
+  "The bus percept (an obj) of the newest addressed room line from an earlier
+run that nothing has answered, or NIL."
+  (let* ((db (kernel-db kernel))
+         (row (sql-row db "SELECT observation_id,text_ref FROM bus_percepts WHERE kind=?1 AND place=?2 AND wants_attention=1 AND world_epoch<>?3 AND received_at>=?4 ORDER BY seq DESC LIMIT 1"
+                       "heard" "room" (pai-v3.mind:world-epoch)
+                       (iso8601 (- now (* 60 *room-carried-minutes*))))))
+    (when row
+      (destructuring-bind (oid tref) row
+        (let ((hid (and (stringp tref) (uiop:string-prefix-p "heard:" tref)
+                        (ignore-errors (parse-integer tref :start 6)))))
+          (when (and hid
+                     (not (pai-v3.mind:situation-taken-p kernel oid))
+                     (not (sql-value db "SELECT 1 FROM thoughts WHERE origin=?1 AND audience=?2 AND source_event_id>=?3 LIMIT 1"
+                                     "responding" pai-v3.mind:+shared-room-audience+ hid))
+                     (not (sql-value db "SELECT 1 FROM working_dialogue WHERE audience=?1 AND kind=?2 AND event_id>?3 LIMIT 1"
+                                     pai-v3.mind:+shared-room-audience+ "reply" hid)))
+            (pai-v3.mind:bus-by-observation-id kernel oid)))))))
+
+(pai-v3.mind:define-candidate-source "room-carried" (kernel now)
+  (when (and (fboundp 'loop-owns-p) (funcall 'loop-owns-p kernel "room"))
+    (let ((p (%room-carried-line kernel now)))
+      (when p
+        (let ((r (obj-get p "observation_id")))
+          (list (pai-v3.mind:make-focus-candidate
+                 :id r
+                 :policy-ref "room-reply"
+                 :coalesce-key "reply:room:commons"
+                 :priority 20
+                 :salience 0.9d0
+                 :submitted-at (or (ignore-errors (parse-iso8601 (obj-get p "occurred_at"))) now)
+                 :audience-ref pai-v3.mind:+shared-room-audience+
+                 :evidence-refs (list r)
+                 :on-absorb-fn (lambda (k sib)
+                                 (declare (ignore sib))
+                                 (pai-v3.mind:situation-mark-taken k r))
+                 :execute-fn (lambda (k cand)
+                               (declare (ignore cand))
+                               (pai-v3.mind:situation-mark-taken k r)
+                               (%room-exec-heard k p :before-restart t)))))))))
