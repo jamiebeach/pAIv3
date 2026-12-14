@@ -113,6 +113,67 @@ counts ticks until positive travel. The scorer checks the actual distance
 to the table, allowing 0.05 m for range rounding. The next experiment
 will test delayed advice across a change of goal and cancellation.
 
+## Interrupted journey v1
+
+Run `python -S -m research.cognition.journey --output private/journey-demo`
+with an unused directory. See the [frozen report](journey-v1.json) and
+[paired examples](journey-samples.jsonl). The latter collects every seed 0
+trace with an added case name. Each new run writes a per-case report and
+the original traces for seed 0 and all failures. The hashes cover those
+original JSON lines, including LF endings. Host timing is outside the hash.
+
+### Question
+
+Can a moving agent use a delayed suggestion without following a direction
+whose assumptions no longer hold? All decisions use the deterministic
+Approach control and a small set of checks. The synthetic advisor suggests
+half the planned step. No consultation or paid inference occurs.
+
+The body starts toward the table, turns, slips and travels partway before
+contact. The temporary blocker then clears. The experience through the
+pause at tick 2 is identical within each seed. The evaluator forks it at
+tick 3. One condition inserts 60 seconds of silence before the next input.
+Time advances with an explicit gap, without observations during the gap.
+
+| Branch | What the controller must do | Passed | Median movements from resume |
+| --- | --- | ---: | ---: |
+| Same destination | Resume only on permission, look again and replan | 64/64 | 2 |
+| Changed destination | Remain paused until resumed, then approach the board | 64/64 | 4 |
+| Cancel | Ignore later resume and stale movement requests | 64/64 | N/A |
+| No resume | Keep waiting even when advice arrives | 64/64 | N/A |
+| Valid advice | Use the shorter step after waiting in place | 32/32 | N/A |
+
+The first four rows use 32 development seeds with and without the gap.
+The last row changes neither pose nor goal between the request and reply.
+It tests acceptance of applicable advice. It does not establish the value
+of the shorter step. The at-most-five-tick advice age is a fixture choice.
+
+Each trace separates a dated request, delivered reply, current goal and
+revision, observation, proposal and actual motion receipt. A decision
+executes within one tick. Its receipt becomes input on the next tick.
+The evaluator checks pause and cancellation against the input events,
+motion and reasons against available readings, and arrival against the
+true endpoint. Stop and wait cases run through tick 7, including the late
+reply. They establish restraint over the tested interval only.
+
+### Counterexamples and decision
+
+The deliberately weak goal-only rule reached the table in **64/64** cases
+while executing an obsolete action in **64/64**. The discard-all rule
+reached it in 32/32 but ignored every applicable suggestion. These are
+negative controls. All 384 cases reproduced in a second Python process.
+The 32 seeds vary the initial heading and slip in a single room, not the
+layout. No held-out or live qualification is implied.
+
+Keep the simple checks for this task. Future predictors can compete on
+recovery steps or repeated looks while respecting the same constraints.
+Movement counts include turns. Extra looks count explicit checks after
+contact, on resume or while awaiting advice. They may be necessary. The
+report shows medians per branch, plus the largest per-case p95 of local
+decision time in ns. Trace bytes include evaluator evidence, not resident
+working memory. A room crossing, a real interrupted actuator, or a stale
+speaker audience would need separate tests.
+
 ## Standalone reference runs
 
 Captured separately under Python 3.12.10 on 2026-12-14. Reproduce with `python docs/research/experience_probe.py` and `python docs/research/maze_probe.py`. See [research note](../../docs/research/continuous-experience.md) for assumptions and limitations.
