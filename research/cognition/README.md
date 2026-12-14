@@ -55,13 +55,63 @@ dynamic contents. No global coordinates are part of a reading.
 | 3 | Turn back. A disc occludes the table while the door remains visible. |
 | 4–5 | The camera fails, then recovers without a new look. |
 | 6 | A new look distinguishes the two histories. |
-| 7 | A requested 0.8 m step toward the door is blocked. |
+| 7 | The body travels about 0.101 m of a requested 0.8 m step before contact. |
 
-This is a scripted horizontal projection. It omits camera pitch, actual
-meshes, avatar dimensions and continuous physics. A blocked step has no
-partial travel. The disagreement flag uses a synthetic heading difference
-above five degrees. The paired runs exercise the observation boundary and
-dated memory, without demonstrating learned reasoning or route planning.
+Following Gemini's review, turns can slip. True heading changes travel and
+bearing. Odometry records the requested turn and the resulting believed
+heading. Without an independent pose reading, disagreement is unknown.
+With one, the angle threshold is over 45 degrees, as in spatial-map.lisp.
+This fixture has no absolute position disagreement check. A 0.24 m body
+stops at first contact with expanded discs or inset ROOM_WALLS. This
+continuous sweep differs from the renderer's endpoint adjustment. Low
+furniture can block walking without blocking a look. Visual points still
+use one ray each. A visible doorframe at x=2.30 is outside the east wall
+at x=2.15 and is never a walkable destination. No mesh, eye height or
+partial surface coverage is simulated.
+
+## Navigation control v1
+
+Run `python -S -m research.cognition.navigation` for the full JSON report.
+The [frozen development results](navigation-v1.json) retain the per-seed
+distances for regression checks. Times depend on the host. The controls
+use no model calls. Held-out seeds remain unused.
+
+For the grid control we reuse the original maze generator and frontier search.
+Only local geometry enters the policy. Perfect cell location is available
+except during the outage. Adjacency is dated by observation tick. The
+simulator closes a bypassable edge after a decision. Both returns start
+with identical frozen passages. Compare returns within each arm because
+different outward paths can cause different closures.
+
+| Size | Frontier | Median outward | Return with map | Return fresh | Shorter with map |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 21 | nearest | 383 | 70 | 382 | 32/32 |
+| 21 | guided | 177 | 82 | 181 | 31/32 |
+| 25 | nearest | 558 | 99 | 631 | 32/32 |
+| 25 | guided | 280 | 108 | 241 | 30/32 |
+
+All 384 legs completed. Each of 128 outward trips had one rejected step and
+progressed on the next tick. Retaining the map lost on guided seed 25 at
+size 21 and seeds 1 and 29 at size 25. The controller follows a known route
+even when further exploration could uncover a shorter one.
+
+The active grid is bounded at 1,024 cells plus immediate neighbours. Map
+bytes refer to serialized end-of-leg snapshots. The evaluator keeps timing
+samples and receipts outside the policy. Policy p95 includes local map
+updates and route decisions. Non-policy time includes world setup, outcome
+checks and reporting overhead before final JSON encoding. Grid observations
+are automatic. Only the room charges explicit looks.
+
+The room control revises a doorway goal to the table before the first
+move, then experiences slip, low furniture and camera loss. It retains
+five views plus dated contents and uses a fresh view for movement.
+It waits for another look after a blocked step. The obstacle is removed
+by the fixture, so this tests recovery rather than detouring around a
+permanent obstruction. A repeated look is an identical consecutive valid
+reading without displacement, a proxy for redundant inspection. Recovery
+counts ticks until positive travel. The scorer checks the actual distance
+to the table, allowing 0.05 m for range rounding. The next experiment
+will test delayed advice across a change of goal and cancellation.
 
 ## Standalone reference runs
 

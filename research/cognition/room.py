@@ -1,7 +1,7 @@
 """Horizontal room fixture with a first-person observation boundary."""
 import argparse
 from dataclasses import asdict, dataclass
-from math import atan2, cos, degrees, hypot, radians, sin
+from math import atan2, cos, degrees, hypot, radians, sin, sqrt
 from time import perf_counter_ns
 
 from .replay import canonical
@@ -12,6 +12,8 @@ TABLE = (0.0, 0.40)
 BOARD = (-1.28, -2.14)
 DOOR = (2.30, 1.20)
 HALF_ANGLE = 33.0
+BODY_RADIUS = 0.24
+WALLS = ((-2.4, 2.15), (-2.2, 2.6))
 
 
 def yaw(origin, target):
@@ -22,14 +24,38 @@ def wrap(angle):
     return (angle + 180) % 360 - 180
 
 
+@dataclass(frozen=True, slots=True)
+class Disc:
+    x: float
+    z: float
+    radius: float
+    blocks_sight: bool = True
+
+
 def intersects(start, end, disc):
     """Closest point on the finite ray segment to an opaque test disc."""
-    x, z, radius = disc
+    x, z, radius = disc.x, disc.z, disc.radius
     dx, dz = end[0] - start[0], end[1] - start[1]
     length2 = dx * dx + dz * dz
     t = ((x - start[0]) * dx + (z - start[1]) * dz) / length2 if length2 else 0
     t = min(1, max(0, t))
     return hypot(start[0] + t * dx - x, start[1] + t * dz - z) <= radius
+
+
+def clearance(position, direction, length, obstacles):
+    """Sweep a circular footprint to first contact. Allow moving away from contact."""
+    for point, speed, (low, high) in zip(position, direction, WALLS):
+        if abs(speed) > 1e-12:
+            limit = high - BODY_RADIUS if speed > 0 else low + BODY_RADIUS
+            length = min(length, (limit - point) / speed)
+    for disc in obstacles:
+        dx, dz = disc.x - position[0], disc.z - position[1]
+        along = dx * direction[0] + dz * direction[1]
+        side = dx * direction[1] - dz * direction[0]
+        radius = disc.radius + BODY_RADIUS
+        if along > 0 and abs(side) < radius:
+            length = min(length, along - sqrt(radius**2 - side**2))
+    return max(0.0, length)
 
 
 @dataclass(frozen=True, slots=True)
@@ -46,7 +72,10 @@ class Motion:
     travelled_m: float
     blocked: bool
     pose_source: str
-    disagreement: bool
+    believed_heading: float
+    reference_heading: float | None
+    disagreement: bool | None
+    fact_class: str = "pose"
 
 
 @dataclass(frozen=True, slots=True)
@@ -55,6 +84,8 @@ class Reading:
     bearing_deg: float
     range_m: float
     visible_state: str
+    fact_class: str = "contents"
+    authority: str = "self:look"
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,23 +100,27 @@ class View:
 @dataclass
 class Room:
     position: tuple = COUCH
-    heading: float = yaw(COUCH, TABLE)
+    true_heading: float = yaw(COUCH, TABLE)
+    believed_heading: float = yaw(COUCH, TABLE)
     table_state: str = "blue notebook"
     discs: tuple = ()
     camera: bool = True
-    heading_error: float = 0
 
-    def act(self, command):
-        self.heading = wrap(self.heading + command.turn_deg)
+    def act(self, command, *, slip_deg=0, reference_heading=None):
+        """Slip is hidden. An optional independent measurement is post-turn."""
+        self.true_heading = wrap(self.true_heading + command.turn_deg + slip_deg)
+        self.believed_heading = wrap(self.believed_heading + command.turn_deg)
         x, z = self.position
-        angle = radians(self.heading)
-        end = x + command.step_m * sin(angle), z + command.step_m * cos(angle)
-        blocked = bool(command.step_m) and any(
-            intersects(self.position, end, disc) for disc in self.discs)
-        if not blocked:
-            self.position = end
-        return Motion(command, command.turn_deg, hypot(self.position[0] - x, self.position[1] - z),
-                      blocked, "simulated-odometry", abs(wrap(self.heading_error)) > 5)
+        angle = radians(self.true_heading)
+        sign = -1 if command.step_m < 0 else 1
+        direction = sign * sin(angle), sign * cos(angle)
+        requested = abs(command.step_m)
+        travelled = clearance(self.position, direction, requested, self.discs)
+        self.position = (x + travelled * direction[0], z + travelled * direction[1])
+        disagreement = (None if reference_heading is None else
+                        abs(wrap(self.believed_heading - reference_heading)) > 45)
+        return Motion(command, command.turn_deg, travelled, travelled < requested - 1e-9,
+                      "local-body", self.believed_heading, reference_heading, disagreement)
 
 
 def observe(room, tick, motion):
@@ -97,11 +132,11 @@ def observe(room, tick, motion):
     for name, target, contents in (("table", TABLE, room.table_state),
                                    ("board", BOARD, "notice"),
                                    ("door", DOOR, "doorframe")):
-        relative = wrap(yaw(room.position, target) - room.heading)
+        relative = wrap(yaw(room.position, target) - room.true_heading)
         distance = hypot(target[0] - room.position[0], target[1] - room.position[1])
         if distance < 0.05 or abs(relative) > HALF_ANGLE + 1e-9:
             continue
-        if any(intersects(room.position, target, disc) for disc in room.discs):
+        if any(disc.blocks_sight and intersects(room.position, target, disc) for disc in room.discs):
             continue
         visible.append(Reading(name, round(relative, 2), round(distance, 1), contents))
     return View(tick, motion, "self:look", "low" if motion.disagreement else "normal",
@@ -113,7 +148,11 @@ class DatedMemory:
         self.last_seen = {}
 
     def receive(self, view):
+        if view.source != "self:look":
+            return
         for item in view.readings:
+            if (item.fact_class, item.authority) != ("contents", "self:look"):
+                continue
             if view.tick > self.last_seen.get(item.name, (-1,))[0]:
                 self.last_seen[item.name] = (view.tick, item.visible_state, view.confidence)
 
@@ -121,7 +160,7 @@ class DatedMemory:
 def sequence(changed):
     """Same commands in both worlds. Only the table contents may differ."""
     room = Room()
-    start_heading = room.heading
+    start_heading = room.believed_heading
     commands = (Command(look=True), Command(90, look=True), Command(look=True),
                 Command(-90, look=True), Command(look=True), Command(),
                 Command(look=True), Command(wrap(yaw(COUCH, DOOR) - start_heading), 0.8))
@@ -129,7 +168,7 @@ def sequence(changed):
         if tick == 2 and changed:
             room.table_state = "empty"
         if tick == 3:
-            room.discs = ((-0.80, -0.225, 0.08),)
+            room.discs = (Disc(-0.80, -0.225, 0.08),)
         if tick == 4:
             room.discs = ()
             room.camera = False
@@ -137,7 +176,7 @@ def sequence(changed):
             room.camera = True
         if tick == 7:
             # Place an obstacle on the intended path without exposing its position.
-            room.discs = ((-1.21, -0.645, 0.1),)
+            room.discs = (Disc(-1.21, -0.645, 0.1, blocks_sight=False),)
         yield observe(room, tick, room.act(command))
 
 
