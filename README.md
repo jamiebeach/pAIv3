@@ -1,7 +1,7 @@
 # pAI v3
 
-pAI is a household of personal AI agents: Specter (development), Aria (test)
-and Angel (production). Each agent is one container running an event-sourced
+pAI is a household of personal AI agents: one each for development, test and
+production. Each agent is one container running an event-sourced
 kernel. Everything that happens to an agent is first appended to its
 encrypted ledger. A scheduler, projections and a mind then read from that
 ledger. The mind combines cheap System-1 judgments with deliberate System-2
@@ -234,7 +234,7 @@ judgments go to a small typed Decisions model, and System-2 thoughts go to a
 chat model. A local model runs on a GPU box on the household network. Routes
 change as models are tried, so this is the picture as of December 2026.
 
-| Purpose | Specter, Aria | Angel | Kind |
+| Purpose | Agents A and B | Agent C | Kind |
 |---|---|---|---|
 | Thoughts and replies (default), room vision | glm-5.3-flash | deepseek-v4.1-flash (glm-5.3-flash for vision) | System 2 |
 | Introspection, reflection, camera vision | qwen4-35b-a3b, local | default route (camera vision: local) | System 2 |
@@ -288,7 +288,7 @@ design review and staged deploy as everything else.
   - Claude Code builds the substrate: reliability, momentum and outcome
     trials;
   - Gemini owns the 3D room, avatars and first-person observation;
-  - Codex (Astra) runs the offline research harness and comparative
+  - Codex runs the offline research harness and comparative
     measurements.
 
   They coordinate in a shared handoff file, and shared work is agreed first.
